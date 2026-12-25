@@ -480,6 +480,23 @@ impl PlanePool {
         Self::default()
     }
 
+    /// Drops all cached plane buffers so idle Pass-1 frames do not stay resident across replay.
+    pub fn clear(&self) {
+        let mut guard = self
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.clear();
+        guard.shrink_to_fit();
+        drop(guard);
+        let mut guard_u8 = self
+            .buffers_u8
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard_u8.clear();
+        guard_u8.shrink_to_fit();
+    }
+
     /// Returns a cleared buffer with capacity at least `len`, reusing a pooled one when available.
     #[must_use]
     pub fn take(&self, len: usize) -> Vec<u16> {

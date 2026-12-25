@@ -1331,7 +1331,9 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share = Some(lazy);
+                if !lazy.is_settled() {
+                    self.lazy_red_share = Some(lazy);
+                }
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
                 extra.try_resolve_from_window(
@@ -1342,7 +1344,9 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share_extra = Some(extra);
+                if !extra.is_settled() {
+                    self.lazy_red_share_extra = Some(extra);
+                }
             }
         }
     }
@@ -5826,11 +5830,14 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share = Some(lazy);
                 if !ok {
+                    self.lazy_red_share = Some(lazy);
                     self.unresolved = true;
                     self.ledger = Some(ledger);
                     return true;
+                }
+                if !lazy.is_settled() {
+                    self.lazy_red_share = Some(lazy);
                 }
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
@@ -5843,11 +5850,14 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share_extra = Some(extra);
                 if !ok {
+                    self.lazy_red_share_extra = Some(extra);
                     self.unresolved = true;
                     self.ledger = Some(ledger);
                     return true;
+                }
+                if !extra.is_settled() {
+                    self.lazy_red_share_extra = Some(extra);
                 }
             }
         }

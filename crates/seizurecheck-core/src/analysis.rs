@@ -1049,11 +1049,16 @@ fn eval_exact_dropped_batch(
         }
         impl Drop for ScratchGuard<'_> {
             fn drop(&mut self) {
-                if let Some(sc) = self.scratch.take() {
-                    self.pool
+                const MAX_BOUND_SCRATCHES: usize = 4;
+                if let Some(mut sc) = self.scratch.take() {
+                    sc.trim_cold();
+                    let mut guard = self
+                        .pool
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(sc);
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.len() < MAX_BOUND_SCRATCHES {
+                        guard.push(sc);
+                    }
                 }
             }
         }
@@ -1109,7 +1114,10 @@ fn eval_exact_dropped_batch(
                 )
             })
             .collect();
-        scratch_pool.push(scratch);
+        scratch.trim_cold();
+        if scratch_pool.len() < 4 {
+            scratch_pool.push(scratch);
+        }
         out
     };
     req_to_unique
@@ -2523,11 +2531,17 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 16)
     }
 
-    /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
-    /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
-    /// and `timeline` intact for in-window pattern replay.
+    /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
+    /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
+    /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
+    /// intact for in-window pattern replay.
     pub(super) fn release_pass1_flash_buffers(&mut self) {
         self.flush_async_pattern_bounds();
+        self.async_window = None;
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.bound_scratches = Vec::new();
+            let _ = ledger.flush_sampled_pending();
+        }
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2547,9 +2561,10 @@ impl Analyzer {
         self.async_pattern = None;
         self.code_values.clear();
         for photo in &mut self.photometries {
-            photo.lum_q_spares = Vec::new();
+            photo.release_pass1_buffers();
         }
         self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+        self.pattern_staging = Staging::default();
         self.all6_static = None;
         self.last_batch_frame = None;
         self.packed_u64_pool = Vec::new();
@@ -2557,6 +2572,13 @@ impl Analyzer {
         for (ci, stage) in self.countings.iter_mut().enumerate() {
             if !keep_counting[ci] {
                 stage.release_pass1_buffers();
+            }
+        }
+        for rule in &mut self.rules {
+            if !keep_counting[rule.kinds[0].counting]
+                && let Some(tier) = rule.tier.as_mut()
+            {
+                tier.release_pass1_buffers();
             }
         }
         for det in &mut self.detections {
@@ -2567,6 +2589,11 @@ impl Analyzer {
         }
         for cohort in &mut self.red_cohorts {
             cohort.release_pass1_buffers();
+        }
+        for stage in &mut self.patterns {
+            if let Some(det) = stage.detector.as_mut() {
+                det.release_pass1_buffers();
+            }
         }
         crate::flash::admission::drain_sync_scratch_pool();
     }
@@ -2605,6 +2632,13 @@ impl Analyzer {
             .as_deref()
             .is_some_and(lazy_red_share::LazyRedShare::is_settled);
 
+        for rule in &mut self.rules {
+            if !keep_counting[rule.kinds[0].counting]
+                && let Some(tier) = rule.tier.as_mut()
+            {
+                tier.release_pass1_buffers();
+            }
+        }
         if self.bands.thread_count() >= 4 {
             enum ReleaseTask<'a> {
                 AsyncPattern(Box<AsyncPatternBounds>),
