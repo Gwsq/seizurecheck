@@ -423,9 +423,13 @@ impl PhotometryStage {
             .unwrap_or_else(|| vec![0_i16; pixels])
     }
 
+    /// Maximum number of quantized `i16` luminance planes retained per photometry stage
+    /// (covers `ALL6_MAX_BATCH_FRAMES = 20` plus margin without excess idle retention).
+    const MAX_LUM_Q_SPARES: usize = 24;
+
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
-        if self.lum_q_spares.len() < 64
+        if self.lum_q_spares.len() < Self::MAX_LUM_Q_SPARES
             && let Ok(buffer) = Arc::try_unwrap(plane)
             && buffer.len() == self.luminance.pixels()
         {

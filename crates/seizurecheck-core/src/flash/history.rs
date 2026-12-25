@@ -55,9 +55,13 @@ impl<T: Copy + Default> History<T> {
         }
     }
 
+    /// Maximum number of uniquely owned spare planes retained for reuse.
+    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and `batch_all6` tail lookbacks.
+    const MAX_SPARES: usize = 8;
+
     /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
-        if self.spares.len() < 16
+        if self.spares.len() < Self::MAX_SPARES
             && let Ok(buffer) = Arc::try_unwrap(plane)
             && buffer.len() == self.pixels
         {
@@ -222,5 +226,14 @@ mod tests {
         // Next new frame keeps frame 2..3 (shared), so it must reuse frame 1's buffer.
         history.start_frame(4, 2);
         assert_eq!(history.now().as_ptr(), evicted_ptr);
+    }
+
+    #[test]
+    fn recycle_caps_spares_at_max_spares() {
+        let mut history = History::<u16>::new(4);
+        for _ in 0..(History::<u16>::MAX_SPARES + 8) {
+            history.recycle(std::sync::Arc::new(vec![0_u16; 4]));
+        }
+        assert_eq!(history.spares.len(), History::<u16>::MAX_SPARES);
     }
 }
