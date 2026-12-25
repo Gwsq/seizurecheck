@@ -18451,4 +18451,19 @@ pub(crate) mod tests {
             }
         }
     }
+
+    #[test]
+    fn staging_trim_pass1_cold_releases_fallback_and_witness_buffers() {
+        let mut staging = super::Staging::default();
+        staging.samples = vec![super::ChainSample::default(); 256];
+        staging.dot_rows = vec![0_u32; 100_000];
+        staging.witness_lum = vec![0_u32; 4_096];
+
+        staging.trim_pass1_cold();
+        assert_eq!(staging.samples.capacity(), 0);
+        assert_eq!(staging.dot_rows.capacity(), 0);
+        assert_eq!(staging.witness_lum.capacity(), 0);
+        assert!(staging.chains.is_none());
+        assert!(staging.witness_scratch.is_none());
+    }
 }

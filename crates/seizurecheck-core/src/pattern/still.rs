@@ -6814,4 +6814,42 @@ mod tests {
             assert_eq!(got[t], expected, "tile {t} frame-outer show mismatch");
         }
     }
+
+    #[test]
+    fn stillness_defers_working_buffers_until_first_observation() {
+        let width = 32;
+        let height = 32;
+        let pixels = width * height;
+        let tiles = Tiles::new(16, width, height);
+        let mut stillness = Stillness::new(tiles, width, pixels, grey());
+        assert_eq!(stillness.held.capacity(), 0);
+        assert_eq!(stillness.sums.capacity(), 0);
+        assert_eq!(stillness.around.capacity(), 0);
+        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
+        assert_eq!(stillness.still().len(), tiles.count());
+
+        let map = vec![MapPixel::default(); pixels];
+        let last = vec![0_u32; pixels];
+        let luminance = vec![0_u32; pixels];
+        stillness.observe(
+            Observed {
+                number: 1,
+                map: &map,
+                last: &last,
+                gap_from: 1,
+                memory_from: 1,
+                luminance: &luminance,
+                least_change: 1,
+            },
+            &Bands::new(width),
+        );
+        assert_eq!(stillness.held.len(), pixels);
+        assert_eq!(stillness.sums.len(), tiles.count());
+
+        stillness.release_pass1_buffers();
+        assert_eq!(stillness.held.capacity(), 0);
+        assert_eq!(stillness.sums.capacity(), 0);
+        assert_eq!(stillness.around.capacity(), 0);
+        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
+    }
 }

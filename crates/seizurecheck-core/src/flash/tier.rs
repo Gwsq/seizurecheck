@@ -2883,4 +2883,24 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn run_strengths_release_pass1_buffers_frees_vectors() {
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: crate::rule_set::Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let mut strengths = super::RunStrengths::new(256, limit);
+        assert_eq!(strengths.strong.len(), 256);
+        assert_eq!(strengths.before.len(), 256);
+        assert!(!strengths.run_strong.is_empty());
+
+        strengths.release_pass1_buffers();
+        assert_eq!(strengths.strong.capacity(), 0);
+        assert_eq!(strengths.before.capacity(), 0);
+        assert_eq!(strengths.run_strong.capacity(), 0);
+        assert_eq!(strengths.bs_bands.capacity(), 0);
+        assert!(!strengths.bs_active);
+    }
 }
