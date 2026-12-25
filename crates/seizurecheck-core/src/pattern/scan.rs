@@ -12652,6 +12652,27 @@ pub(crate) struct Staging {
     pub(super) witness_scratch: Option<Box<super::detector::PreScanScratch>>,
 }
 
+impl Staging {
+    /// Releases large cold fallback buffers (`chains`, `samples`, large `dot_rows`,
+    /// `witness_scratch`) while keeping hot `bound_lines` and `tracks` warm for replay.
+    pub(crate) fn trim_cold(&mut self) {
+        self.chains = None;
+        self.samples = Vec::new();
+        if self.dot_rows.capacity() > 65_536 {
+            self.dot_rows = Vec::new();
+        }
+        self.witness_scratch = None;
+    }
+
+    /// Releases cold fallback buffers plus motion-track and witness luminance scratch that Pass-1
+    /// bounds evaluation only touches on rare fallback frames.
+    pub(crate) fn trim_pass1_cold(&mut self) {
+        self.trim_cold();
+        self.tracks = super::motion::SpareTracks::default();
+        self.witness_lum = Vec::new();
+    }
+}
+
 /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
 /// they lie end to end.
 #[derive(Debug)]
