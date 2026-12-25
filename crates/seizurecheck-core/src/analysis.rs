@@ -2532,7 +2532,7 @@ impl Analyzer {
             }
         }
         let threads = self.bands.thread_count();
-        (threads / num_photos.max(1)).clamp(2, 16)
+        (threads / num_photos.max(1)).clamp(2, 8)
     }
 
     /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
@@ -4066,7 +4066,7 @@ impl Analyzer {
             Some((pool, cap)) => (pool, cap),
             None => (
                 local_worker_pool.as_ref().expect("initialized above"),
-                self.bands.thread_count().max(1),
+                self.bands.thread_count().clamp(1, 4),
             ),
         };
         let pre =

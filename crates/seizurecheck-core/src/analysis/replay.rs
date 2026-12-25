@@ -5875,7 +5875,7 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = total_threads;
+        let max_worker_pool = total_threads.min(8);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
@@ -6155,7 +6155,7 @@ impl Analyzer {
                 .and_then(|offset| backlog.get(usize::try_from(offset).ok()?))
                 .is_some_and(|entry| entry.number == number && entry.bounds.is_none())
         };
-        let pretrial_cap: usize = if frame_px <= 2_100_000 { 128 } else { 32 };
+        let pretrial_cap: usize = if frame_px <= 2_100_000 { 32 } else { 16 };
         let record_presence = |local_presence: &mut BTreeMap<u32, u16>,
                                results: Vec<(u32, usize, bool)>| {
             for (k, i, found) in results {
@@ -7004,15 +7004,9 @@ impl Analyzer {
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
                     if frame_px <= 2_100_000 {
-                        if worker_count > 1 {
-                            threads.clamp(4, 12)
-                        } else if threads >= 16 {
-                            16
-                        } else {
-                            threads.clamp(4, 12)
-                        }
-                    } else {
                         threads.clamp(4, 8)
+                    } else {
+                        threads.clamp(4, 6)
                     }
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
@@ -8161,8 +8155,10 @@ impl Analyzer {
                             .map(crate::pattern::PatternDetector::take_replay_scratch)
                     })
                     .collect();
-                let pattern_staging = core::mem::take(&mut fresh.pattern_staging);
+                let mut pattern_staging = core::mem::take(&mut fresh.pattern_staging);
+                pattern_staging.trim_cold();
                 let map_pool = core::mem::take(&mut fresh.map_pool);
+                map_pool.trim(4);
                 drop(fresh);
                 reuse.recycled = Some(RecycledReplayScratch {
                     scratches,
