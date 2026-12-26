@@ -47,6 +47,9 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
   * on 4 to 7 threads, where the replay of the file hands out only the first frame of a failure;
   * where no replay runs, such as on fewer than 4 threads, in HDR and interlaced video, in a time
     range, and in a check with too little memory for the first pass over bounds;
+  * in the small parallel pass of
+    [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md), which keeps
+    no pictures for the report in memory;
   * where a replay did not finish, because the whole file is then analysed again without one;
   * for a failure found only in the fields of an interlaced video;
   * when the frame left the memory just before its result came;
@@ -54,8 +57,8 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
 
 ### Consequences
 
-* Good, because a check on 8 threads or more whose pattern failures all come from the replay doesn't
-  read the file again for their still frames.
+* Good, because a check in the full parallel pass on 8 threads or more whose pattern failures all come from
+  the replay doesn't read the file again for their still frames.
 * Good, because the final look at whether the file changed can start earlier when nothing else reads
   the file.
 * Bad, because a stretch that is replayed in parts can hand out a frame that no failure ends with.
