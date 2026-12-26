@@ -1,0 +1,119 @@
+diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+index 68a47982a..4b4ecb68e 100644
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -16853,4 +16853,114 @@ mod tests {
+         assert!(failing > 30, "{failing} failing analyses");
+         assert!(different.is_empty(), "{different:?}");
+     }
++    /// A calm film picture, or a red one in every second frame from `from` up to `to`.
++    fn zz_flicker(count: i64, from: i64, to: i64) -> Vec<Frame> {
++        (0..count)
++            .map(|t| {
++                let red = (from..to).contains(&t) && t % 2 == 1;
++                let shift = usize::try_from(t * 3).expect("positive");
++                make_rgb_frame(128, 64, t, 24, |_, column| {
++                    let moved = u8::try_from((shift + column) % 5).expect("below 5");
++                    if red {
++                        [240, 5, moved]
++                    } else {
++                        [60 + moved, 70, 90]
++                    }
++                })
++            })
++            .collect()
++    }
++
++    /// `calm` and 60 more calm frames, 110 frames of red and pink in turn that the quick proof can
++    /// clear, and after a pause a gradual red flash that only Level 1.5 settles in memory.
++    fn zz_late(calm: i64) -> Vec<Frame> {
++        let (w, h) = (512_u32, 384_u32);
++        let seq_flash: &[[u8; 3]] = &[
++            [10, 10, 240],   // blue
++            [245, 130, 130], // pink
++            [245, 5, 5],     // saturated red
++            [245, 130, 130], // pink
++            [245, 130, 130], // hold pink
++            [10, 10, 240],   // blue
++        ];
++        (0..340 + calm)
++            .map(|pts| {
++                if (60 + calm..170 + calm).contains(&pts) {
++                    // Multi-batch continuous alternating pink/red on top 40% (>25% whole-frame).
++                    let color = if (pts / 2) % 2 == 0 {
++                        [245, 5, 5]
++                    } else {
++                        [245, 130, 130]
++                    };
++                    make_rgb_frame(
++                        w,
++                        h,
++                        pts,
++                        25,
++                        |r, _| {
++                            if r < 160 { color } else { [60, 80, 100] }
++                        },
++                    )
++                } else if (260 + calm..268 + calm).contains(&pts) {
++                    // Black reset inside the replay window before the localized gradual flash.
++                    make_rgb_frame(w, h, pts, 25, |_, _| [0, 0, 0])
++                } else if (278 + calm..314 + calm).contains(&pts) {
++                    // Real gradual red flash in a 200x200 patch (40,000 px > WCAG 10-deg window limit).
++                    let color = seq_flash
++                        [usize::try_from(pts - 278 - calm).expect("non-neg") % seq_flash.len()];
++                    make_rgb_frame(w, h, pts, 25, |r, c| {
++                        if (80..280).contains(&r) && (120..320).contains(&c) {
++                            color
++                        } else {
++                            [90, 90, 90]
++                        }
++                    })
++                } else {
++                    make_rgb_frame(w, h, pts, 25, |_, _| [60, 80, 100])
++                }
++            })
++            .collect()
++    }
++
++
++    fn zz_clip(from: i64, small: bool) -> Vec<Frame> {
++        let mut frames = zz_flicker(from, 0, if small { 12 } else { 24 });
++        frames.extend((from..from + 130).map(|t| {
++            let red = t < from + 80;
++            let colour = match t / 2 % 2 { 0 if red => [245, 5, 5], 1 if red => [245, 130, 130], _ => [60, 80, 100] };
++            make_rgb_frame(128, 64, t, 24, |row, _| if row < 26 { colour } else { [60, 80, 100] })
++        }));
++        frames
++    }
++    #[test]
++    fn zz_diag() {
++        let both = [OFCOM_ANNEX_1, ISO_9241_391];
++        let only = [OFCOM_ANNEX_1];
++        let clips = [("f1-110", zz_clip(110, false)), ("f1-200", zz_clip(200, false)), ("f1-200s", zz_clip(200, true)), ("late0", zz_late(0)), ("late40", zz_late(40)), ("early", zz_flicker(200, 0, 24))];
++        for (name, frames) in &clips {
++            for (rn, rules) in [("both", &both[..]), ("ofcom", &only[..]), ("all", &RULE_SETS[..])] {
++                for keep in [45_usize, 90, 120] {
++                    for threads in [4_usize, 8] {
++                        let format = *frames[0].format();
++                        let mut par = ParallelAnalyzer::new(rules, ViewingCondition::Default, format, NonZeroUsize::new(threads).unwrap(), true, 1 << 20).unwrap();
++                        par.keep_recent(format.width as usize * format.height as usize * 6 * keep);
++                        par.feed(|offer| {
++                            for (i, f) in frames.iter().enumerate() {
++                                offer(f.clone(), frames.get(i + 1).map(Frame::timestamp)).unwrap();
++                            }
++                        }).unwrap();
++                        par.allow_retry();
++                        let before = {
++                            let l = par.primary_mut().lazy_red_share.as_deref();
++                            l.map(|l| (l.online_checked_up_to, l.online_max_uncertified, l.in_memory_l2.as_ref().map(|r| r.next_expected), l.local_exact_results.iter().map(|v| (v.len(), v.first().map(|e| e.0), v.last().map(|e| e.0))).collect::<Vec<_>>()))
++                        };
++                        par.replay_recent(None, |_, _| {});
++                        let again = par.replay_stretches(None);
++                        let l = par.primary_mut().lazy_red_share.as_deref();
++                        eprintln!("DIAG {name} {rn} keep {keep} thr {threads}: checked, max, runner, local {before:?} again {again:?} push {:?} l2 {:?} bg {:?} phase {}", l.map(|l| l.stats.l1_push_f), l.map(|l| l.stats.sl2_f), l.map(|l| l.stats.bg_stretches), l.map_or(String::new(), |l| format!("{:?}", l.phase).chars().take(90).collect::<String>()));
++                    }
++                }
++            }
++        }
++    }
+ }
