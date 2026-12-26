@@ -562,7 +562,7 @@ impl ParallelAnalyzer {
             // the ordered reader. Leave half the pool for flash detection and
             // cap the number of full-frame scratch buffers on larger machines.
             let default_workers = if count >= 16 {
-                (count / 3).clamp(4, 8)
+                (count / 4).clamp(4, 6)
             } else if count >= 4 {
                 2
             } else {

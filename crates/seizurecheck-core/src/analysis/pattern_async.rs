@@ -1132,19 +1132,25 @@ impl AsyncPatternBounds {
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
             1
+        } else if max_concurrent >= 6 {
+            threads.saturating_sub(max_concurrent + 2).min(1)
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
                 .min((threads / 6).clamp(1, 2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
-        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
-        // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without
-        // exceeding L3-friendly burst limits on large machines.
-        let flush_max_burst = threads
-            .saturating_sub(max_concurrent + 1)
-            .min(2)
-            .max(max_burst);
+        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
+        // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
+        // workers already drain the <=18-frame tail without spawning extra 100+ MiB scratch sets.
+        let flush_max_burst = if max_concurrent >= 6 {
+            0
+        } else {
+            threads
+                .saturating_sub(max_concurrent + 1)
+                .min(2)
+                .max(max_burst)
+        };
         let max_in_flight = (max_concurrent * 3).clamp(16, 24);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
@@ -1391,7 +1397,18 @@ impl AsyncPatternBounds {
             if let Some(ready) = self.pending.remove(&self.next_apply) {
                 self.next_apply += 1;
                 self.in_flight -= 1;
+                if self.in_flight == 0 {
+                    self.caller_scratch.prescan.trim_cold();
+                }
                 return Some(ready);
+            }
+            if self.shared.max_concurrent >= 6 {
+                let Ok(done) = self.rx.recv() else {
+                    self.in_flight = 0;
+                    return None;
+                };
+                self.pending.insert(done.number, done);
+                continue;
             }
             let (queued, burst_scratches) = {
                 let mut work = self
@@ -2039,6 +2056,26 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 24);
+
+        // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
+        // cap in-flight at 18, and drain cleanly without touching `caller_scratch`.
+        let large_bands =
+            Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
+        let mut large_pool = AsyncPatternBounds::new(6, width, large_bands);
+        assert_eq!(large_pool.shared.max_burst, 1);
+        assert_eq!(large_pool.shared.flush_max_burst, 0);
+        assert_eq!(large_pool.max_in_flight, 18);
+        for n in 1..=20 {
+            while large_pool.is_full() {
+                assert!(large_pool.take_next_blocking().is_some());
+            }
+            large_pool.submit(make_job(n));
+        }
+        while large_pool.take_next_blocking().is_some() {}
+        assert!(
+            large_pool.caller_scratch.prescan.bound_lines.is_none(),
+            "large pool must not allocate caller_scratch during flush"
+        );
     }
 
     #[test]

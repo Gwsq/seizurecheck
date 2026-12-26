@@ -11081,7 +11081,7 @@ fn run_all6_p1b_parts(
 impl Analyzer {
     #[inline]
     fn packed_u64_cap(&self) -> usize {
-        (5440 / self.packed_u64_pool.len().max(1)).clamp(32, 80)
+        (5440 / self.packed_u64_pool.len().max(1)).clamp(64, 80)
     }
 
     #[inline]

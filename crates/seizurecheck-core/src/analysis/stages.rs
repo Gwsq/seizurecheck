@@ -424,8 +424,8 @@ impl PhotometryStage {
     }
 
     /// Maximum number of quantized `i16` luminance planes retained per photometry stage
-    /// (aligned with `AsyncPatternBounds::max_in_flight <= 24` to avoid drop/re-fault churn).
-    const MAX_LUM_Q_SPARES: usize = 24;
+    /// (covers a full 20-frame All-6 batch and `max_in_flight = 18` without drop/re-fault churn).
+    const MAX_LUM_Q_SPARES: usize = 20;
 
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
