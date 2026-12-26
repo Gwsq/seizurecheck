@@ -1334,9 +1334,10 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                if !lazy.is_settled() {
-                    self.lazy_red_share = Some(lazy);
+                if lazy.is_settled() {
+                    lazy.release_pass1_buffers();
                 }
+                self.lazy_red_share = Some(lazy);
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
                 extra.try_resolve_from_window(
@@ -1347,9 +1348,10 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                if !extra.is_settled() {
-                    self.lazy_red_share_extra = Some(extra);
+                if extra.is_settled() {
+                    extra.release_pass1_buffers();
                 }
+                self.lazy_red_share_extra = Some(extra);
             }
         }
     }
@@ -5871,9 +5873,10 @@ impl Analyzer {
                     self.ledger = Some(ledger);
                     return true;
                 }
-                if !lazy.is_settled() {
-                    self.lazy_red_share = Some(lazy);
+                if lazy.is_settled() {
+                    lazy.release_pass1_buffers();
                 }
+                self.lazy_red_share = Some(lazy);
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
                 let ok = extra.resolve_with_reader(
@@ -5891,9 +5894,10 @@ impl Analyzer {
                     self.ledger = Some(ledger);
                     return true;
                 }
-                if !extra.is_settled() {
-                    self.lazy_red_share_extra = Some(extra);
+                if extra.is_settled() {
+                    extra.release_pass1_buffers();
                 }
+                self.lazy_red_share_extra = Some(extra);
             }
         }
         if ledger.stretches.is_empty() {

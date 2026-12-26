@@ -2673,7 +2673,7 @@ impl Analyzer {
                 Detection(&'a mut DetectionStage),
                 RedDetection(&'a mut RedDetectionStage),
                 RedCohort(&'a mut red_cohorts::Cohorts),
-                LazyRed(Box<lazy_red_share::LazyRedShare>),
+                LazyRed(&'a mut lazy_red_share::LazyRedShare),
                 Pattern(&'a mut PatternDetector),
             }
 
@@ -2730,10 +2730,10 @@ impl Analyzer {
             for cohort in &mut self.red_cohorts {
                 tasks.push(ReleaseTask::RedCohort(cohort));
             }
-            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.take() {
+            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
                 tasks.push(ReleaseTask::LazyRed(lazy));
             }
-            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.take() {
+            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
                 tasks.push(ReleaseTask::LazyRed(lazy));
             }
             for stage in &mut self.patterns {
@@ -2756,7 +2756,7 @@ impl Analyzer {
                 ReleaseTask::Detection(v) => v.release_pass1_buffers(clear_transitions),
                 ReleaseTask::RedDetection(v) => v.release_pass1_buffers(clear_transitions),
                 ReleaseTask::RedCohort(v) => v.release_pass1_buffers(),
-                ReleaseTask::LazyRed(v) => drop(v),
+                ReleaseTask::LazyRed(v) => v.release_pass1_buffers(),
                 ReleaseTask::Pattern(v) => v.release_pass1_buffers(),
             });
             crate::flash::admission::drain_sync_scratch_pool();
@@ -2789,11 +2789,11 @@ impl Analyzer {
         for cohort in &mut self.red_cohorts {
             cohort.release_pass1_buffers();
         }
-        if drop_lazy_primary {
-            self.lazy_red_share = None;
+        if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
+            lazy.release_pass1_buffers();
         }
-        if drop_lazy_extra {
-            self.lazy_red_share_extra = None;
+        if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
+            lazy.release_pass1_buffers();
         }
         for stage in &mut self.patterns {
             if let Some(det) = stage.detector.as_mut() {
@@ -5304,7 +5304,7 @@ mod tests {
             Analyzer::new_patterns_only(&RULE_SETS, ViewingCondition::Default, format, par_bands)
                 .expect("par analyzer");
         assert!(par.can_batch_pattern_replay());
-        assert_eq!(par.batch_replay_chunk_size(), 8);
+        assert_eq!(par.batch_replay_chunk_size(), 4);
 
         let mut seq_kept = Vec::new();
         for (i, frame) in frames.iter().enumerate() {

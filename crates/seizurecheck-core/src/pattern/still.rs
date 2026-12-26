@@ -6011,6 +6011,12 @@ mod tests {
         );
     }
 
+    fn allocated_stillness(tiles: Tiles) -> Stillness {
+        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
+        st.ensure_allocated();
+        st
+    }
+
     #[test]
     fn far_history_elision_joint_neighbor_ambiguity_caught() {
         use super::{
@@ -6048,7 +6054,7 @@ mod tests {
         // under both axes (so `still[v]` is ALWAYS `false`), while `v`'s `own` edge is `Value`
         // under primary (`still[u].in_place = true`) and `Jumped` under alt (`still[u].in_place = false`).
         // Only a neighbor-aware check catches that `still[u]` flips!
-        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st = allocated_stillness(tiles);
         let mut kept_tiles = vec![Entry::default(); tiles.count()];
         kept_tiles[12] = make_entry(0, all_ok);
         kept_tiles[13] = make_entry(0, no_around_place);
@@ -6071,7 +6077,7 @@ mod tests {
         // Case 2: Two adjacent ambiguous tiles `v1 = (2, 2)` (12) and `v2 = (2, 3)` (13), where
         // each tile's primary `within` has all true, and each tile's alt fails `OWN_DIFFERENCE`
         // (leaving `in_place` true but flipping `unchanged` on both tiles jointly).
-        let mut st2 = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st2 = allocated_stillness(tiles);
         let mut kept_tiles2 = vec![Entry::default(); tiles.count()];
         kept_tiles2[12] = make_entry(0, all_ok);
         kept_tiles2[13] = make_entry(0, all_ok);
@@ -6099,7 +6105,7 @@ mod tests {
         // on `AROUND_DIFFERENCE` / `OWN_DIFFERENCE`, BUT an unambiguous shared neighbor `w = (2, 1)`
         // (index 11) and `w2 = (2, 4)` (index 14) already force `in_place = false` for ALL affected
         // tiles (`11, 12, 13, 14`) -> `still_min == still_max == Still::default()` -> MUST NOT flag!
-        let mut st3 = Stillness::new(tiles, 80, 80 * 80, grey());
+        let mut st3 = allocated_stillness(tiles);
         let mut kept_tiles3 = vec![Entry::default(); tiles.count()];
         let mut fixed_fail = all_ok;
         fixed_fail[0] = Known::Jumped;
