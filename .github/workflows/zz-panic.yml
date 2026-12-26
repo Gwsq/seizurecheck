@@ -15,13 +15,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [new, base]
+        code: [new, base, before1019, main]
+        include:
+          - {code: base, rev: ba89be530e0a3713ee434256609ef4d7bfd97165}
+          - {code: before1019, rev: 4ad9ab025f43b4d6772fcd57230262ba26aa6b01}
+          - {code: main, rev: e5686a4db022e601777815d5e8f51cfdba9d17ab}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
       - run: |
           set +e
-          if [ ${{ matrix.code }} = base ]; then git apply -R zz/src.patch || exit 9; git diff --stat; fi
-          ci/run bash -c 'export RUST_BACKTRACE=1; bash zz/shard.sh many 2673..2674' > one.log 2>&1; r=$?
-          grep -n -A60 'panicked at' one.log | grep -vE '/rustc/|core::|std::' | head -90; tail -25 one.log; echo "CODE ${{ matrix.code }} exit $r"
+          if [ -n "${{ matrix.rev }}" ]; then rm -rf crates/seizurecheck-core/src; git checkout ${{ matrix.rev }} -- crates/seizurecheck-core/src || exit 9; git diff --cached --stat | tail -1; fi
+          ci/run bash zz/repeat.sh > all.log 2>&1; r=$?
+          grep -E '^error|^  -->|^RUNS|cannot find' all.log | head -30; tail -5 all.log; echo "CODE ${{ matrix.code }} exit $r"
+          grep -B1 -A9 -m3 '^DIFFERS' all.log | cut -c1-900
         shell: bash
