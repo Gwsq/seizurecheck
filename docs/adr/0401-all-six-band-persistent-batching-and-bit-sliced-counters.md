@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # All-six band-persistent flash batching and bit-sliced counters
 
+Narrowed by [ADR 0653](0653-a-frame-alone-packs-the-runs-again.md): a frame analysed alone turns the bit
+slices back into the packed layout, and batches start again after it.
+
 ## Context and Problem Statement
 
 [ADR 0398](0398-band-persistent-multi-frame-flash-batching.md) introduced band-persistent
