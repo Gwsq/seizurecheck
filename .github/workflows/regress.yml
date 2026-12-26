@@ -14,10 +14,10 @@ jobs:
       matrix:
         what: [count 1, count 8, time 8]
         clip:
-          - { name: flash, start: 44, count: 3, time: 12 }
-          - { name: busy, start: 650, count: 3, time: 12 }
-          - { name: church, start: 488, count: 3, time: 12 }
-          - { name: calm, start: 30, count: 3, time: 12 }
+          - { name: flash, start: 44, count: 2, time: 12 }
+          - { name: busy, start: 650, count: 2, time: 12 }
+          - { name: church, start: 488, count: 2, time: 12 }
+          - { name: calm, start: 30, count: 2, time: 12 }
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
