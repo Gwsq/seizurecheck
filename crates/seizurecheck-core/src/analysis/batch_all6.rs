@@ -13011,6 +13011,33 @@ mod tests {
         }
     }
 
+    /// At 26 frames per second 9 frames last less than the 360 ms that Ofcom asks for between leading
+    /// edges, so a frame that can go over the limit is analysed alone.
+    #[test]
+    fn batches_start_again_after_a_flash_that_ended_them() {
+        let time_base = TimeBase::new(1, 26).expect("26 fps");
+        let format = test_format(128, 64);
+        // The left half flashes in the middle of the clip, and a corner always has a colour.
+        let frames: Vec<Frame> = (0..140)
+            .map(|pts| {
+                let lit = (30..54).contains(&pts) && pts % 4 < 2;
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    if row < 8 && col >= 120 {
+                        (110, 120, 136)
+                    } else {
+                        (if lit && col < 64 { 235 } else { 110 }, 128, 128)
+                    }
+                })
+            })
+            .collect();
+        let (expected, batched, longest) =
+            run_direct_and_in_ranges(format, &frames, &[0..20, 20..80, 80..140]);
+        let itu = expected.result(RuleSetId::ItuRBt1702).expect("ITU-R");
+        assert_eq!(itu.verdict, Verdict::Fail);
+        assert_eq!(batched, expected);
+        assert!(longest[2] > 1, "no batch after the flash: {longest:?}");
+    }
+
     /// The analysis of `frames` one at a time, and in batches when they come in `ranges`, with
     /// the frames of the longest batch in each range.
     fn run_direct_and_in_ranges(

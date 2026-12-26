@@ -14,6 +14,7 @@
 
 mod fallen;
 mod iso;
+mod pack;
 mod starts;
 pub(crate) mod tally;
 
@@ -1572,7 +1573,6 @@ impl Counter {
         !self.bs.is_empty()
             || (self.direct == 1
                 && self.hist_valid
-                && self.spill_valid
                 && (self.ring == 7 || self.ring == 11)
                 && usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK)))
     }
@@ -1584,6 +1584,9 @@ impl Counter {
     /// the count first. A still stretch records nothing, so the histogram can hold runs that are
     /// older than the ring of the bit slices reaches back, and the frames of a batch would take
     /// their places before they are counted out.
+    ///
+    /// The packed runs hold every start of the window, whether or not `spill` has all the older ones.
+    /// No frame of the batch looks further back.
     #[expect(
         clippy::too_many_lines,
         clippy::cast_possible_truncation,
@@ -1595,7 +1598,6 @@ impl Counter {
         }
         if self.direct != 1
             || !self.hist_valid
-            || !self.spill_valid
             || (self.ring != 7 && self.ring != 11)
             || !usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK))
         {
@@ -1603,6 +1605,7 @@ impl Counter {
         }
         self.advance_hist_window(window_from);
         self.bs_mode = true;
+        self.spill_valid = true;
         if self.heads.is_empty() {
             self.ensure_allocated(bands);
             let wf = self.hist_window_from;
@@ -2989,7 +2992,7 @@ impl Counter {
 
     /// Whether this counter will have a valid 41-frame `spill` extension once allocated.
     pub(crate) fn is_spill_eligible(&self) -> bool {
-        self.direct == 1 && self.hist_valid && self.spill_valid
+        self.can_enable_bitsliced() || (self.direct == 1 && self.hist_valid && self.spill_valid)
     }
 
     /// The newest frame at which any pixel started a run after a pause.

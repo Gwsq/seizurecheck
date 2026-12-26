@@ -1936,9 +1936,7 @@ impl Analyzer {
             .map_err(|error| AnalysisError::from_clock(error, position))?;
 
         let keep_from = self.oldest_frame_reached();
-        if self.countings.iter().any(|s| s.counter.is_bitsliced()) {
-            self.materialize_all_twins();
-        }
+        self.leave_bit_slices();
         let fused_detected = self.measure_and_detect_fused(frame, number, keep_from);
         if !fused_detected {
             self.measure(frame, number, keep_from);
