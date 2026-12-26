@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..8f8844fbf 100644
+index 68a47982a..9567d19b9 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 @@ -806,6 +806,25 @@ const RECENT_EVICTED_CAP: usize = 64;
@@ -412,7 +412,7 @@ index 68a47982a..8f8844fbf 100644
                      make_rgb_frame(w, h, pts, 25, |r, c| {
                          if (80..280).contains(&r) && (120..320).contains(&c) {
                              color
-@@ -16336,6 +16487,245 @@ mod tests {
+@@ -16336,6 +16487,247 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -515,6 +515,7 @@ index 68a47982a..8f8844fbf 100644
 +                }
 +            },
 +        );
++        assert_eq!(read_at_once, readers > 1 && !stretches.is_empty());
 +        check.read_again = by_the_readers.into_inner().expect("reads");
 +        while !read_at_once && !stretches.is_empty() {
 +            for &(first, last) in &stretches {
@@ -618,11 +619,11 @@ index 68a47982a..8f8844fbf 100644
 +        }
 +    }
 +
-+    /// The red and pink at the start is measured in memory. Too few frames are kept to prove the
-+    /// red and pink near the end there, so that part is read again. Once it is proved, the
-+    /// measurement of the start still stands, and the start isn't read again.
++    /// The red and pink at the start is measured in memory. Fewer frames are kept than one window
++    /// has, so the frames after each red and pink part are proved from the file. That clears them,
++    /// and the measurement of the start still stands, so nothing is read a second time for it.
 +    #[test]
-+    fn a_later_proof_from_the_file_does_not_read_the_start_again() {
++    fn a_later_proof_from_the_file_does_not_read_the_start_twice() {
 +        let calm = [60, 80, 100];
 +        let frames: Vec<Frame> = (0..840_i64)
 +            .map(|t| {
@@ -646,11 +647,12 @@ index 68a47982a..8f8844fbf 100644
 +            let (check, got) = check_red(&rules, &frames, 20, threads, readers);
 +            let case = format!("{threads} threads, {readers} readers");
 +            assert!(check.measured > 0, "{case}");
-+            let first = check.to_prove.iter().map(|&(first, _)| first).min();
-+            assert!(first > Some(700), "{case}: {:?}", check.to_prove);
-+            // The pattern check reads the start once.
-+            let start = check.read_again.iter().filter(|&&(first, _)| first == 0);
-+            assert_eq!(start.count(), 1, "{case}: {:?}", check.read_again);
++            assert_eq!(check.to_prove.len(), 2, "{case}");
++            let to_prove = check.to_prove.iter();
++            let positions: Vec<(u64, u64)> = to_prove
++                .map(|&(first, last)| (u64::from(first) - 1, u64::from(last) - 1))
++                .collect();
++            assert_eq!(check.read_again, positions, "{case}");
 +            assert_eq!(got, expected, "{case}");
 +        }
 +    }
