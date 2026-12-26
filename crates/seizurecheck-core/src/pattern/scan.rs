@@ -18446,9 +18446,11 @@ pub(crate) mod tests {
 
     #[test]
     fn staging_trim_cold_releases_fallback_buffers() {
-        let mut staging = super::Staging::default();
-        staging.samples = vec![super::ChainSample::default(); 256];
-        staging.dot_rows = vec![0_u32; 100_000];
+        let mut staging = super::Staging {
+            samples: vec![super::ChainSample::default(); 256],
+            dot_rows: vec![0_u32; 100_000],
+            ..Default::default()
+        };
 
         staging.trim_cold();
         assert_eq!(staging.samples.capacity(), 0);

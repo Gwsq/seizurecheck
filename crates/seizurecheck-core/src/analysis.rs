@@ -1018,6 +1018,10 @@ struct ExactDroppedReq<'a> {
 /// Evaluates `exact_dropped_for_stage` over `reqs`, deduplicating identical `(plane, stage params)`
 /// keys, reusing pooled `PreScanScratch` instances, and running distinct keys in parallel across
 /// `bands`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "deduplicates exact dropped requests and evaluates them across a bounded scratch pool"
+)]
 fn eval_exact_dropped_batch(
     reqs: &[ExactDroppedReq<'_>],
     width: usize,
@@ -1026,6 +1030,7 @@ fn eval_exact_dropped_batch(
     scratch_pool: &mut Vec<crate::pattern::PreScanScratch>,
     exceeds: &(impl Fn(u64) -> bool + Sync),
 ) -> Vec<crate::pattern::Dropped> {
+    const MAX_BOUND_SCRATCHES: usize = 2;
     if reqs.is_empty() {
         return Vec::new();
     }
@@ -1052,9 +1057,8 @@ fn eval_exact_dropped_batch(
         }
         impl Drop for ScratchGuard<'_> {
             fn drop(&mut self) {
-                const MAX_BOUND_SCRATCHES: usize = 4;
                 if let Some(mut sc) = self.scratch.take() {
-                    sc.trim_cold();
+                    sc.trim_for_idle_ledger();
                     let mut guard = self
                         .pool
                         .lock()
@@ -1117,8 +1121,8 @@ fn eval_exact_dropped_batch(
                 )
             })
             .collect();
-        scratch.trim_cold();
-        if scratch_pool.len() < 4 {
+        scratch.trim_for_idle_ledger();
+        if scratch_pool.len() < MAX_BOUND_SCRATCHES {
             scratch_pool.push(scratch);
         }
         out

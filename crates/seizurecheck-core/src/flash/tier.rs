@@ -2894,7 +2894,7 @@ mod tests {
         let mut strengths = super::RunStrengths::new(256, limit);
         assert_eq!(strengths.strong.len(), 256);
         assert_eq!(strengths.before.len(), 256);
-        assert!(!strengths.run_strong.is_empty());
+        assert_ne!(strengths.run_strong.len(), 0);
 
         strengths.release_pass1_buffers();
         assert_eq!(strengths.strong.capacity(), 0);

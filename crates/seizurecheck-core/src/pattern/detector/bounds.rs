@@ -2590,6 +2590,7 @@ impl PatternDetector {
              recent: &mut RecentPlanes,
              scratch_pool: &mut Vec<PreScanScratch>,
              recycled: &mut Vec<BoundPlane>| {
+                const MAX_BOUND_SCRATCHES: usize = 2;
                 if range.is_empty() {
                     return;
                 }
@@ -2669,7 +2670,6 @@ impl PatternDetector {
                     .or_else(|| {
                         (!bands.is_single_threaded() && to_scan.len() >= 2).then_some(bands)
                     });
-                const MAX_BOUND_SCRATCHES: usize = 2;
                 let scanned: Vec<ScannedPresence> = if let Some(par_bands) = run_bands {
                     struct ScratchGuard<'a> {
                         pool: &'a std::sync::Mutex<Vec<PreScanScratch>>,
