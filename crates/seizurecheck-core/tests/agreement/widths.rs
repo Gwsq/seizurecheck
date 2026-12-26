@@ -181,9 +181,9 @@ pub fn clip(seed: u64) -> Clip {
     let mut frames = Vec::with_capacity(length);
     for frame in 0..length {
         let colour = |row: usize, column: usize| {
-            let part = parts.iter().rev();
-            part.filter_map(|part| part.at(frame, row, column))
-                .next()
+            let mut parts = parts.iter().rev();
+            parts
+                .find_map(|part| part.at(frame, row, column))
                 // Groups begin once the video has colour.
                 .unwrap_or([ground, 128, if row < 2 { 140 } else { 128 }])
         };
