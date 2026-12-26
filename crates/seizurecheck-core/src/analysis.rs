@@ -1196,11 +1196,20 @@ fn verify_and_update_sampled_dropped_with_bands(
 
     let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
     let width = local_bands.width();
+    let of_previous = core::mem::take(&mut ledger.exact_dropped);
+
+    let over_a_limit = |bounds: &[(crate::pattern::Dropped, u64, u64)]| {
+        bounds
+            .iter()
+            .any(|(dropped, _, _)| exceeds(dropped.either))
+    };
 
     // If this frame is an unsampled checkpoint (that repeated an unverified sampled frame) OR
-    // we are already inside a dropped/inconclusive span, verify its own unverified stages inline
-    // so it stays certified without ever being poisoned to `None`.
-    if (!was_sampled || ledger.in_dropped_span)
+    // we are already inside a dropped/inconclusive span OR another stage opens one here, verify its
+    // own unverified stages inline so it stays certified without ever being poisoned to `None`.
+    if (!was_sampled
+        || ledger.in_dropped_span
+        || result.as_deref().is_some_and(over_a_limit))
         && unverified_mask != 0
         && let Some(bounds) = result.as_mut()
     {
@@ -1209,6 +1218,13 @@ fn verify_and_update_sampled_dropped_with_bands(
         for (s, stage) in patterns.iter().enumerate().take(8) {
             if ((unverified_mask >> s) & 1) != 0 {
                 let snap = &snapshots[s];
+                if snap.repeated
+                    && let Some(dropped) = of_previous[s]
+                {
+                    bounds[s].0 = dropped;
+                    ledger.exact_dropped[s] = Some(dropped);
+                    continue;
+                }
                 stage_indices.push(s);
                 reqs.push(ExactDroppedReq {
                     key: ExactDroppedKey {
@@ -1234,14 +1250,18 @@ fn verify_and_update_sampled_dropped_with_bands(
         );
         for (s, d) in stage_indices.into_iter().zip(dropped) {
             bounds[s].0 = d;
+            ledger.exact_dropped[s] = Some(d);
         }
         unverified_mask = 0;
     }
+    // The detector keeps the bound from before the exact count, and a repeat of the picture takes
+    // it over. So the repeat stays unverified where that bound hides pixels over a limit.
+    let hidden = (0..)
+        .zip(&ledger.exact_dropped)
+        .filter(|(_, dropped)| dropped.is_some_and(|dropped| exceeds(dropped.either)))
+        .fold(unverified_mask, |mask, (s, _)| mask | 1_u8 << s);
 
-    let triggers_retro = result.is_none()
-        || result
-            .as_ref()
-            .is_some_and(|b| b.iter().any(|&(d, _, _)| exceeds(d.either)));
+    let triggers_retro = result.as_deref().is_none_or(over_a_limit);
 
     if !was_sampled || unverified_mask == 0 || triggers_retro || ledger.in_dropped_span {
         if triggers_retro {
@@ -1400,7 +1420,7 @@ fn verify_and_update_sampled_dropped_with_bands(
             ledger.consecutive_retro = 0;
             *pattern_need_clean_checkpoint = false;
         }
-        ledger.last_unverified_mask = 0;
+        ledger.last_unverified_mask = hidden;
         return ledger.flush_sampled_pending();
     }
 
@@ -6060,6 +6080,230 @@ mod tests {
             actual, expected,
             "hysteresis-gated sampled coherence must match direct unsampled Analysis bit-for-bit"
         );
+    }
+
+    fn narrow_format(width: u32, height: u32) -> FrameFormat {
+        FrameFormat {
+            width,
+            height,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+            },
+            field_order: FieldOrder::Progressive,
+        }
+    }
+
+    /// The dropped pixels of every stage on three frames of a checkerboard, over the limits on each,
+    /// as `verify_and_update_sampled_dropped` leaves them. `found[frame][stage]` is what the scan
+    /// of that frame reported, `None` where it read a part of the lines and saw nothing over a
+    /// limit. The third frame repeats the second.
+    fn checkerboard_dropped(found: [[Option<u64>; 2]; 3]) -> Vec<Vec<bool>> {
+        use crate::bands::{BAND_ROWS, Bands};
+        use crate::pattern::{BoundPlane, Dropped, PreScanned};
+        use crate::rule_set::RULE_SETS;
+
+        let (width, height) = (128_usize, 96_usize);
+        let format = narrow_format(128, 96);
+        let mut analyzer =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("an analysis");
+        analyzer.part_from_pattern_stand_ins();
+        analyzer.enable_async_pattern_bounds(2);
+        analyzer.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
+        let limits = analyzer.pattern_area_limits();
+        let pixels = super::frame_pixels(analyzer.frame);
+        let bands = Bands::new(width);
+        let light = [20, 225].map(|cd| cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let squares = (0..height)
+            .flat_map(|row| (0..width).map(move |column| light[(row / 3 + column / 3) % 2]))
+            .collect();
+        let squares = std::sync::Arc::new(squares);
+        let blocks = width.div_ceil(BAND_ROWS) * height.div_ceil(BAND_ROWS);
+        let blocks = std::sync::Arc::new(vec![(light[0], light[1]); blocks]);
+        let stages = analyzer.patterns.len();
+        let (mut need_clean, mut scratch) = (false, Vec::new());
+        let ledger = analyzer.ledger.as_deref_mut().expect("a ledger");
+        let mut over = Vec::new();
+        for (number, found) in (1_u32..).zip(found) {
+            let repeated = number == 3;
+            let snapshots: Vec<super::BoundStageSnapshot> = analyzer
+                .patterns
+                .iter()
+                .map(|stage| super::BoundStageSnapshot {
+                    photometry: stage.key.photometry,
+                    luminance: BoundPlane::Exact(std::sync::Arc::clone(&squares)),
+                    block_ranges: std::sync::Arc::clone(&blocks),
+                    range: (light[0], light[1]),
+                    repeated,
+                    peer_index: None,
+                })
+                .collect();
+            let found = |stage: usize| found[stage.min(1)];
+            let scans: Vec<Option<PreScanned>> = (0..stages)
+                .map(|stage| {
+                    (!repeated).then(|| PreScanned::UnderCovered {
+                        present: Some(true),
+                        unsampled_exact: found(stage).is_some(),
+                    })
+                })
+                .collect();
+            let unverified = super::compute_unverified_dropped_mask(
+                !repeated,
+                &scans,
+                &snapshots,
+                &analyzer.patterns,
+                ledger.last_unverified_mask,
+            );
+            let mut bounds = Some(
+                (0..stages)
+                    .map(|stage| {
+                        let either = found(stage).unwrap_or(0);
+                        let dropped = Dropped {
+                            either,
+                            incoherent: either,
+                            two_directional: 0,
+                        };
+                        (dropped, 0, 0)
+                    })
+                    .collect(),
+            );
+            let _ = super::verify_and_update_sampled_dropped(
+                number,
+                !repeated,
+                unverified,
+                &mut bounds,
+                &snapshots,
+                &analyzer.patterns,
+                &mut need_clean,
+                ledger,
+                &mut scratch,
+                &bands,
+                &limits,
+                pixels,
+            );
+            let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
+            over.push(
+                bounds
+                    .expect("the bounds stay")
+                    .iter()
+                    .map(|(dropped, _, _)| exceeds(dropped.either))
+                    .collect(),
+            );
+        }
+        over
+    }
+
+    #[test]
+    fn a_repeat_takes_over_the_exact_count_of_dropped_pixels() {
+        // The scan of the second frame misses the squares and the exact count finds them. The third
+        // frame repeats the bound from before the exact count.
+        let all = Some(128 * 96);
+        let over = checkerboard_dropped([[all; 2], [None; 2], [Some(0); 2]]);
+        assert!(over.iter().flatten().all(|over| *over), "{over:?}");
+    }
+
+    #[test]
+    fn a_frame_over_a_limit_in_one_stage_counts_the_dropped_pixels_of_the_others() {
+        // Only the first stage sees the squares on the first frame.
+        let all = Some(128 * 96);
+        let over = checkerboard_dropped([[all, None], [all; 2], [all; 2]]);
+        assert!(over.iter().flatten().all(|over| *over), "{over:?}");
+    }
+
+    /// Spots of dark grey and of red on a grey ground, which change every three frames for two
+    /// seconds. Some scans of a part of the lines miss the dark spots.
+    fn spots(rate: u32) -> Vec<Frame> {
+        use crate::frame::ChromaSubsampling;
+
+        let (width, height) = (64_usize, 18_usize);
+        let format = narrow_format(64, 18);
+        let time_base = TimeBase::new(1, rate).expect("a rate");
+        let calm = 16;
+        let picture = |frame: usize| {
+            let spot = [[60, 128, 128], [63, 102, 240]][frame.saturating_sub(calm) / 3 % 2];
+            let colour = move |row: usize, column: usize| {
+                let within = row < 12 && column >= 10;
+                if frame >= calm && within && (row * 7 + column * 3 + row * column) % 5 == 0 {
+                    spot
+                } else {
+                    // Groups begin once the video has colour.
+                    [115, 128, if row < 2 { 140 } else { 128 }]
+                }
+            };
+            let plane = |component: usize, step: usize| -> Vec<u8> {
+                (0..height)
+                    .step_by(step)
+                    .flat_map(|row| (0..width).step_by(step).map(move |column| (row, column)))
+                    .map(|(row, column)| colour(row, column)[component])
+                    .collect()
+            };
+            let pixels = Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs420,
+                y: plane(0, 1),
+                cb: plane(1, 2),
+                cr: plane(2, 2),
+            };
+            let pts = i64::try_from(frame).expect("few frames");
+            Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+        };
+        let seconds = usize::try_from(rate).expect("a small rate") * 2;
+        (0..calm + seconds + calm).map(picture).collect()
+    }
+
+    #[test]
+    fn an_uncounted_pattern_starts_at_the_same_frame_in_every_order_of_the_scans() {
+        use super::pattern_async::ScansSeen;
+        use crate::rule_set::RULE_SETS;
+
+        for rate in [12, 24, 25, 30] {
+            let frames = spots(rate);
+            let format = *frames[0].format();
+            let mut alone =
+                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("an analysis");
+            for frame in &frames {
+                alone.push(frame).expect("a frame in order");
+            }
+            let expected = alone.finish().expect("an analysis");
+            assert!(
+                format!("{expected:?}").contains("UncountedPattern"),
+                "{rate} fps"
+            );
+            for seen in [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd] {
+                let threads = std::num::NonZeroUsize::new(8).expect("8 threads");
+                let mut parallel = crate::analysis::ParallelAnalyzer::new(
+                    &RULE_SETS,
+                    ViewingCondition::Default,
+                    format,
+                    threads,
+                    true,
+                    1 << 22,
+                )
+                .expect("an analysis");
+                parallel.keep_recent(1 << 24);
+                parallel.see_scans(seen);
+                let feed = parallel.feed_with_pictures(
+                    |offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            offer(frame.clone(), next).expect("a frame in order");
+                        }
+                    },
+                    |_, _| {},
+                );
+                feed.expect("every frame");
+                parallel.replay_recent(None, |_, _| {});
+                for (first, last) in parallel.replay_stretches(None) {
+                    for at in first..=last {
+                        parallel.replay(at, &frames[usize::try_from(at).expect("few frames")]);
+                    }
+                }
+                let found = parallel.finish(None).expect("an analysis");
+                assert_eq!(found.as_ref(), Some(&expected), "{rate} fps, {seen:?}");
+            }
+        }
     }
 
     #[test]
