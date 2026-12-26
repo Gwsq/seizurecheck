@@ -278,7 +278,8 @@ impl Counter {
                     paused &= !bits;
                 }
             }
-            offset += band.num_blocks * 64;
+            // The last block of a band can be partly empty.
+            offset += band.pixels;
         }
         self.iso = Some(Box::new(plain));
     }
@@ -534,22 +535,24 @@ mod tests {
 
     #[test]
     fn the_starts_saved_from_bit_slices_are_those_of_each_pixel() {
-        let (mut counter, bands) = counter(128, true);
-        let mut paused = 0;
-        for now in 1..=FRAMES {
-            let from = now.saturating_sub(WINDOW - 1).max(1);
-            let arrived = transitions(counter.pixels, now);
-            counter.record(&arrived, None, now, from, None, &bands);
-            let mut sliced = counter.clone();
-            sliced.enable_or_convert_bitsliced(&bands, from);
-            assert!(!sliced.bs.is_empty(), "frame {now}");
-            sliced.save_bit_sliced_starts();
-            let found = sliced.iso.as_ref().expect("the starts");
-            let expected = packed_one_by_one(&counter, from);
-            assert_same(found, &expected, from, &format!("{now}"));
-            paused += found.pause.iter().filter(|&&date| date > 0).count();
+        for width in WIDTHS {
+            let (mut counter, bands) = counter(width, true);
+            let mut paused = 0;
+            for now in 1..=FRAMES {
+                let from = now.saturating_sub(WINDOW - 1).max(1);
+                let arrived = transitions(counter.pixels, now);
+                counter.record(&arrived, None, now, from, None, &bands);
+                let mut sliced = counter.clone();
+                sliced.enable_or_convert_bitsliced(&bands, from);
+                assert!(!sliced.bs.is_empty(), "frame {now}, {width}");
+                sliced.save_bit_sliced_starts();
+                let found = sliced.iso.as_ref().expect("the starts");
+                let expected = packed_one_by_one(&counter, from);
+                assert_same(found, &expected, from, &format!("{now}, {width}"));
+                paused += found.pause.iter().filter(|&&date| date > 0).count();
+            }
+            assert!(paused > 0);
         }
-        assert!(paused > 0);
     }
 
     #[test]

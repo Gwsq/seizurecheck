@@ -13462,14 +13462,20 @@ mod tests {
     /// the frames are analysed one by one from there on.
     #[test]
     fn flashes_and_stripes_at_the_right_edge_count_the_same_in_batches_at_widths_of_phone_video() {
-        for (width, rate, flashing) in [
-            (1080, 30, 1080 / 2),
-            (720, 30, 720 / 2),
-            (406, 30, 406 / 2),
-            (1078, 30, 1078 / 2),
-            (1080, 30, 1080 * 3 / 4),
-            (406, 24, 406 * 3 / 4),
-            (1078, 24, 1078 * 3 / 4),
+        // A flash of 3/4 of the columns is over an area limit, so at 30 frames per second no batch
+        // follows it. Where it begins with frame 40, batches come before it.
+        for (width, rate, flashing, flashes) in [
+            (1080, 30, 1080 / 2, 0..45),
+            (720, 30, 720 / 2, 0..45),
+            (406, 30, 406 / 2, 0..45),
+            (1078, 30, 1078 / 2, 0..45),
+            (1080, 30, 1080 * 3 / 4, 0..45),
+            (1080, 30, 1080 * 3 / 4, 40..75),
+            (720, 30, 720 * 3 / 4, 40..75),
+            (406, 30, 406 * 3 / 4, 40..75),
+            (1078, 30, 1078 * 3 / 4, 40..75),
+            (406, 24, 406 * 3 / 4, 0..45),
+            (1078, 24, 1078 * 3 / 4, 0..45),
         ] {
             let format = test_format(width, 48);
             let time_base = TimeBase::new(1, rate).expect("a frame rate");
@@ -13479,7 +13485,9 @@ mod tests {
                     make_ycbcr_frame(format, index, time_base, |row, col| {
                         let from_edge = width - 1 - col;
                         match row {
-                            0..20 if from_edge < flashing && lit && index < 45 => (200, 128, 128),
+                            0..20 if from_edge < flashing && lit && flashes.contains(&index) => {
+                                (200, 128, 128)
+                            }
                             20..28 if from_edge < 90 && lit && index >= 20 => (63, 102, 240),
                             32..48 if from_edge < width * 2 / 3 && index >= 30 => {
                                 (if col / 4 % 2 == 0 { 30 } else { 220 }, 128, 128)
@@ -13490,10 +13498,11 @@ mod tests {
                 })
                 .collect();
             let whole = 0..frames.len();
-            let clip = format!("width {width}, {rate} fps, {flashing} columns flash");
+            let clip =
+                format!("width {width}, {rate} fps, {flashing} columns flash in {flashes:?}");
             assert_together_as_alone(format, &frames, std::slice::from_ref(&whole), &clip);
             let (_, batches) = run_in_ranges(format, &frames, std::slice::from_ref(&whole));
-            let one_by_one = rate == 30 && flashing > width / 2;
+            let one_by_one = rate == 30 && flashing > width / 2 && flashes.start == 0;
             assert!(one_by_one || batches[0] > 1, "{clip}: no batch");
         }
     }
