@@ -2534,15 +2534,10 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 4)
     }
 
-    /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
-    /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
-    /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
-    /// intact for in-window pattern replay.
-    ///
-    /// Flash, counting, detection, tier, and batch pools are freed *before*
-    /// `flush_async_pattern_bounds` so end-of-stream pattern draining does not peak on top of
-    /// dead Pass-1 flash state.
-    pub(super) fn release_pass1_flash_buffers(&mut self) {
+    /// Releases dead Pass-1 flash, detection, counting, tier, and batch buffers before
+    /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
+    /// does not peak on top of dead Pass-1 flash state.
+    pub(super) fn release_pass1_flash_only(&mut self) {
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2586,6 +2581,18 @@ impl Analyzer {
             cohort.release_pass1_buffers();
         }
         crate::flash::admission::drain_sync_scratch_pool();
+    }
+
+    /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
+    /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
+    /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
+    /// intact for in-window pattern replay.
+    ///
+    /// Flash, counting, detection, tier, and batch pools are freed *before*
+    /// `flush_async_pattern_bounds` so end-of-stream pattern draining does not peak on top of
+    /// dead Pass-1 flash state.
+    pub(super) fn release_pass1_flash_buffers(&mut self) {
+        self.release_pass1_flash_only();
         self.flush_async_pattern_bounds();
         self.async_window = None;
         if let Some(ledger) = self.ledger.as_deref_mut() {

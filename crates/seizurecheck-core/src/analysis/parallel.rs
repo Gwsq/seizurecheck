@@ -305,6 +305,9 @@ pub struct ParallelAnalyzer {
     replay_key: [u64; 2],
     fingerprints: Vec<u64>,
     queue_capacity: usize,
+    /// When set by a single-stream caller, releases dead Pass-1 flash and batch buffers right
+    /// before draining `flush_async_pattern_bounds` at the end of [`Self::feed_using`].
+    release_flash_on_feed_end: bool,
 }
 
 type PictureSink<'a> = dyn FnMut(u64, Arc<Frame>) + Send + 'a;
@@ -588,6 +591,7 @@ impl ParallelAnalyzer {
             replay_key: new_replay_key(),
             fingerprints: Vec::new(),
             queue_capacity: QUEUE,
+            release_flash_on_feed_end: false,
         };
         analysis.set_queue_capacity(queue_capacity);
         if let Some(workers) = pattern_workers {
@@ -846,6 +850,7 @@ impl ParallelAnalyzer {
             .split_first_mut()
             .ok_or(AnalysisError::NoFrames)?;
         let window = &mut self.window;
+        let release_flash_on_feed_end = self.release_flash_on_feed_end;
         if others.is_empty() && !first.pass.uses_bounds() {
             return Ok(source(&mut |frame, next| first.offer(&frame, next)));
         }
@@ -951,8 +956,11 @@ impl ParallelAnalyzer {
                                     }
                                 },
                             )?;
-                            first.flush_async_pattern_bounds();
                             captures.end(first, limit, &mut sink);
+                            if release_flash_on_feed_end {
+                                first.release_pass1_flash_only();
+                            }
+                            first.flush_async_pattern_bounds();
                             if !first.pattern_bounds_resolved() {
                                 incomplete.store(true, Ordering::Relaxed);
                             }
@@ -1095,6 +1103,12 @@ impl ParallelAnalyzer {
             .flat_map(|analyzer| analyzer.replay_stretches(end))
             .map(|(first, last)| (u64::from(first - 1), u64::from(last - 1)))
             .collect()
+    }
+
+    /// Signals that the next `feed*` call supplies the complete input stream so dead Pass-1
+    /// flash and batch buffers can be freed before draining in-flight pattern bounds at EOF.
+    pub fn release_flash_on_feed_end(&mut self) {
+        self.release_flash_on_feed_end = true;
     }
 
     /// Releases dead Pass-1 flash and batch buffers once all frames have been offered, before

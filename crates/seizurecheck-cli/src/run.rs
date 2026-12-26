@@ -1887,9 +1887,9 @@ fn plan_parallel_schedule(
         }
     }
     let recent_budget = if parallel && has_patterns && rule_sets_len >= 6 && threads >= 12 {
-        usize::try_from(pixels.saturating_mul(120)).ok()
+        usize::try_from(pixels.saturating_mul(96)).ok()
     } else if parallel && has_patterns && threads >= 8 && spare > 0 {
-        let half_spare = (spare / 2).min(pixels.saturating_mul(120));
+        let half_spare = (spare / 2).min(pixels.saturating_mul(96));
         spare = spare.saturating_sub(half_spare);
         usize::try_from(half_spare).ok()
     } else {
@@ -2925,6 +2925,7 @@ fn decode(
                 presentation = state;
                 frame
             }));
+        analyzer.release_flash_on_feed_end();
         let offered = analyzer
             .feed_with_arc_pictures(
                 |worker| offer(frames, worker, map_frame_at, listener),
@@ -4398,7 +4399,7 @@ mod tests {
     #[test]
     fn cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p() {
         let (format, info) = fixture_1080p25_info();
-        let window = usize::try_from(1920_u64 * 1080 * 120).expect("window fits");
+        let window = usize::try_from(1920_u64 * 1080 * 96).expect("window fits");
         let cases = [
             // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB).
             ScheduleExpect {

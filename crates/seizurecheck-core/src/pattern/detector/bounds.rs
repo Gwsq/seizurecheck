@@ -209,6 +209,13 @@ impl PreScanScratch {
         self.raster = Vec::new();
         self.touched = Vec::new();
     }
+
+    /// Releases cold fallback buffers *and* full-frame `CompactPlanes` (16.6 MiB at 1080p) when
+    /// returning a scratch buffer to the infrequently used `Ledger::bound_scratches` pool.
+    pub(crate) fn trim_for_idle_ledger(&mut self) {
+        self.trim_cold();
+        self.compact = scan::CompactPlanes::default();
+    }
 }
 
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
@@ -2662,7 +2669,7 @@ impl PatternDetector {
                     .or_else(|| {
                         (!bands.is_single_threaded() && to_scan.len() >= 2).then_some(bands)
                     });
-                const MAX_BOUND_SCRATCHES: usize = 4;
+                const MAX_BOUND_SCRATCHES: usize = 2;
                 let scanned: Vec<ScannedPresence> = if let Some(par_bands) = run_bands {
                     struct ScratchGuard<'a> {
                         pool: &'a std::sync::Mutex<Vec<PreScanScratch>>,
@@ -2671,7 +2678,7 @@ impl PatternDetector {
                     impl Drop for ScratchGuard<'_> {
                         fn drop(&mut self) {
                             if let Some(mut sc) = self.scratch.take() {
-                                sc.trim_cold();
+                                sc.trim_for_idle_ledger();
                                 let mut guard = self
                                     .pool
                                     .lock()
@@ -2718,7 +2725,7 @@ impl PatternDetector {
                         .into_iter()
                         .map(|item| scan_one(&mut scratch, item))
                         .collect();
-                    scratch.trim_cold();
+                    scratch.trim_for_idle_ledger();
                     if scratch_pool.len() < MAX_BOUND_SCRATCHES {
                         scratch_pool.push(scratch);
                     }
@@ -5031,13 +5038,17 @@ mod tests {
         );
         assert!(mature.unwrap_or(0) > 0);
         assert!(
-            scratch_pool.len() <= 4,
-            "compact_recent_range must cap bound_scratches at 4, got {}",
+            scratch_pool.len() <= 2,
+            "compact_recent_range must cap bound_scratches at 2, got {}",
             scratch_pool.len()
         );
         for sc in &scratch_pool {
             assert_eq!(sc.exact_u32.capacity(), 0);
             assert_eq!(sc.raster.capacity(), 0);
+            assert!(
+                sc.compact.iter().all(|p| p.capacity() == 0),
+                "idle bound_scratches must release CompactPlanes"
+            );
         }
     }
 }
