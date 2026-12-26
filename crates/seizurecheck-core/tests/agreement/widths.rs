@@ -209,6 +209,7 @@ fn clip_of(seed: u64, bursts: bool) -> Clip {
     } else {
         random.of(&[24, 25, 27, 28, 29, 30, 30, 30, 30, 30, 30, 31, 33, 38, 44])
     };
+    let rate = std::env::var("ZZ_RATE").map_or(rate, |rate| rate.parse().expect("a rate"));
     let times = random.of(&["even", "even", "even", "even", "another rate", "uneven"]);
     let length = 80 + random.below(if bursts { 121 } else { 61 });
     // Large flashes end the groups. After a second and a half there are some to end.

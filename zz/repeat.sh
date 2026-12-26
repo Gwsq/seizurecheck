@@ -1,13 +1,14 @@
 #!/bin/bash
-# each clip many times: RUNS seed differing-runs of runs
-export CARGO_BUILD_JOBS=4 SEIZURECHECK_TEST_MEMORY_MB=1800
+# the clip many times at several rates
+export CARGO_BUILD_JOBS=4 SEIZURECHECK_TEST_MEMORY_MB=1800 SEIZURECHECK_SEEDS=1420..1421
 cargo test -p seizurecheck-core --test agreement --no-run || exit 7
-for seed in 2673 1420; do
-  n=60; [ $seed = 2673 ] && n=3; bad=0; ran=0
-  for i in $(seq $n); do
-    SEIZURECHECK_SEEDS=$seed..$((seed + 1)) cargo test -q -p seizurecheck-core --test agreement -- --ignored --nocapture at_many_random_widths > one.log 2>&1
+for rate in 12 24 25 26 30; do
+  export ZZ_RATE=$rate; bad=0; ran=0
+  for i in $(seq 60); do
+    cargo test -q -p seizurecheck-core --test agreement -- --ignored --nocapture at_many_random_widths > one.log 2>&1
     grep -q "of 1 clips fail" one.log && ran=$((ran + 1))
-    grep -q "^DIFFERS" one.log && { bad=$((bad + 1)); [ $bad -le 2 ] && grep -A9 "^DIFFERS" one.log; grep "threads, \|in parts\|in groups" one.log | cut -c1-40 | sort | uniq -c; }
+    grep -q "^DIFFERS" one.log && { bad=$((bad + 1)); [ $bad = 1 ] && grep -A12 "^DIFFERS" one.log; }
   done
-  echo "RUNS $seed differ $bad of $ran compared, $n started"
+  echo "RUNS 1420 at $rate fps differ $bad of $ran compared"
+  mkdir -p target/zz/$rate; SEIZURECHECK_CLIPS=/work/target/zz/$rate cargo test -q -p seizurecheck-core --test agreement -- --ignored dump_random_widths > /dev/null 2>&1; ls -la target/zz/$rate
 done

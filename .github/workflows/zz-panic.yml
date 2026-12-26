@@ -2,7 +2,7 @@
 name: One clip
 on:
   push:
-    branches: [tmp/1084-panic2]
+    branches: [tmp/1420rate]
 permissions:
   contents: read
 env:
@@ -15,10 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [join, v070]
+        code: [join, v070, main]
         include:
           - {code: join, rev: fca747eb38944c0b5a4960127200b830795dcb77}
           - {code: v070, rev: 8a4dae2007a90ad43658570f5c6358378fc268fe}
+          - {code: main, rev: e5686a4db022e601777815d5e8f51cfdba9d17ab}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
@@ -29,3 +30,6 @@ jobs:
           grep -E '^error|^  -->|^RUNS|cannot find' all.log | head -30; tail -5 all.log; echo "CODE ${{ matrix.code }} exit $r"
           grep -B1 -A9 -m3 '^DIFFERS' all.log | cut -c1-900
         shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.code == 'join'
+        with: {name: clips, path: target/zz, retention-days: 3}
