@@ -1278,6 +1278,9 @@ impl Analyzer {
         end: WindowEnd,
         capture: &mut dyn FnMut(u64, &Frame),
     ) {
+        if matches!(end, WindowEnd::Reading { .. }) && frame_pixels(self.frame) > 500_000 {
+            return;
+        }
         let mut last_captured: Option<u64> = None;
         let mut emit = |frame_idx: u64, frame: &Frame| {
             if last_captured != Some(frame_idx) {
@@ -3757,7 +3760,11 @@ impl Analyzer {
         reason = "poll, eviction guard, and snapshot dispatch share window range computations"
     )]
     pub(super) fn step_async_window(&mut self, window: Option<&super::parallel::ReplayWindow>) {
-        if !self.use_async_window() || self.ledger.is_none() || !self.pattern_bounds_resolved() {
+        if !self.use_async_window()
+            || self.ledger.is_none()
+            || !self.pattern_bounds_resolved()
+            || frame_pixels(self.frame) > 500_000
+        {
             return;
         }
         let active_window = window.filter(|w| w.budget > 0 && !w.pictures.is_empty());
@@ -5732,6 +5739,7 @@ impl Analyzer {
         struct RecycledReplayScratch {
             scratches: Vec<Option<crate::pattern::ReplayScratch>>,
             pattern_staging: crate::pattern::Staging,
+            map_pool: Arc<crate::pattern::MapBufferPool>,
         }
 
         struct WorkerReuse {
@@ -5904,10 +5912,9 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
+        let max_worker_pool = (self.photometries.len().max(1) * 8).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
-        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::default());
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
         let split_restart = Arc::new(Restart {
             photometries: self
@@ -6942,6 +6949,7 @@ impl Analyzer {
                 if let Some(RecycledReplayScratch {
                     scratches,
                     pattern_staging,
+                    map_pool,
                 }) = recycled
                 {
                     for (src_scratch, dst_s) in scratches.into_iter().zip(&mut fresh.patterns) {
@@ -6950,11 +6958,11 @@ impl Analyzer {
                         }
                     }
                     fresh.pattern_staging = pattern_staging;
-                }
-                fresh.map_pool = Arc::clone(&shared_map_pool);
-                for stage in &mut fresh.patterns {
-                    if let Some(det) = stage.detector.as_mut() {
-                        det.set_bound_map_pool(Arc::clone(&shared_map_pool));
+                    fresh.map_pool = map_pool;
+                    for stage in &mut fresh.patterns {
+                        if let Some(det) = stage.detector.as_mut() {
+                            det.set_bound_map_pool(Arc::clone(&fresh.map_pool));
+                        }
                     }
                 }
                 if trial.is_some()
@@ -7037,7 +7045,7 @@ impl Analyzer {
                     }
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
-                    threads.clamp(4, 6)
+                    threads.clamp(4, 8)
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
@@ -8187,10 +8195,12 @@ impl Analyzer {
                     .collect();
                 let mut pattern_staging = core::mem::take(&mut fresh.pattern_staging);
                 pattern_staging.trim_cold();
+                let map_pool = Arc::clone(&fresh.map_pool);
                 drop(fresh);
                 reuse.recycled = Some(RecycledReplayScratch {
                     scratches,
                     pattern_staging,
+                    map_pool,
                 });
                 if allow_still_skip && still_skip_retry {
                     continue;
