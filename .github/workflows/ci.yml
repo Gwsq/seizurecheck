@@ -15,10 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
-          - {issue: head, what: core-lib, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
-          - {issue: head, what: agreement, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
-          - {issue: head, what: flash, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: program-pairmem, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: program-pairfps, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
