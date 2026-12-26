@@ -10393,8 +10393,7 @@ impl<'a> SnapCountings<'a> {
 }
 
 /// Counts the transitions of each box of one band on the pixels with enough runs, for a counter
-/// in bit slices, whose frames are a multiple of 64 pixels wide. `None` where no such pixel has
-/// a transition.
+/// in bit slices. `None` where no such pixel has a transition.
 #[expect(
     clippy::too_many_arguments,
     reason = "one hot loop over the marked blocks and one over all blocks, on the same counts"
