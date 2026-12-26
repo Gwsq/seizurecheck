@@ -1632,10 +1632,11 @@ out of that, and the warning for an uncounted pattern could start too late
 video holds more memory. Video with more detail kept its frames before and holds what it held.
 
 Figures of 2026-12-26 on GitHub's Linux runners with 4 processors and 16 GB, release builds without and with
-the change. The calm clips were drawn as H.264 without loss, in 8-bit 4:2:0 with BT.709 colours, 2.5 seconds
-each. *Shapes* are two rectangles and a disc, each in one grey, that move over a flat ground. *Wall* is light
-that moves slowly over a wall with one bright rectangle. The detailed clips are 2.5 seconds of Big Buck Bunny
-at the same size and rate, the fast cuts at 1920 by 1080 and the forest at 3840 by 2160.
+the change. The first table is of the code of version 0.7.1. The calm clips were drawn as H.264 without loss,
+in 8-bit 4:2:0 with BT.709 colours, 2.5 seconds each. *Shapes* are two rectangles and a disc, each in one
+grey, that move over a flat ground. *Wall* is light that moves slowly over a wall with one bright rectangle.
+The detailed clips are 2.5 seconds of Big Buck Bunny at the same size and rate, the fast cuts at 1920 by 1080
+and the forest at 3840 by 2160.
 
 The command was `seizurecheck --threads 4 --memory <limit> --rule-set ofcom --no-html --json out.json
 clip.mp4`, also with 24 threads and without `--rule-set ofcom`. `<limit>` was a little more than the memory from
@@ -1655,12 +1656,11 @@ which the full parallel pass starts. Medians of three peaks at 1920 by 1080, in 
 Under all six rule sets the peak hardly moves here, probably because another part of the analysis sets it. At 30
 frames per second it seems to come after the first second: there frames are no longer grouped, and none is kept.
 
-The next table comes from a trial state for version 1.0.0. It has the longer groups of
-[issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019), the small parallel pass of
-[issue 1063](https://github.com/martinfrancois/seizurecheck/issues/1063) and other changes that wait for that
-version. With the longer groups, video at 30 frames per second is grouped throughout, not only in its first
-second. Of the two parallel passes the small one holds less, so the kept frames show more. `<limit>` was a little
-more than the memory from which that pass starts:
+The next table is of a state on the way to version 1.0.0. It has the longer groups of [issue
+1019](https://github.com/martinfrancois/seizurecheck/issues/1019) and the small parallel pass of [issue
+1063](https://github.com/martinfrancois/seizurecheck/issues/1063). With the longer groups, video at 30 frames
+per second is grouped throughout, not only in its first second. Of the two parallel passes the small one holds
+less, so the kept frames show more. `<limit>` was a little more than the memory from which that pass starts:
 
 | Rule sets | Picture and frames per second | Threads | Shapes, before | After | Wall, before | After | Detailed clip, after |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
