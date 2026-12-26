@@ -4951,12 +4951,12 @@ mod tests {
 
     #[test]
     fn mature_pixels_caps_bound_scratch_pool_and_trims_cold_buffers() {
-        use core::num::NonZeroUsize;
         use crate::pattern::detector::DetectorKey;
         use crate::pattern::still::GreyCodes;
         use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
         use crate::rule_set::CriticalDifference;
         use crate::viewing_condition::ViewingCondition;
+        use core::num::NonZeroUsize;
 
         let width: usize = 320;
         let height: usize = 180;

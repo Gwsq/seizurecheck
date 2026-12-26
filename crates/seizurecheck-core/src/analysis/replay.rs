@@ -3945,9 +3945,7 @@ impl Analyzer {
             return;
         }
 
-        let (slice_oldest, slice_last) = if !needs_roll
-            && let Some(s) = &stretch0
-        {
+        let (slice_oldest, slice_last) = if !needs_roll && let Some(s) = &stretch0 {
             let first = s.from.saturating_sub(1).max(1);
             let start = ledger.run.as_ref().map_or(first, |r| r.expected);
             let lo = first.min(start).saturating_sub(16).max(oldest);
