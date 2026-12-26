@@ -3886,14 +3886,15 @@ mod tests {
 
     /// One rule set's result for `frames`, one frame at a time.
     fn one_at_a_time(rule_set: &RuleSet, frames: &[Frame]) -> Analysis {
+        together_one_at_a_time(core::slice::from_ref(rule_set), frames)
+    }
+
+    /// The results of `rule_sets` for `frames`, one frame at a time.
+    fn together_one_at_a_time(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
         let format = *frames[0].format();
-        let mut analyzer = Analyzer::new(
-            core::slice::from_ref(rule_set),
-            ViewingCondition::Default,
-            format,
-        )
-        .expect("content the rule set measures")
-        .map_flashes();
+        let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
+            .expect("content the rule sets measure")
+            .map_flashes();
         for frame in frames {
             analyzer.push(frame).expect("frames in order");
         }
@@ -3908,17 +3909,30 @@ mod tests {
         frames: &[Frame],
         ranges: &[std::ops::Range<usize>],
     ) -> (Option<Analysis>, bool, usize) {
+        let mut analyzer = parallel(core::slice::from_ref(rule_set), frames);
+        feed(&mut analyzer, frames, ranges);
+        let compact = analyzer.primary_mut().used_soa_bits_band_batch;
+        let longest = analyzer.primary_mut().max_committed_band_batch;
+        (replayed(analyzer, frames), compact, longest)
+    }
+
+    fn parallel(rule_sets: &[RuleSet], frames: &[Frame]) -> ParallelAnalyzer {
         let mut analyzer = ParallelAnalyzer::new(
-            core::slice::from_ref(rule_set),
+            rule_sets,
             ViewingCondition::Default,
             *frames[0].format(),
             NonZeroUsize::new(4).expect("4 threads"),
             true,
             1 << 22,
         )
-        .expect("content the rule set measures")
+        .expect("content the rule sets measure")
         .map_flashes();
         analyzer.set_queue_capacity(64);
+        analyzer
+    }
+
+    /// Hands over the frames of each range in one call.
+    fn feed(analyzer: &mut ParallelAnalyzer, frames: &[Frame], ranges: &[std::ops::Range<usize>]) {
         for range in ranges {
             analyzer
                 .feed(|offer| {
@@ -3929,14 +3943,44 @@ mod tests {
                 })
                 .expect("a feed");
         }
-        let compact = analyzer.primary_mut().used_soa_bits_band_batch;
-        let longest = analyzer.primary_mut().max_committed_band_batch;
-        for (first, last) in analyzer.replay_stretches(None) {
-            for position in first..=last {
-                analyzer.replay(position, &frames[usize::try_from(position).unwrap()]);
+    }
+
+    /// Two to five rule sets together can pair counts that share the runs of a block, and a batch gives
+    /// each count runs of its own first. The counts of the frames after it come from there.
+    #[test]
+    fn a_few_rule_sets_together_give_the_result_of_single_frames() {
+        let mut shared_before_a_batch = 0;
+        for chosen in 1_usize..(1 << RULE_SETS.len()) - 1 {
+            let rule_sets: Vec<_> = (0..RULE_SETS.len())
+                .filter(|index| chosen >> index & 1 == 1)
+                .map(|index| RULE_SETS[index])
+                .collect();
+            if rule_sets.len() < 2 {
+                continue;
+            }
+            for seed in 0..4_u64 {
+                let clip = varied::quick(seed * 64 + chosen as u64 + 1, 100);
+                let mut analyzer = parallel(&rule_sets, &clip.frames);
+                let shared = analyzer
+                    .primary_mut()
+                    .countings
+                    .iter()
+                    .any(|stage| stage.twin_parent.is_some());
+                feed(&mut analyzer, &clip.frames, &clip.ranges);
+                let batched = analyzer.primary_mut().max_committed_band_batch > 1;
+                shared_before_a_batch += usize::from(shared && batched);
+                if let Some(result) = replayed(analyzer, &clip.frames) {
+                    let names: Vec<_> = rule_sets.iter().map(|rule_set| rule_set.id).collect();
+                    let expected = together_one_at_a_time(&rule_sets, &clip.frames);
+                    assert_eq!(result, expected, "{names:?}, {}", clip.name);
+                }
             }
         }
-        (analyzer.finish(None).expect("frames"), compact, longest)
+        println!("{shared_before_a_batch} clips shared runs before a batch");
+        assert!(
+            shared_before_a_batch > 0,
+            "no clip shared runs before a batch"
+        );
     }
 
     #[test]

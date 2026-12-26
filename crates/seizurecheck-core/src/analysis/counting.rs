@@ -1623,21 +1623,23 @@ impl Analyzer {
             starts[0], starts[1],
             "both counters of a pair start together"
         );
-        if !starts[0] {
-            return;
+        if starts[0] {
+            self.copy_shared_blocks(ci, pi, &detached);
         }
-        let num_bands = self.countings[ci].counter.num_bands();
-        let (parent, child) = if pi < ci {
-            let (left, right) = self.countings.split_at_mut(ci);
-            (&left[pi], &mut right[0])
-        } else {
-            let (left, right) = self.countings.split_at_mut(pi);
-            (&right[0], &mut left[ci])
-        };
-        for (b, band_detached) in detached.iter().enumerate().take(num_bands) {
+    }
+
+    /// Gives the counter of stage `ci` the runs of the blocks that it shares with its twin parent
+    /// `pi`, those not in `detached`.
+    fn copy_shared_blocks(&mut self, ci: usize, pi: usize, detached: &[Vec<u64>]) {
+        let [parent, child] = self
+            .countings
+            .get_disjoint_mut([pi, ci])
+            .expect("a parent and its twin are two stages");
+        let num_bands = child.counter.num_bands();
+        for (band, detached) in detached.iter().enumerate().take(num_bands) {
             child
                 .counter
-                .sync_twin_band_from(&parent.counter, b, band_detached, &self.bands);
+                .sync_twin_band_from(&parent.counter, band, detached, &self.bands);
         }
     }
 
@@ -1653,6 +1655,40 @@ impl Analyzer {
                 .histogram_error(parent)
                 .map(|error| format!("counting {ci}: {error}"))
         })
+    }
+
+    /// Takes every counter out of the bit slices of a group, for frames that are not analysed in
+    /// one. The runs go back to the packed layout, from which the next group can start, and twins
+    /// stay twins. A longer window than that layout holds unpacks them. See
+    /// `docs/adr/0653-a-frame-alone-packs-the-runs-again.md`.
+    pub(super) fn leave_bit_slices(&mut self) {
+        let sliced = |stage: &CountingStage| stage.counter.is_bitsliced();
+        if !self.countings.iter().any(sliced) {
+            return;
+        }
+        let fits = |stage: &CountingStage| {
+            !stage.counter.is_bitsliced() || stage.counter.can_pack_from_bs()
+        };
+        if !self.countings.iter().all(fits) {
+            self.materialize_all_twins();
+            return;
+        }
+        for ci in 0..self.countings.len() {
+            let stage = &mut self.countings[ci];
+            if let Some(pi) = stage.twin_parent
+                && stage.counter.is_bitsliced()
+                && stage.counter.is_initialized()
+            {
+                let detached = core::mem::take(&mut stage.twin_detached);
+                self.copy_shared_blocks(ci, pi, &detached);
+                self.countings[ci].twin_detached = detached;
+            }
+        }
+        for stage in &mut self.countings {
+            if stage.counter.is_bitsliced() {
+                stage.counter.pack_from_bs_in(&self.bands);
+            }
+        }
     }
 
     /// Materializes every active twin counter into a standalone counter.

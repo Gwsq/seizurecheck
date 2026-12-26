@@ -3379,9 +3379,7 @@ impl Analyzer {
         let num_dets = self.detections.len();
         let num_reds = self.red_detections.len();
 
-        if self.countings.iter().any(|s| s.counter.is_bitsliced()) {
-            self.materialize_all_twins();
-        }
+        self.leave_bit_slices();
         let twin_span = usize::try_from(number.saturating_sub(window_from))
             .unwrap_or(usize::MAX)
             .saturating_add(1);
