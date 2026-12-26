@@ -8,6 +8,8 @@ mod stripes;
 mod varied;
 #[path = "agreement/ways.rs"]
 mod ways;
+#[path = "agreement/widths.rs"]
+mod widths;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +22,18 @@ use stripes::{Rest, Rested};
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
 /// set fails.
 fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
+    check_by(seeds, workers, clip, |_, clip| {
+        ways::compare(&clip.frames, &clip.ranges)
+    });
+}
+
+/// As [`check`], with what `compare` says about the clip of a seed.
+fn check_by(
+    seeds: std::ops::Range<u64>,
+    workers: usize,
+    clip: impl Fn(u64) -> Clip + Sync,
+    compare: impl Fn(u64, &Clip) -> ways::Compared + Sync,
+) {
     let next = AtomicU64::new(seeds.start);
     let fails = Mutex::new([0_u32; RULE_SETS.len()]);
     let wrong = Mutex::new(Vec::new());
@@ -32,7 +46,7 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                         break;
                     }
                     let clip = clip(seed);
-                    let compared = ways::compare(&clip.frames, &clip.ranges);
+                    let compared = compare(seed, &clip);
                     for (sum, &fail) in fails.lock().expect("fails").iter_mut().zip(&compared.fails)
                     {
                         *sum += u32::from(fail);
@@ -141,6 +155,27 @@ fn stripes_that_move_back_after_a_plain_rest_fail_in_every_way() {
 #[test]
 fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
     check_rested(false, Rest::Plain);
+}
+
+/// Groups of frames and single frames agree at widths where a row of the picture is no whole number
+/// of 64 pixels, for all rule sets, each of them and some of them, on 1, 4 and 24 threads.
+#[test]
+fn groups_give_the_results_of_single_frames_at_random_widths() {
+    check_widths(1..41, 4);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the random widths on many more clips, for a change to how a band holds its pixels"]
+fn groups_give_the_results_of_single_frames_at_many_random_widths() {
+    check_widths(many_seeds(), 6);
+}
+
+fn check_widths(seeds: std::ops::Range<u64>, workers: usize) {
+    check_by(seeds, workers, widths::clip, |seed, clip| {
+        let selections = widths::some_rule_sets(seed);
+        ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
+    });
 }
 
 /// Every way of analysis: each rule set alone and all six, on one thread and on several.
