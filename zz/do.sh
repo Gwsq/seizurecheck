@@ -7,7 +7,7 @@ C=crates/seizurecheck-core/src/flash/counting.rs; I=crates/seizurecheck-core/src
 mut() { cp "$1" /tmp/o; sed -i "$2" "$1"; if cmp -s "$1" /tmp/o; then echo "RES fault changed nothing"; exit 1; fi; $T --lib --no-run || { echo "RES fault does not compile"; exit 1; }; $T --lib -- flash::tier flash::counting::iso > /tmp/m.txt 2>&1; r=$?; grep -E '^test .*FAILED|^test result' /tmp/m.txt; echo "RES fault $W: tests exit $r"; [ $r != 0 ] || exit 1; }
 W=$1; case $W in
  lint) lint;;
- diag) sed -i "s|^    fn zz_\(flicker\|late\)(|    #[allow(dead_code)] &|" crates/seizurecheck-core/src/analysis/lazy_red_share.rs; $T --lib -- --nocapture zz_diag 2>&1 | tee /tmp/d.txt; grep -q "test result: ok" /tmp/d.txt; res diag $?;;
+ diag) sed -i -E 's,^    fn zz_(flicker|late)\(,    #[allow(dead_code)] &,' crates/seizurecheck-core/src/analysis/lazy_red_share.rs; grep -c 'allow(dead_code). *fn zz' crates/seizurecheck-core/src/analysis/lazy_red_share.rs; $T --lib -- --nocapture zz_diag 2>&1 | tee /tmp/d.txt; grep -q "test result: ok" /tmp/d.txt; res diag $?;;
  texts) cargo xtask check-wording; res wording $?;;
  lint-map) lint; $T --lib -- flash::map; res map $?;;
  lib) $T --lib -- flash::; res lib $?;;
