@@ -1,0 +1,27 @@
+# Experiment: one clip with a backtrace. Never merged.
+name: One clip
+on:
+  push:
+    branches: [tmp/1084-panic]
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  clip:
+    name: ${{ matrix.code }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [new, base]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          set +e
+          if [ ${{ matrix.code }} = base ]; then git apply -R zz/src.patch || exit 9; git diff --stat; fi
+          ci/run bash -c 'export RUST_BACKTRACE=1; bash zz/shard.sh many 2673..2674' > one.log 2>&1; r=$?
+          grep -n -A60 'panicked at' one.log | grep -vE '/rustc/|core::|std::' | head -90; tail -25 one.log; echo "CODE ${{ matrix.code }} exit $r"
+        shell: bash
