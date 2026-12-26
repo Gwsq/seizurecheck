@@ -6334,6 +6334,7 @@ mod tests {
     /// pattern.
     fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) {
         use super::pattern_async::ScansSeen;
+        use crate::analysis::{ParallelAnalyzer, ParallelOptions};
         use crate::rule_set::RULE_SETS;
 
         let format = *frames[0].format();
@@ -6347,37 +6348,57 @@ mod tests {
             format!("{expected:?}").contains("UncountedPattern"),
             "{rate} fps"
         );
-        for seen in [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd] {
-            let threads = std::num::NonZeroUsize::new(8).expect("8 threads");
-            let mut parallel = crate::analysis::ParallelAnalyzer::new(
-                &RULE_SETS,
-                ViewingCondition::Default,
-                format,
-                threads,
-                true,
-                1 << 22,
-            )
-            .expect("an analysis");
-            parallel.keep_recent(1 << 24);
-            parallel.see_scans(seen);
-            let feed = parallel.feed_with_pictures(
-                |offer| {
-                    for (index, frame) in frames.iter().enumerate() {
-                        let next = frames.get(index + 1).map(Frame::timestamp);
-                        offer(frame.clone(), next).expect("a frame in order");
+        let threads = |count| std::num::NonZeroUsize::new(count).expect("some threads");
+        let full = ParallelOptions {
+            threads: threads(8),
+            pattern_bounds: true,
+            image_bytes: 1 << 22,
+            recent_bytes: 1 << 24,
+            ..ParallelOptions::default()
+        };
+        // The command with little memory: the frames kept for the exact count span several groups.
+        let small = ParallelOptions {
+            threads: threads(4),
+            pattern_bounds: true,
+            queue_capacity: 4,
+            pattern_workers: Some(2),
+            pattern_queue: Some(8),
+            batch_frames: Some(4),
+            ..ParallelOptions::default()
+        };
+        for (pass, options) in [("full", full), ("small", small)] {
+            for seen in [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd] {
+                let mut parallel = ParallelAnalyzer::with_options(
+                    &RULE_SETS,
+                    ViewingCondition::Default,
+                    format,
+                    options,
+                )
+                .expect("an analysis");
+                parallel.see_scans(seen);
+                let feed = parallel.feed_with_pictures(
+                    |offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            offer(frame.clone(), next).expect("a frame in order");
+                        }
+                    },
+                    |_, _| {},
+                );
+                feed.expect("every frame");
+                parallel.replay_recent(None, |_, _| {});
+                for (first, last) in parallel.replay_stretches(None) {
+                    for at in first..=last {
+                        parallel.replay(at, &frames[usize::try_from(at).expect("few frames")]);
                     }
-                },
-                |_, _| {},
-            );
-            feed.expect("every frame");
-            parallel.replay_recent(None, |_, _| {});
-            for (first, last) in parallel.replay_stretches(None) {
-                for at in first..=last {
-                    parallel.replay(at, &frames[usize::try_from(at).expect("few frames")]);
                 }
+                let found = parallel.finish(None).expect("an analysis");
+                assert_eq!(
+                    found.as_ref(),
+                    Some(&expected),
+                    "{rate} fps, {pass} pass, {seen:?}"
+                );
             }
-            let found = parallel.finish(None).expect("an analysis");
-            assert_eq!(found.as_ref(), Some(&expected), "{rate} fps, {seen:?}");
         }
     }
 
