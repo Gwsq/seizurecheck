@@ -1483,12 +1483,12 @@ impl Counter {
             || (self.direct == 1
                 && self.hist_valid
                 && self.spill_valid
-                && (self.ring == 7 || self.ring == 11)
-                && usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK)))
+                && (self.ring == 7 || self.ring == 11))
     }
 
-    /// Enables bit-sliced 64-pixel `u64` storage (`BitSlicedBand`) in compact `direct == 1` mode
-    /// on 64-pixel-aligned frames, converting an existing `direct == 1` `heads` allocation losslessly.
+    /// Enables bit-sliced 64-pixel `u64` storage (`BitSlicedBand`) in compact `direct == 1` mode,
+    /// converting an existing `direct == 1` `heads` allocation losslessly. The blocks follow the
+    /// pixels of a band from row to row, so only the last block of a band can be partly empty.
     ///
     /// `window_from` is the window of the next frame this counter records. Runs before it leave
     /// the count first. A still stretch records nothing, so the histogram can hold runs that are
@@ -1507,7 +1507,6 @@ impl Counter {
             || !self.hist_valid
             || !self.spill_valid
             || (self.ring != 7 && self.ring != 11)
-            || !usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK))
         {
             return;
         }
@@ -1547,7 +1546,8 @@ impl Counter {
             for blk in 0..num_blocks {
                 let is_uni = self.uniform[b][blk];
                 let blk_px0 = b_px0 + blk * RING_BLOCK;
-                let blk_len = RING_BLOCK.min(self.pixels - blk_px0);
+                // The pixels right behind a partly empty block are those of the next band.
+                let blk_len = RING_BLOCK.min(bs.pixels - blk * RING_BLOCK);
                 let has_sp = !self.spill.is_empty() && self.spill_active[b][blk] != 0;
                 for bit in 0..blk_len {
                     let p = if is_uni { blk_px0 } else { blk_px0 + bit };
@@ -11474,7 +11474,7 @@ impl Counter {
                 || parent.is_some_and(|(p, _)| p.band_newest[b][place] >= target_wf)
         };
         if !self.bs.is_empty() {
-            let blocks_per_row = width / RING_BLOCK;
+            let blocks_per_row = width.div_ceil(RING_BLOCK);
             let thresh = place + 1;
             let mut band_dps: Vec<
                 Option<(
@@ -11483,14 +11483,13 @@ impl Counter {
                 )>,
             > = vec![None; num_bands];
             let mut block_mask = |b: usize, row: usize, bx: usize| -> u64 {
-                let blk = row * blocks_per_row + bx;
                 let (self_dp, parent_dp) = band_dps[b].get_or_insert_with(|| {
                     (
                         self.bs[b].build_delta_plan(target_frame, target_wf),
                         parent.map(|(p, _)| p.bs[b].build_delta_plan(target_frame, target_wf)),
                     )
                 });
-                match parent {
+                super::counting_bs::row_lanes(width, row, bx, |blk| match parent {
                     Some((p, det)) if (det[b][blk >> 6] >> (blk & 63)) & 1 == 0 => p.bs[b]
                         .active_mask_with_plan(
                             blk,
@@ -11498,7 +11497,7 @@ impl Counter {
                             thresh,
                         ),
                     _ => self.bs[b].active_mask_with_plan(blk, self_dp, thresh),
-                }
+                })
             };
             // Pass 1: Top-down to find `top` and initial `(left, right)`.
             let mut top = usize::MAX;
