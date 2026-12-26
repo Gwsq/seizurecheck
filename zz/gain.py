@@ -5,11 +5,11 @@ M = "https://raw.githubusercontent.com/martinfrancois/pse-reference-media/8f5c99
 E = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "4", "-pix_fmt", "yuv420p"]
 def ff(*a): subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, a)], check=True)
 subprocess.run(["curl", "-sSfL", "--retry", "8", "--retry-all-errors", "-o", "t.mp4", M + "big-buck-bunny-fast-cuts-1080p30.mp4"], check=True)
-if kind == "loop24":
-    ff("-r", 24, "-i", "t.mp4", "-map", "0:v:0", *E, "one.mkv"); ff("-stream_loop", 2, "-i", "one.mkv", "-c", "copy", "clip.mkv")
-else:
-    rate = int(kind[-2:])
-    ff("-r", rate, "-i", "t.mp4", "-map", "0:v:0", "-vf", "drawbox=c=white:t=fill:enable='between(n,50,79)*lt(mod(n,6),3)'", *E, "clip.mkv")
+RATE, ON, OF = {"r10": ("10", 1, 2), "r12": ("12", 1, 2), "r15": ("15", 2, 4), "r20": ("20", 2, 4), "r23976": ("24000/1001", 3, 6), "r26": ("26", 3, 6), "uneven24": ("24", 3, 6)}[kind]
+# One second of flashes after 2 s. The uneven clip shows its frames for 33 and 50 ms in turn.
+first = round(2 * eval(RATE)); last = first + round(eval(RATE)); box = f"drawbox=c=white:t=fill:enable='between(n,{first},{last})*lt(mod(n,{OF}),{ON})'"
+if kind == "uneven24": box += ",settb=1/1000,setpts='floor(N/2)*83+mod(N,2)*33'"
+ff("-r", RATE, "-i", "t.mp4", "-map", "0:v:0", "-vf", box, "-fps_mode", "passthrough", "-enc_time_base", "1/1000" if kind == "uneven24" else "-1", *E, "clip.mkv")
 def strip(v):
     if isinstance(v, dict): return {k: strip(x) for k, x in v.items() if k not in ("version", "tool", "command", "tool_version") and not re.search("elapsed|created|started|seconds_taken|memory", k)}
     return [strip(x) for x in v] if isinstance(v, list) else v

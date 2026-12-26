@@ -2,7 +2,7 @@
 name: Groups again against the single pass
 on:
   push:
-    branches: [tmp/1084-gain]
+    branches: [tmp/1084-slow]
 permissions:
   contents: read
   actions: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        clip: [loop24, burst24, burst25, burst26]
+        clip: [r10, r12, r15, r20, r23976, uneven24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
