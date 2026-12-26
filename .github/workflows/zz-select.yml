@@ -1,0 +1,22 @@
+# Experiment, never merged: which selections can pair counts before a band batch.
+name: Selections
+on: {push: {branches: [tmp/1084-select]}}
+permissions: {contents: read}
+env: {SEIZURECHECK_CONTAINER_ENGINE: docker}
+jobs:
+  select:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: ci/run bash -c 'export CARGO_BUILD_JOBS=4 SEIZURECHECK_TEST_MEMORY_MB=1800; cargo test --locked -p seizurecheck-core --lib -- --nocapture zz_which'
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          git checkout -q cbf9d03b1
+          ci/run bash -c 'export CARGO_BUILD_JOBS=4; cargo fmt --all --check; a=$?; cargo xtask fetch-ffmpeg; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings; b=$?; cargo xtask check-wording; c=$?; cargo xtask check-adr; d=$?; echo "RES fmt $a clippy $b wording $c adr $d"; [ $a$b$c$d = 0000 ]'

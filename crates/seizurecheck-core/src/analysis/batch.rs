@@ -3945,6 +3945,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn zz_which_selections_pair_counts() {
+        let conditions = [
+            ViewingCondition::Default,
+            ViewingCondition::shown_at(128, 64).unwrap(),
+        ];
+        let transfers = [Transfer::SdrVideo, Transfer::Srgb, Transfer::Gamma22, Transfer::Pq];
+        let mut selections: Vec<Vec<RuleSet>> = (1_usize..64)
+            .map(|c| (0..6).filter(|i| c >> i & 1 == 1).map(|i| RULE_SETS[i]).collect())
+            .collect();
+        selections.extend((0..6).map(|i| vec![RULE_SETS[i]; 2]));
+        for transfer in transfers {
+            for condition in conditions {
+                for rule_sets in &selections {
+                    let mut format =
+                        *make_yuv8_frame(128, 64, 0, 25, [40, 128, 128], [40, 128, 128]).format();
+                    format.colour.transfer = transfer;
+                    let Ok(mut a) = ParallelAnalyzer::new(rule_sets, condition, format,
+                        NonZeroUsize::new(4).unwrap(), true, 1 << 22) else {
+                        println!("RES refused");
+                        continue;
+                    };
+                    let a = a.primary_mut();
+                    let twins = a.countings.iter().filter(|s| s.twin_parent.is_some()).count();
+                    let names: Vec<_> = rule_sets.iter().map(|r| format!("{:?}", r.id)).collect();
+                    println!(
+                        "RES SEL {transfer:?} {} photos {} dets {} counts {} twins {twins} {names:?}{}",
+                        matches!(condition, ViewingCondition::Default),
+                        a.photometries.len(), a.detections.len(), a.countings.len(),
+                        if a.photometries.len() == 1 && a.detections.len() == 2 && twins > 0 {
+                            " POSSIBLE"
+                        } else { "" }
+                    );
+                }
+            }
+        }
+        for chosen in 1_usize..64 {
+            let rule_sets: Vec<_> =
+                (0..6).filter(|i| chosen >> i & 1 == 1).map(|i| RULE_SETS[i]).collect();
+            let mut longest = 0;
+            for seed in 0..12_u64 {
+                let clip = varied::quick(seed * 64 + chosen as u64 + 1, 100);
+                let mut analyzer = parallel(&rule_sets, &clip.frames);
+                feed(&mut analyzer, &clip.frames, &clip.ranges);
+                longest = longest.max(analyzer.primary_mut().max_committed_band_batch);
+            }
+            let names: Vec<_> = rule_sets.iter().map(|r| format!("{:?}", r.id)).collect();
+            println!("RES BATCH {longest} {names:?}");
+        }
+    }
+
     /// Two to five rule sets together can pair counts that share the runs of a block, and a batch gives
     /// each count runs of its own first. The counts of the frames after it come from there.
     #[test]
