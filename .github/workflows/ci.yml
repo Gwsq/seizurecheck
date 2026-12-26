@@ -15,8 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: final, what: lint, ref: f4aea3075bd74278347b71224187d624062358c5}
-          - {issue: final, what: red-share, ref: f4aea3075bd74278347b71224187d624062358c5}
+          - {issue: green, what: program-pairlongcombo, ref: fca747eb38944c0b5a4960127200b830795dcb77}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
