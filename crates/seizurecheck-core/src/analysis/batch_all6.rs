@@ -10101,14 +10101,15 @@ fn bounds_at_frame_bs_band(
     target_frame: FrameNumber,
     target_wf: FrameNumber,
 ) -> Option<Bounds> {
-    let blocks_per_row = width.div_ceil(64);
+    let blocks_per_row = width / 64;
     let thresh = place + 1;
     let use_fast_cnt = self_cnt.is_some() && (parent.is_none() || parent_cnt.is_some());
     let self_dp = (!use_fast_cnt).then(|| bs.build_delta_plan(target_frame, target_wf));
     let parent_dp = (!use_fast_cnt)
         .then(|| parent.map(|(p, _)| p.build_delta_plan(target_frame, target_wf)))
         .flatten();
-    let block_lanes = |blk: usize| -> u64 {
+    let block_mask = |row: usize, bx: usize| -> u64 {
+        let blk = row * blocks_per_row + bx;
         if use_fast_cnt {
             let c = match parent {
                 Some((_, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => {
@@ -10132,9 +10133,6 @@ fn bounds_at_frame_bs_band(
                 ),
             }
         }
-    };
-    let block_mask = |row: usize, bx: usize| -> u64 {
-        crate::flash::counting_bs::row_lanes(width, row, bx, block_lanes)
     };
 
     // Pass 1: Top-down to find `top` and initial `(left, right)`.
@@ -12858,6 +12856,7 @@ mod tests {
     fn prepared_first_batch(
         format: FrameFormat,
         frames: &[Frame],
+        in_bit_slices: bool,
     ) -> (Analyzer, super::All6PreparedP1b) {
         let mut analyzer =
             Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
@@ -12871,9 +12870,10 @@ mod tests {
             analyzer.push(frame).expect("opening frame");
         }
         let batch = whole_batch(&frames[3..23], Some(frames[23].timestamp()));
-        let plan = analyzer
+        let mut plan = analyzer
             .plan_all6_batch(&batch)
             .expect("the first batch must plan on All-6");
+        plan.in_bit_slices |= in_bit_slices;
         let raw = analyzer.run_all6_p1(&batch, plan);
         let prepared = analyzer.prepare_all6_p1b(raw);
         (analyzer, prepared)
@@ -14014,7 +14014,8 @@ mod tests {
 
     /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
     /// without running counts, without the snapshots of other tasks, and with a twin read
-    /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
+    /// through its own blocks. The unaligned width keeps its tiers per pixel, and its runs too
+    /// unless they are in bit slices, as after a window too long for the packed runs.
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -14022,7 +14023,14 @@ mod tests {
     )]
     fn snapshots_of_earlier_frames_match_a_fresh_reading() {
         // A batch keeps running counts only for a counter that more than one frame reads.
-        for (width, one_frame) in [(384_usize, false), (384, true), (400, false), (400, true)] {
+        for (width, one_frame, in_bit_slices) in [
+            (384_usize, false, true),
+            (384, true, true),
+            (400, false, false),
+            (400, true, false),
+            (400, false, true),
+            (400, true, true),
+        ] {
             let height = 256_usize;
             let format = test_format(width, height);
             let time_base = TimeBase::new(1, 24).expect("24fps");
@@ -14056,7 +14064,14 @@ mod tests {
                     })
                 })
                 .collect();
-            let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
+            let (mut analyzer, mut prep) = prepared_first_batch(format, &frames, in_bit_slices);
+            assert!(
+                prep.plan
+                    .batch_counts
+                    .iter()
+                    .all(|&ci| analyzer.countings[ci].counter.is_bitsliced() == in_bit_slices),
+                "width {width}"
+            );
             let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
             let k = prep.plan.frames.len();
             let has_transitions = |di: usize| {
@@ -14360,7 +14375,7 @@ mod tests {
 
         // 1. Direct seam differential test: compare standalone `run_all6_fused_snaps` against
         //    band-fused execution inside `run_all6_p1_parts` on the EXACT same pre-batch-2 state!
-        let (mut analyzer, mut prep1) = prepared_first_batch(format, &frames);
+        let (mut analyzer, mut prep1) = prepared_first_batch(format, &frames, false);
         let batch2 = whole_batch(&frames[23..43], Some(frames[43].timestamp()));
 
         let mut fs = prep1
