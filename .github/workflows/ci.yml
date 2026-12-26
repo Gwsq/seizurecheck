@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: base1084, what: program-again, ref: edff087438303ebff0bc07899795141e0825e05d}
-          - {issue: new1084, what: program-again, ref: 3044cd8bb0d318142d5756b03e33580d6655043e}
+          - {issue: direct, what: program-directdrawn, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
+          - {issue: direct, what: program-directreach, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

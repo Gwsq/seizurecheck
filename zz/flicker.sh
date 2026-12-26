@@ -2,10 +2,18 @@
 # flicker.sh times|cg PROGRAM : the clip of #1071 in the single and the parallel pass, on the runner itself.
 P=$(realpath $2); O=$(realpath $(dirname $2)); cd $O; sudo apt-get update >/dev/null; sudo apt-get install -y ffmpeg valgrind time linux-tools-generic linux-tools-common >/dev/null 2>&1; nproc; free -m | sed -n 2p
 clip() { ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=30:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $1 red$1.mkv; }
-[[ $1 = reach* || $1 = again ]] || { clip 12; clip 45; clip 90; }; $P --version
+[[ $1 = reach* || $1 = again || $1 = direct* ]] || { clip 12; clip 45; clip 90; }; $P --version
 run() { local n=$1 f=$2 t=$3 m=$4; shift 4; env ZZ=1 "$@" /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads $t --memory $m --no-html --json $n.json red$f.mkv > $n.out 2> $n.err; echo "RUN $n exit $? $(tail -1 $n.err) json $(sha256sum < $n.json | cut -c1-12)"; }
 tell() { grep -E '^ZZ (red|span red|mark (first|replay|end)|span (one|group|frames))' $1.err | sort -u; }
-if [ $1 = again ]; then
+four() { local n=$1 f=$2; for r in 1 2; do for t in "4 14000MB" "24 40GB"; do set -- $t; run $n-single-$1-$r $f $1 3300MB; run $n-now-$1-$r $f $1 $2; run $n-direct-$1-$r $f $1 $2 ZZ_DIRECT=4; run $n-eager-$1-$r $f $1 $2 ZZ_EAGER=1; done; done; for v in now-4 direct-4 now-24 direct-24; do echo "== $n $v"; tell $n-$v-1; done; }
+if [ $1 = directdrawn ]; then
+  draw() { ffmpeg -v error -y -f lavfi -i "color=0x606060:s=1920x1080:r=30:d=20,drawbox=x=0:y=0:w=1920:h=$3:c=red:t=fill:enable='$4',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $2 red$1.mkv; }
+  clip 45; four flicker 45; draw h285 90 285 'mod(n,2)'; four h285 h285; draw p4 90 1080 'lt(mod(n,4),2)'; four p4 p4
+elif [ $1 = directreach ]; then
+  T=$SEIZURECHECK_FOOTAGE/tears_of_steel_720p.mov
+  calm() { ffmpeg -v error -y -ss 60 -i $T -vf "scale=1920:1080,setsar=1,fps=24,drawbox=c=red:t=fill:enable='$2',format=yuv420p" -an -c:v libx264 -preset veryfast -crf 16 -frames:v 720 red$1.mkv; }
+  calm early 'lt(n,24)*mod(n,2)'; four early early; calm late 'gte(n,696)*mod(n,2)'; four late late; calm middle 'between(n,120,144)*mod(n,2)'; four middle middle
+elif [ $1 = again ]; then
   for fps in 24 30; do ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=$fps:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v 45 redat$fps.mkv; done
   for r in 1 2; do for f in 24 30; do run single-$f-$r at$f 4 3300MB; run parallel-$f-$r at$f 4 14000MB; run nogroups-$f-$r at$f 4 14000MB ZZ_NOGROUPS=1; run eager-$f-$r at$f 4 14000MB ZZ_EAGER=1; done; done
   for f in 24 30; do for v in single parallel nogroups eager; do echo "== $v $f"; grep -E '^ZZ (mark|span)' $v-$f-1.err; done; echo "== course $f"; grep -E '^ZZ (frame|group)' parallel-$f-1.err; done
