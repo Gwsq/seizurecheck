@@ -2,7 +2,7 @@
 name: One clip
 on:
   push:
-    branches: [tmp/1084-panic]
+    branches: [tmp/1084-panic2]
 permissions:
   contents: read
 env:
@@ -11,15 +11,14 @@ jobs:
   clip:
     name: ${{ matrix.code }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        code: [new, base, before1019, main]
+        code: [join, v070]
         include:
-          - {code: base, rev: ba89be530e0a3713ee434256609ef4d7bfd97165}
-          - {code: before1019, rev: 4ad9ab025f43b4d6772fcd57230262ba26aa6b01}
-          - {code: main, rev: e5686a4db022e601777815d5e8f51cfdba9d17ab}
+          - {code: join, rev: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {code: v070, rev: 8a4dae2007a90ad43658570f5c6358378fc268fe}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
