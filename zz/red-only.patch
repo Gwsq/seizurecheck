@@ -1,0 +1,104 @@
+diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+index 68a47982a..70d86a650 100644
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -16336,6 +16336,99 @@ mod tests {
+         assert_eq!(got_bg, expected);
+     }
+ 
++    /// A calm film picture, or a red one in every second frame from `from` up to `to`.
++    fn red_flicker(count: i64, from: i64, to: i64) -> Vec<Frame> {
++        (0..count)
++            .map(|t| {
++                let red = (from..to).contains(&t) && t % 2 == 1;
++                let shift = usize::try_from(t * 3).expect("positive");
++                make_rgb_frame(128, 64, t, 24, |_, column| {
++                    let moved = u8::try_from((shift + column) % 5).expect("below 5");
++                    if red {
++                        [240, 5, moved]
++                    } else {
++                        [60 + moved, 70, 90]
++                    }
++                })
++            })
++            .collect()
++    }
++
++    /// The frames the quick proof read in memory, whether it has more to read from the file, and
++    /// the result. Keeps `keep` frames in memory.
++    fn proof_and_result(frames: &[Frame], keep: usize, threads: usize) -> (u64, bool, Analysis) {
++        let mut par = ParallelAnalyzer::new(
++            &[OFCOM_ANNEX_1, ISO_9241_391],
++            ViewingCondition::Default,
++            *frames[0].format(),
++            NonZeroUsize::new(threads).expect("threads"),
++            true,
++            1 << 20,
++        )
++        .expect("parallel");
++        if keep > 0 {
++            par.keep_recent(128 * 64 * 6 * keep);
++        }
++        par.feed(|offer| {
++            for (i, f) in frames.iter().enumerate() {
++                let next = frames.get(i + 1).map(Frame::timestamp);
++                assert_eq!(offer(f.clone(), next).unwrap(), Offered::Analysed);
++            }
++        })
++        .expect("feed");
++        par.allow_retry();
++        par.replay_recent(None, |_, _| {});
++        let mut stretches = par.replay_stretches(None);
++        let (read, from_the_file) = {
++            let lazy = par.primary_mut().lazy_red_share.as_deref();
++            let lazy = lazy.expect("the red check is deferred");
++            let proof = matches!(lazy.phase, LazyPhase::Level1 { .. });
++            (lazy.stats.l1_push_f, proof)
++        };
++        while !stretches.is_empty() {
++            for (first, last) in stretches {
++                for pos in first..=last {
++                    par.replay(pos, &frames[usize::try_from(pos).expect("position")]);
++                }
++            }
++            stretches = par.retry_stretches();
++        }
++        let got = par.finish(None).expect("finish").expect("resolved");
++        (read, from_the_file, got)
++    }
++
++    /// The quick proof costs about ten times as much for a frame as the exact measurement. Where
++    /// it would read about as many frames, it can't pay.
++    #[test]
++    fn red_flicker_is_measured_without_the_proof_where_that_reads_as_many_frames() {
++        for (name, frames) in [
++            ("every frame", red_flicker(60, 0, 60)),
++            ("at the start", red_flicker(240, 0, 24)),
++            ("early", red_flicker(240, 48, 72)),
++        ] {
++            let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
++            for (keep, threads) in [(0, 2), (0, 4), (120, 1), (120, 4), (256, 4)] {
++                let (read, from_the_file, got) = proof_and_result(&frames, keep, threads);
++                let case = format!("{name}, {keep} frames kept, {threads} threads");
++                assert_eq!((read, from_the_file), (0, false), "{case}");
++                assert_eq!(got, expected, "{case}");
++            }
++        }
++    }
++
++    /// Late in a video the exact measurement has to read many more frames than the proof.
++    #[test]
++    fn red_flicker_late_in_a_video_is_proved_first() {
++        let frames = red_flicker(420, 396, 420);
++        let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
++        for (keep, threads) in [(0, 2), (120, 1), (120, 4)] {
++            let (read, from_the_file, got) = proof_and_result(&frames, keep, threads);
++            let case = format!("{keep} frames kept, {threads} threads");
++            assert!(read > 0 || from_the_file, "{case}");
++            assert_eq!(got, expected, "{case}");
++        }
++    }
++
+     /// More memory keeps more frames. The red check must not read more because of that.
+     #[test]
+     fn more_kept_frames_do_not_make_the_red_check_read_more() {

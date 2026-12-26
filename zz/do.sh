@@ -10,6 +10,7 @@ W=$1; case $W in
  texts) cargo xtask check-wording; res wording $?;;
  lint-map) lint; $T --lib -- flash::map; res map $?;;
  lib) $T --lib -- flash::; res lib $?;;
+ red-share) $T --lib -- analysis::lazy_red_share; res red-share $?;;
  apart) $T --lib -- bands pattern_async; res apart $?;;
  core-lib) $T --lib; res core-lib $?;;
  flash) $T --test flash; res flash $?;;
