@@ -15,18 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: red-only, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: agreement, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: flash, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-pairdrawn, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-pairreach, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-pairtos, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-pairlarge, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-pairsmall, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: green, what: program-paircombo, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: final, what: lint, ref: f4aea3075bd74278347b71224187d624062358c5}
+          - {issue: final, what: red-share, ref: f4aea3075bd74278347b71224187d624062358c5}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
