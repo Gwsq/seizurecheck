@@ -2058,10 +2058,10 @@ mod tests {
         assert_eq!(count, 24);
 
         // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
-        // cap in-flight at 18, and drain cleanly without touching `caller_scratch`.
+        // cap in-flight at 24, and drain cleanly without touching `caller_scratch`.
         let large_bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
-        let mut large_pool = AsyncPatternBounds::new(6, width, large_bands);
+        let mut large_pool = AsyncPatternBounds::new(8, width, large_bands);
         assert_eq!(large_pool.shared.max_burst, 1);
         assert_eq!(large_pool.shared.flush_max_burst, 0);
         assert_eq!(large_pool.max_in_flight, 24);

@@ -3994,6 +3994,24 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `current_batch_cap = 6` and `max_worker_pool = 12` for 2-worker 1080p
     replay.
 
+* **Lowering steady `AsyncPatternBounds` workers on `>= 16` threads from 8 to 6.**
+  * *Tried:* Changed `target_pattern_workers` / `default_workers` on `>= 16` threads from
+    `(threads / 3).clamp(4, 8)` (8 on 24 threads) to `(threads / 4).clamp(4, 6)` (6 on 24 threads)
+    while keeping `max_burst = 1`, `flush_max_burst = 0`, `max_in_flight = 24`, and
+    `MAX_LUM_Q_SPARES = 24`.
+  * *Measured outcome:* In warmed alternating A/B/C on the stripe-heavy 120-second *Dominion*
+    passage (all six rule sets, 24 threads, musl, round 9 `9e96adfe8`), 6 steady workers saved only
+    `38 MiB` peak RSS over 8 steady workers (`3.39 GiB` vs `3.42 GiB`, both `-1.89 GiB` below the
+    `5.23 GiB` base), while regressing mean user time by `+28.4 s` (`823.7 s` vs `795.3 s` for 8
+    workers and `814.4 s` for base). On the 580-second passage, 8 steady workers cost only `+43 MiB`
+    peak RSS (`3.62 GiB` vs `3.57 GiB`) while cutting `-0.53 M` minor faults (`33.60 M` vs
+    `34.13 M`) and `-20.5 s` kernel time (`173.5 s` vs `194.0 s`).
+  * *Root cause:* Once `max_burst` is capped at 1 and EOF `flush_max_burst` / `caller_scratch` are
+    disabled on large pools, the 2 extra steady workers add only ~40 MiB while preventing pattern
+    queue starvation on dense stripe scenes.
+  * *Revisit criteria:* Keep 8 steady pattern workers on `>= 16` threads (`(threads / 3).clamp(4, 8)`)
+    with `max_burst = 1` and `flush_max_burst = 0`.
+
 ### Compiler, target codegen and SIMD dispatch
 
 * **Switching `[profile.release]` from `lto = "thin"` to `lto = "fat"` + `codegen-units = 1`.**

@@ -1866,7 +1866,7 @@ fn plan_parallel_schedule(
         (default_frames_ahead(pixels), PARALLEL_QUEUE_DEFAULT)
     };
     let target_pattern_workers = if threads >= 16 {
-        (threads / 4).clamp(4, 6)
+        (threads / 3).clamp(4, 8)
     } else if threads >= 8 {
         (threads / 2).min(6)
     } else if threads >= 4 {
@@ -4408,8 +4408,8 @@ mod tests {
                 bounds: true,
                 ahead: 32,
                 qcap: 48,
-                min_workers: 6,
-                exact_workers: Some(6),
+                min_workers: 8,
+                exact_workers: Some(8),
                 budget: window,
             },
             ScheduleExpect {
@@ -4418,19 +4418,19 @@ mod tests {
                 bounds: true,
                 ahead: 8,
                 qcap: 16,
-                min_workers: 6,
-                exact_workers: Some(6),
+                min_workers: 8,
+                exact_workers: Some(8),
                 budget: window,
             },
-            // 24t and 12t Ofcom: the schedule raises the pattern workers from 2 to 6.
+            // 24t and 12t Ofcom: the schedule raises the pattern workers from 2 to 8 and 6.
             ScheduleExpect {
                 asks: (Some("ofcom"), 24, None),
                 ram_gib: 16,
                 bounds: true,
                 ahead: 32,
                 qcap: 48,
-                min_workers: 6,
-                exact_workers: Some(6),
+                min_workers: 8,
+                exact_workers: Some(8),
                 budget: window,
             },
             ScheduleExpect {
