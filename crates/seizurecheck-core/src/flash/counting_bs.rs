@@ -1446,6 +1446,29 @@ impl<'a> BandAtFrame<'a> {
     }
 }
 
+/// The pixels of columns `word * 64` to `word * 64 + 63` in row `row` of a band that `width` pixels
+/// wide rows fill one right behind the other. `lanes_of` gives the pixels of a block of the band.
+///
+/// Where the width is no multiple of 64, they can lie in two blocks, and the last ones of a row are
+/// fewer than 64. The bits past the row are 0.
+#[inline]
+pub(crate) fn row_lanes(
+    width: usize,
+    row: usize,
+    word: usize,
+    mut lanes_of: impl FnMut(usize) -> u64,
+) -> u64 {
+    let col = word * RING_BLOCK;
+    let first = row * width + col;
+    let (blk, shift) = (first / RING_BLOCK, first % RING_BLOCK);
+    let len = (width - col).min(RING_BLOCK);
+    let mut lanes = lanes_of(blk) >> shift;
+    if shift + len > RING_BLOCK {
+        lanes |= lanes_of(blk + 1) << (RING_BLOCK - shift);
+    }
+    lanes & (!0 >> (RING_BLOCK - len))
+}
+
 /// How many bits each byte of `mask` has, in that byte.
 #[inline]
 fn pixels_of_bytes(mask: u64) -> u64 {

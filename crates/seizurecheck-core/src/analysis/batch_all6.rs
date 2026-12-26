@@ -10101,15 +10101,14 @@ fn bounds_at_frame_bs_band(
     target_frame: FrameNumber,
     target_wf: FrameNumber,
 ) -> Option<Bounds> {
-    let blocks_per_row = width / 64;
+    let blocks_per_row = width.div_ceil(64);
     let thresh = place + 1;
     let use_fast_cnt = self_cnt.is_some() && (parent.is_none() || parent_cnt.is_some());
     let self_dp = (!use_fast_cnt).then(|| bs.build_delta_plan(target_frame, target_wf));
     let parent_dp = (!use_fast_cnt)
         .then(|| parent.map(|(p, _)| p.build_delta_plan(target_frame, target_wf)))
         .flatten();
-    let block_mask = |row: usize, bx: usize| -> u64 {
-        let blk = row * blocks_per_row + bx;
+    let block_lanes = |blk: usize| -> u64 {
         if use_fast_cnt {
             let c = match parent {
                 Some((_, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => {
@@ -10133,6 +10132,9 @@ fn bounds_at_frame_bs_band(
                 ),
             }
         }
+    };
+    let block_mask = |row: usize, bx: usize| -> u64 {
+        crate::flash::counting_bs::row_lanes(width, row, bx, block_lanes)
     };
 
     // Pass 1: Top-down to find `top` and initial `(left, right)`.
@@ -10407,12 +10409,14 @@ fn balance_boxes_on_band(
     source: &SnapSource<'_>,
     [self_walker, parent_walker]: [Option<&crate::flash::counting_bs::BandCntWalker<'_>>; 2],
 ) -> Option<BatchOverSnap> {
-    use crate::flash::counting_bs::{BandCntWalker, add_block_to_boxes, cnt_ge_mask};
+    use crate::flash::counting_bs::{BandCntWalker, add_block_to_boxes, cnt_ge_mask, row_lanes};
 
     let box_side = boxes_val.side();
     let box_cols = boxes_val.columns();
     let box_aligned = box_side.is_multiple_of(64);
-    let blocks_per_row = width / 64;
+    // The transitions of each row begin with a word of their own. Where the width is no multiple of
+    // 64, the blocks of the counts don't.
+    let blocks_per_row = width.div_ceil(64);
     let first_box_row = first_row / box_side;
     let b_rows = (first_row + rows).div_ceil(box_side) - first_box_row;
     let thresh = task.place + 1;
@@ -10437,7 +10441,7 @@ fn balance_boxes_on_band(
         );
     };
 
-    let self_ge4 = if source.parent.is_none() && thresh >= 4 {
+    let self_ge4 = if source.parent.is_none() && thresh >= 4 && width.is_multiple_of(64) {
         self_walker.and_then(BandCntWalker::blk_ge4)
     } else {
         None
@@ -10484,20 +10488,22 @@ fn balance_boxes_on_band(
             .map(|(bs, det)| ((bs, parent_cnt, delta_plan(bs)), det));
         for row in 0..rows {
             for bx in 0..blocks_per_row {
-                let blk = row * blocks_per_row + bx;
-                let (r_mask, f_mask) = (rise_b[blk], fall_b[blk]);
+                let word = row * blocks_per_row + bx;
+                let (r_mask, f_mask) = (rise_b[word], fall_b[word]);
                 let cand = r_mask | f_mask;
                 if cand == 0 {
                     continue;
                 }
-                let (bs, cnt, plan) = match &parent {
-                    Some((parent, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => parent,
-                    _ => &own,
-                };
-                let active = match plan {
-                    Some(plan) => bs.active_mask_with_plan(blk, plan, thresh),
-                    None => cnt_ge_mask(&cnt.expect("running counts")[blk], thresh),
-                } & cand;
+                let active = row_lanes(width, row, bx, |blk| {
+                    let (bs, cnt, plan) = match &parent {
+                        Some((parent, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => parent,
+                        _ => &own,
+                    };
+                    match plan {
+                        Some(plan) => bs.active_mask_with_plan(blk, plan, thresh),
+                        None => cnt_ge_mask(&cnt.expect("running counts")[blk], thresh),
+                    }
+                }) & cand;
                 add(row, bx, active, r_mask, f_mask);
             }
         }
