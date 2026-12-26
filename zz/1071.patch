@@ -52,7 +52,7 @@ index b04f8a6c..bb10f630 100644
      let Some(mut analysis) = file_read
          .finish(analyzer)
 diff --git a/crates/seizurecheck-core/src/analysis/batch.rs b/crates/seizurecheck-core/src/analysis/batch.rs
-index 04efff6f..fca55876 100644
+index 04efff6f..8ff23aba 100644
 --- a/crates/seizurecheck-core/src/analysis/batch.rs
 +++ b/crates/seizurecheck-core/src/analysis/batch.rs
 @@ -498,7 +498,7 @@ impl Analyzer {
@@ -78,7 +78,7 @@ index 04efff6f..fca55876 100644
                      let count = plan.frames.len();
                      let cur_frames: Vec<_> = queue.drain(..count).collect();
 -                    let raw = self.run_all6_p1(&cur_frames, plan);
-+                    let zz = crate::zz::span("group start (p1)", count as u64); let raw = self.run_all6_p1(&cur_frames, plan); drop(zz);
++                    let zz = crate::zz::span("group start (p1)", count as u64); let raw = self.run_all6_p1(&cur_frames, plan); drop(zz); if crate::zz::on() { eprintln!("ZZ group of {} after frame {}", cur_frames.len(), self.frames); }
                      pending = Some((raw, cur_frames));
                  } else {
 -                    if self.has_async_window_in_flight() {
@@ -91,7 +91,7 @@ index 04efff6f..fca55876 100644
                      }
                      let (frame, next) = queue.pop_front().expect("queue non-empty");
 -                    if self.offer(&frame, next)? == Offered::Ended {
-+                    let zz = crate::zz::span("one frame", 1); let zz_o = self.offer(&frame, next)?; drop(zz);
++                    let zz = crate::zz::span("one frame", 1); let zz_w = std::time::Instant::now(); let zz_o = self.offer(&frame, next)?; drop(zz); if crate::zz::on() { eprintln!("ZZ frame {} alone {:.2} s, bit slices {} packed {}", self.frames, zz_w.elapsed().as_secs_f64(), self.countings.iter().filter(|c| c.counter.is_bitsliced()).count(), self.countings.iter().filter(|c| c.counter.is_packed_batch_ready()).count()); }
 +                    if zz_o == Offered::Ended {
                          break;
                      }
@@ -415,9 +415,18 @@ index 7aa41edb..5cca075e 100644
                  near_place[bpos] = Some(place);
              }
 diff --git a/crates/seizurecheck-core/src/analysis/replay.rs b/crates/seizurecheck-core/src/analysis/replay.rs
-index aabf8185..143c2801 100644
+index aabf8185..e41b5953 100644
 --- a/crates/seizurecheck-core/src/analysis/replay.rs
 +++ b/crates/seizurecheck-core/src/analysis/replay.rs
+@@ -865,7 +865,7 @@ impl Analyzer {
+             #[cfg(test)]
+             inconclusive: 0,
+         }));
+-        if self.limits.is_none() {
++        if self.limits.is_none() && !crate::zz::eager() {
+             let mut all = super::lazy_red_share::LazyRedShare::try_new_all(
+                 self.format.bit_depth.bits(),
+                 self.frame,
 @@ -1164,6 +1164,8 @@ impl Analyzer {
          end: WindowEnd,
          capture: &mut dyn FnMut(u64, &Frame),
@@ -439,10 +448,10 @@ index 3253742a..ff004c43 100644
 +pub mod zz;
 diff --git a/crates/seizurecheck-core/src/zz.rs b/crates/seizurecheck-core/src/zz.rs
 new file mode 100644
-index 00000000..10ad917a
+index 00000000..a9c90e83
 --- /dev/null
 +++ b/crates/seizurecheck-core/src/zz.rs
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +//! Throwaway probe for one measurement. Never merge.
 +#![allow(warnings, clippy::all, clippy::pedantic, missing_docs)]
 +use std::collections::BTreeMap;
@@ -452,6 +461,7 @@ index 00000000..10ad917a
 +static T0: OnceLock<Instant> = OnceLock::new();
 +pub fn on() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ").is_some()) }
 +pub fn no_groups() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ_NOGROUPS").is_some()) }
++pub fn eager() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ_EAGER").is_some()) }
 +pub fn no_window() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ_NOWINDOW").is_some()) }
 +/// Processor seconds of the whole process.
 +pub fn cpu() -> f64 {

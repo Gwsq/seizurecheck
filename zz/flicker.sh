@@ -10,6 +10,10 @@ if [ $1 = times ]; then
   for n in single-4-1 parallel-4-1 nogroups-4-1 nowindow-4-1 parallel-24-1 single-90 parallel-90; do echo "== $n"; grep '^ZZ' $n.err; done
   sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; X=$(ls /usr/lib/linux-tools/*/perf /usr/lib/linux-tools-*/perf 2>/dev/null | head -1); echo "perf $X"
   for w in "single 3300MB" "parallel 14000MB"; do set -- $w; $X stat -e instructions:u $P --threads 4 --memory $2 --no-html red45.mkv 2>&1 >/dev/null | grep -i instr; $X record -q -e cpu-clock -F 400 -o $1.perf $P --threads 4 --memory $2 --no-html red45.mkv >/dev/null 2>$1.perf.err; echo "== perf $1"; $X report -i $1.perf --no-children --stdio -g none --percent-limit 0.6 2>/dev/null | grep -v '^#' | grep . | cut -c1-170 | head -45; done
+elif [ $1 = parts ]; then
+  for r in 1 2; do for t in 4 24; do M=40GB; run single-$t-$r 45 $t 3300MB; run parallel-$t-$r 45 $t $M; run eager-$t-$r 45 $t $M ZZ_EAGER=1; run nogroups-$t-$r 45 $t $M ZZ_NOGROUPS=1; run none-$t-$r 45 $t $M ZZ_NOGROUPS=1 ZZ_EAGER=1; done; done
+  for n in single-4-1 parallel-4-1 eager-4-1 nogroups-4-1 none-4-1 parallel-24-1 eager-24-1; do echo "== $n"; grep '^ZZ [ms]' $n.err; done
+  echo "== course parallel-4-1"; grep '^ZZ [fg]' parallel-4-1.err | grep -v mark; echo "== course eager-4-1"; grep '^ZZ [fg]' eager-4-1.err
 else
   for w in "single 3300MB" "parallel 14000MB"; do set -- $w; valgrind --tool=callgrind --callgrind-out-file=$1.cg $P --threads 4 --memory $2 --no-html red12.mkv >/dev/null 2>$1.cg.err & done; wait
   for n in single parallel; do echo "== $n"; tail -3 $n.cg.err; callgrind_annotate $n.cg 2>/dev/null | cut -c1-190 | head -60; callgrind_annotate --inclusive=yes $n.cg 2>/dev/null | cut -c1-190 | head -110; done
