@@ -2059,8 +2059,9 @@ Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames,
 | sRGB | flashing | 77.5 | 110.3 | 77.2 | -0.4% |
 | PQ 10 bit | flashing red | 177.9 | 243.8 | 183.1 | +2.9% |
 
-A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
-more frames than these 30.
+A counter unpacks its runs into planes at most once in an analysis, so a long video spreads that step
+over more frames than these 30. What
+[ADR 0653](adr/0653-a-frame-alone-packs-the-runs-again.md) packs again are the bit slices of a group.
 
 The search for the count then got cheaper
 ([issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030)). The tally counts only pixels that

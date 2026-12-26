@@ -3945,38 +3945,30 @@ mod tests {
         }
     }
 
-    /// Two to five rule sets together can pair counts that share the runs of a block, and a batch gives
-    /// each count runs of its own first. The counts of the frames after it come from there.
+    /// Two flash limits for the same transitions pair counts that share the runs of a block. A batch
+    /// gives each count runs of its own first, and the frames after it count on from there.
     #[test]
-    fn a_few_rule_sets_together_give_the_result_of_single_frames() {
+    fn two_flash_limits_together_give_the_result_of_single_frames() {
+        let mut stricter = OFCOM_ANNEX_1;
+        stricter.luminance_flash.flash_limit -= 1;
+        let rule_sets = [OFCOM_ANNEX_1, stricter];
         let mut shared_before_a_batch = 0;
-        for chosen in 1_usize..(1 << RULE_SETS.len()) - 1 {
-            let rule_sets: Vec<_> = (0..RULE_SETS.len())
-                .filter(|index| chosen >> index & 1 == 1)
-                .map(|index| RULE_SETS[index])
-                .collect();
-            if rule_sets.len() < 2 {
-                continue;
-            }
-            for seed in 0..4_u64 {
-                let clip = varied::quick(seed * 64 + chosen as u64 + 1, 100);
-                let mut analyzer = parallel(&rule_sets, &clip.frames);
-                let shared = analyzer
-                    .primary_mut()
-                    .countings
-                    .iter()
-                    .any(|stage| stage.twin_parent.is_some());
-                feed(&mut analyzer, &clip.frames, &clip.ranges);
-                let batched = analyzer.primary_mut().max_committed_band_batch > 1;
-                shared_before_a_batch += usize::from(shared && batched);
-                if let Some(result) = replayed(analyzer, &clip.frames) {
-                    let names: Vec<_> = rule_sets.iter().map(|rule_set| rule_set.id).collect();
-                    let expected = together_one_at_a_time(&rule_sets, &clip.frames);
-                    assert_eq!(result, expected, "{names:?}, {}", clip.name);
-                }
+        for seed in 1..25_u64 {
+            let clip = varied::quick(seed, 100);
+            let mut analyzer = parallel(&rule_sets, &clip.frames);
+            let shared = analyzer
+                .primary_mut()
+                .countings
+                .iter()
+                .any(|stage| stage.twin_parent.is_some());
+            feed(&mut analyzer, &clip.frames, &clip.ranges);
+            let batched = analyzer.primary_mut().max_committed_band_batch > 1;
+            shared_before_a_batch += usize::from(shared && batched);
+            if let Some(result) = replayed(analyzer, &clip.frames) {
+                let expected = together_one_at_a_time(&rule_sets, &clip.frames);
+                assert_eq!(result, expected, "{}", clip.name);
             }
         }
-        println!("{shared_before_a_batch} clips shared runs before a batch");
         assert!(
             shared_before_a_batch > 0,
             "no clip shared runs before a batch"

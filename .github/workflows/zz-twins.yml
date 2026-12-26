@@ -1,0 +1,28 @@
+# Experiment, never merged: the test of shared runs with and without the step it guards.
+name: Shared runs
+on: {push: {branches: [tmp/1084-twins]}}
+permissions: {contents: read}
+env: {SEIZURECHECK_CONTAINER_ENGINE: docker}
+jobs:
+  test:
+    name: ${{ matrix.w }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: {w: [with, without, never, batch, lint]}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          f=crates/seizurecheck-core/src/analysis/batch.rs
+          case ${{ matrix.w }} in
+            without) sed -i 's/^            self\.materialize_all_twins();$/            self.leave_bit_slices();/' $f; ! git diff --quiet;;
+            never) sed -i 's/^            self\.materialize_all_twins();$/            let _ = \&self;/' $f; ! git diff --quiet;;
+          esac
+          case ${{ matrix.w }} in
+            with|without|never) c='cargo test --locked -p seizurecheck-core --lib -- --nocapture two_flash_limits';;
+            batch) c='cargo test --locked -p seizurecheck-core --lib -- analysis::batch::';;
+            lint) c='rm .github/workflows/zz-twins.yml; cargo xtask fetch-ffmpeg; cargo fmt --all --check && cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && cargo xtask check-wording && cargo xtask check-adr';;
+          esac
+          ci/run bash -c "export CARGO_BUILD_JOBS=4 SEIZURECHECK_TEST_MEMORY_MB=1800; $c"
