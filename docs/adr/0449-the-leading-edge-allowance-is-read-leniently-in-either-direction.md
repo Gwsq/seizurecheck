@@ -113,8 +113,8 @@ only when both edges are paced, and the table of ADR 0165.
   measured with it.
 * Bad, because a video of fewer than 24 frames per second, or with variable frame times and at most
   26 frames a second, can lose its batches at a failure or near one. With all six rule sets and a
-  width that is a multiple of 64 it does not get them back, so the rest of the video is counted one
-  frame at a time. How much slower that is has not been measured.
+  width that is a multiple of 64 the rest of the video was then counted one frame at a time, until
+  [ADR 0653](0653-a-frame-alone-packs-the-runs-again.md) let the batches start again.
 
 ### Confirmation
 

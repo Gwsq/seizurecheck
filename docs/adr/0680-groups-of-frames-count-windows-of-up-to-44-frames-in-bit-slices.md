@@ -62,9 +62,10 @@ The rules that follow:
   with the first longer window. So nothing changes for them at 24 and 25 frames per second.
 - They stay in bit slices when the frame rate falls again. A failure reads the runs of single
   pixels, which bit slices don't give, so in bit slices such a group ends before a frame that can
-  break an area limit, whatever the frame rate. That frame is analysed alone, which unpacks the
-  runs. They are not packed again, so from then on every frame of the video is analysed alone, even
-  if that frame passes. Groups of all six rule sets take the areas along and never read single runs.
+  break an area limit, whatever the frame rate. That frame is analysed alone. Up to 26 frames in
+  the window, that packs the runs again, and groups go on
+  ([ADR 0653](0653-a-frame-alone-packs-the-runs-again.md)). Over that it unpacks them, and from then
+  on every frame of the video is analysed alone, even if that frame passes. Groups of all six rule sets take the areas along and never read single runs.
 - Bit slices need a width that is a multiple of 64. Other widths, such as the 1,080 of upright phone
   video, keep the limit of 26 frames.
 - Groups look back at most 2 frames for the 66 ms of a transition. Above about 30 frames per second

@@ -14,6 +14,7 @@
 
 mod fallen;
 mod iso;
+mod pack;
 pub(crate) mod tally;
 
 use fallen::FallenStarts;
@@ -303,8 +304,9 @@ pub(crate) struct Counter {
     /// Per-band, per-64-pixel-block flag (`0` = all 64 `spill` words in this block are zero),
     /// keeping `spill` out of L1/L2 on blocks that never spill beyond offset 23.
     spill_active: Vec<Vec<u8>>,
-    /// Whether `spill` holds an exact gap-free 39-frame run-start history (true while
-    /// `direct == 1` and every recorded frame had `window_from == 1 || hist_span >= 24`).
+    /// Whether the packed runs and `spill` name every start since the first frame of the counting
+    /// window in which the counter last went to bit slices. Frames recorded alone keep it while
+    /// `window_from == 1 || hist_span >= 24`.
     spill_valid: bool,
     /// One plane per older ring place (`places[0]` is always empty because place 0 lives in
     /// `heads`; `places[1..ring]` are populated when direct/unpacked).
@@ -1482,7 +1484,6 @@ impl Counter {
         !self.bs.is_empty()
             || (self.direct == 1
                 && self.hist_valid
-                && self.spill_valid
                 && (self.ring == 7 || self.ring == 11)
                 && usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK)))
     }
@@ -1494,6 +1495,10 @@ impl Counter {
     /// the count first. A still stretch records nothing, so the histogram can hold runs that are
     /// older than the ring of the bit slices reaches back, and the frames of a batch would take
     /// their places before they are counted out.
+    ///
+    /// The packed runs hold every start of the window, whether or not `spill` has all the older ones.
+    /// No frame that the batch counts looks further back, when `window_from` is that of the first one,
+    /// which can be a frame that waited.
     #[expect(
         clippy::too_many_lines,
         clippy::cast_possible_truncation,
@@ -1505,7 +1510,6 @@ impl Counter {
         }
         if self.direct != 1
             || !self.hist_valid
-            || !self.spill_valid
             || (self.ring != 7 && self.ring != 11)
             || !usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK))
         {
@@ -1513,6 +1517,7 @@ impl Counter {
         }
         self.advance_hist_window(window_from);
         self.bs_mode = true;
+        self.spill_valid = true;
         if self.heads.is_empty() {
             self.ensure_allocated(bands);
             let wf = self.hist_window_from;
@@ -1837,6 +1842,12 @@ impl Counter {
             self.decoded = vec![std::sync::OnceLock::new(); self.ring];
         }
         self
+    }
+
+    /// The first frame of the counting window of the newest frame.
+    #[cfg(test)]
+    pub(crate) fn window_from(&self) -> FrameNumber {
+        self.hist_window_from
     }
 
     /// The runs `pixel` has since the frame `from`, newest first, and how many of them are kept
@@ -2897,9 +2908,10 @@ impl Counter {
         self.is_spill_ready() || (self.direct == 1 && target_frame >= self.last_recorded_frame)
     }
 
-    /// Whether this counter will have a valid 41-frame `spill` extension once allocated.
+    /// Whether this counter can answer for the frames of a group: it can go to bit slices, or its
+    /// `spill` is valid once allocated.
     pub(crate) fn is_spill_eligible(&self) -> bool {
-        self.direct == 1 && self.hist_valid && self.spill_valid
+        self.can_enable_bitsliced() || (self.direct == 1 && self.hist_valid && self.spill_valid)
     }
 
     /// The newest frame at which any pixel started a run after a pause.
