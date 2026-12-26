@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..8fa03cda7 100644
+index 68a47982a..17a900fff 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 @@ -806,6 +806,25 @@ const RECENT_EVICTED_CAP: usize = 64;
@@ -7,8 +7,8 @@ index 68a47982a..8fa03cda7 100644
  const ONLINE_L1_BATCH_CADENCE: u32 = 48;
  
 +/// The quick proof is left out where it would read a frame for at least each this many frames that
-+/// the exact measurement would read instead. A frame of the proof costs about ten times as much
-+/// (ADR 0403).
++/// the exact measurement would read instead. A frame of the proof costs 3.5 to 16 times as much
++/// (ADR 0609).
 +const EXACT_FRAMES_FOR_ONE_OF_THE_PROOF: u64 = 4;
 +
 +/// Whether the quick proof of `stretches` would read about as many frames as the exact measurement
@@ -60,7 +60,15 @@ index 68a47982a..8fa03cda7 100644
          if kept_stretches.is_empty() {
              if max_uncertified == 0 {
                  self.apply_local_exact_results(rules, red_cohorts, gate);
-@@ -16336,6 +16371,99 @@ mod tests {
+@@ -11824,6 +11859,7 @@ fn build_changed_mask_band(
+ mod tests {
+     use super::super::parallel::ParallelAnalyzer;
+     use super::super::{Analysis, Analyzer, Offered, Verdict};
++    use super::LazyPhase;
+     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+     use crate::flash::red::ShareStates;
+     use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+@@ -16336,6 +16372,99 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -125,8 +133,8 @@ index 68a47982a..8fa03cda7 100644
 +        (read, from_the_file, got)
 +    }
 +
-+    /// The quick proof costs about ten times as much for a frame as the exact measurement. Where
-+    /// it would read about as many frames, it can't pay.
++    /// A frame of the quick proof costs several times as much as one of the exact measurement.
++    /// Where the proof would read about as many frames, it can't pay.
 +    #[test]
 +    fn red_flicker_is_measured_without_the_proof_where_that_reads_as_many_frames() {
 +        for (name, frames) in [

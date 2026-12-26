@@ -15,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: green, what: program-pairdrawn, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: program-pairreach, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: program-pairtos, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: program-pairlarge, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: program-pairsmall, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: program-paircombo, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: red-only, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: lint, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: core-lib, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: agreement, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: flash, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

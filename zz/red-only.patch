@@ -1,8 +1,16 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..70d86a650 100644
+index 68a47982a..9ad9c877b 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-@@ -16336,6 +16336,99 @@ mod tests {
+@@ -11824,6 +11824,7 @@ fn build_changed_mask_band(
+ mod tests {
+     use super::super::parallel::ParallelAnalyzer;
+     use super::super::{Analysis, Analyzer, Offered, Verdict};
++    use super::LazyPhase;
+     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+     use crate::flash::red::ShareStates;
+     use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+@@ -16336,6 +16337,99 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -67,8 +75,8 @@ index 68a47982a..70d86a650 100644
 +        (read, from_the_file, got)
 +    }
 +
-+    /// The quick proof costs about ten times as much for a frame as the exact measurement. Where
-+    /// it would read about as many frames, it can't pay.
++    /// A frame of the quick proof costs several times as much as one of the exact measurement.
++    /// Where the proof would read about as many frames, it can't pay.
 +    #[test]
 +    fn red_flicker_is_measured_without_the_proof_where_that_reads_as_many_frames() {
 +        for (name, frames) in [
