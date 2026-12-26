@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..2021c7037 100644
+index 68a47982a..b44c23a94 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-@@ -806,6 +806,34 @@ const RECENT_EVICTED_CAP: usize = 64;
+@@ -806,6 +806,35 @@ const RECENT_EVICTED_CAP: usize = 64;
  /// `ReplayWindow` (fits inside `RECENT_EVICTED_CAP` and `ReplayWindow`'s 256-frame capacity).
  const ONLINE_L1_BATCH_CADENCE: u32 = 48;
  
@@ -29,7 +29,8 @@ index 68a47982a..2021c7037 100644
 +        .sum();
 +    stretches.last().is_some_and(|last| {
 +        let exact = u64::from(last.last.saturating_sub(needed_anyway));
-+        let _ = (only_the_proof_is_in_memory, exact, proof);
++        let _ = !only_the_proof_is_in_memory
++            && exact <= proof * EXACT_FRAMES_FOR_ONE_OF_THE_PROOF;
 +        false
 +    })
 +}
@@ -37,7 +38,7 @@ index 68a47982a..2021c7037 100644
  #[derive(Debug)]
  struct DeferredCohort {
      cohort_idx: usize,
-@@ -3718,7 +3746,14 @@ impl LazyRedShare {
+@@ -3718,7 +3747,14 @@ impl LazyRedShare {
          checks_by_frame
              .retain(|&(num, _)| num <= new_checked_up_to && num > self.online_max_uncertified);
          if !checks_by_frame.is_empty() {
@@ -53,7 +54,7 @@ index 68a47982a..2021c7037 100644
              let use_bg = bands.thread_count() >= 4 && oldest_num > 1 && self.in_memory_l2.is_none();
              if !use_bg && self.bg_worker.is_some() {
                  self.join_bg_worker();
-@@ -4074,13 +4109,26 @@ impl LazyRedShare {
+@@ -4074,13 +4110,26 @@ impl LazyRedShare {
          longest.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES
      }
  
@@ -82,7 +83,7 @@ index 68a47982a..2021c7037 100644
      ) {
          self.join_bg_worker();
          if !matches!(self.phase, LazyPhase::Collecting) {
-@@ -4131,6 +4179,13 @@ impl LazyRedShare {
+@@ -4131,6 +4180,13 @@ impl LazyRedShare {
          }
          kept_stretches.retain(|st| !st.checks.is_empty());
  
@@ -96,7 +97,7 @@ index 68a47982a..2021c7037 100644
          if kept_stretches.is_empty() {
              if max_uncertified == 0 {
                  self.apply_local_exact_results(rules, red_cohorts, gate);
-@@ -4194,7 +4249,14 @@ impl LazyRedShare {
+@@ -4194,7 +4250,14 @@ impl LazyRedShare {
          bands: &Bands,
      ) {
          self.join_bg_worker();
@@ -112,7 +113,7 @@ index 68a47982a..2021c7037 100644
          if matches!(self.phase, LazyPhase::Settled | LazyPhase::Failed) {
              self.in_memory_l2 = None;
              return;
-@@ -4211,8 +4273,6 @@ impl LazyRedShare {
+@@ -4211,8 +4274,6 @@ impl LazyRedShare {
          if pictures.is_empty() {
              return;
          }
@@ -121,7 +122,7 @@ index 68a47982a..2021c7037 100644
          let newest_num = u32::try_from(total_frames).unwrap_or(u32::MAX);
  
          let mut new_local_exacts: Vec<(usize, FrameNumber, u32, Option<OverTheLimit>)> = Vec::new();
-@@ -11824,6 +11884,7 @@ fn build_changed_mask_band(
+@@ -11824,6 +11885,7 @@ fn build_changed_mask_band(
  mod tests {
      use super::super::parallel::ParallelAnalyzer;
      use super::super::{Analysis, Analyzer, Offered, Verdict};
@@ -129,7 +130,7 @@ index 68a47982a..2021c7037 100644
      use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
      use crate::flash::red::ShareStates;
      use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-@@ -12235,13 +12296,13 @@ mod tests {
+@@ -12235,13 +12297,13 @@ mod tests {
          // - SampledRed emits 0 (66 ms step is < 1/5 chromaticity distance!),
          // - ONLY OfcomTable RedShare8 detects the gradual transitions!
          //
@@ -148,7 +149,7 @@ index 68a47982a..2021c7037 100644
              } else {
                  200
              };
-@@ -12274,9 +12335,9 @@ mod tests {
+@@ -12274,9 +12336,9 @@ mod tests {
          // OfcomTable RedShare8 emits count = 7 -> synchronized_red = true FAILURE!).
          let fast_ramp: &[u8] = &[200, 160, 120, 10, 120, 160];
          let mut frames_fail = Vec::new();
@@ -161,7 +162,7 @@ index 68a47982a..2021c7037 100644
              } else {
                  200
              };
-@@ -13160,22 +13221,24 @@ mod tests {
+@@ -13160,22 +13222,25 @@ mod tests {
  
      #[test]
      fn persistent_online_level1_certifier_matches_eager_across_multiple_batches() {
@@ -178,8 +179,10 @@ index 68a47982a..2021c7037 100644
          //     `popcount(red(d) ^ red(o)) = 40% > 25%`, so Level-0.5 hands off to persistent
          //     `online_l1` across >= 3 consecutive 16-frame batches. Inside `online_l1`,
          //     `fnr_bits` (`within_fifth`) pre-filters 100% of origins (`l1_chrom_f == 0`), and
-         //     ring continuation avoids 2.5x prefix re-extraction (`l1_push_f <= 115`).
+-        //     ring continuation avoids 2.5x prefix re-extraction (`l1_push_f <= 115`).
 -        //   - Frames 85..180: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
++        //     ring continuation reads each frame once: the 85 frames, and the 25 of one
++        //     counting window before and after them (`l1_push_f <= 135`).
 +        //   - Frames 145..240: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
          let width = 64_u32;
          let height = 40_u32;
@@ -191,7 +194,18 @@ index 68a47982a..2021c7037 100644
                      if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
                      } else {
-@@ -16163,9 +16226,11 @@ mod tests {
+@@ -13234,8 +13299,8 @@ mod tests {
+                 lazy.stats.l1_stretches
+             );
+             assert!(
+-                lazy.stats.l1_push_f <= 115,
+-                "persistent online Level 1 must avoid 2.5x prefix re-extraction, got {} pushed frames across {} stretches",
++                lazy.stats.l1_push_f <= 135,
++                "persistent online Level 1 must read each frame once, got {} pushed frames across {} stretches",
+                 lazy.stats.l1_push_f,
+                 lazy.stats.l1_stretches
+             );
+@@ -16163,9 +16228,11 @@ mod tests {
              [245, 130, 130], // hold pink
              [10, 10, 240],   // blue
          ];
@@ -205,7 +219,7 @@ index 68a47982a..2021c7037 100644
                      // Multi-batch continuous alternating pink/red on top 40% (>25% whole-frame).
                      let color = if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
-@@ -16181,13 +16246,13 @@ mod tests {
+@@ -16181,13 +16248,13 @@ mod tests {
                              if r < 160 { color } else { [60, 80, 100] }
                          },
                      )
@@ -222,7 +236,7 @@ index 68a47982a..2021c7037 100644
                      make_rgb_frame(w, h, pts, 25, |r, c| {
                          if (80..280).contains(&r) && (120..320).contains(&c) {
                              color
-@@ -16336,6 +16401,127 @@ mod tests {
+@@ -16336,6 +16403,127 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  

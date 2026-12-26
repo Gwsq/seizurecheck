@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..56fbd108e 100644
+index 68a47982a..aefc80573 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 @@ -806,6 +806,33 @@ const RECENT_EVICTED_CAP: usize = 64;
@@ -160,7 +160,7 @@ index 68a47982a..56fbd108e 100644
              } else {
                  200
              };
-@@ -13160,22 +13220,24 @@ mod tests {
+@@ -13160,22 +13220,25 @@ mod tests {
  
      #[test]
      fn persistent_online_level1_certifier_matches_eager_across_multiple_batches() {
@@ -177,8 +177,10 @@ index 68a47982a..56fbd108e 100644
          //     `popcount(red(d) ^ red(o)) = 40% > 25%`, so Level-0.5 hands off to persistent
          //     `online_l1` across >= 3 consecutive 16-frame batches. Inside `online_l1`,
          //     `fnr_bits` (`within_fifth`) pre-filters 100% of origins (`l1_chrom_f == 0`), and
-         //     ring continuation avoids 2.5x prefix re-extraction (`l1_push_f <= 115`).
+-        //     ring continuation avoids 2.5x prefix re-extraction (`l1_push_f <= 115`).
 -        //   - Frames 85..180: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
++        //     ring continuation reads each frame once: the 85 frames, and the 25 of one
++        //     counting window before and after them (`l1_push_f <= 135`).
 +        //   - Frames 145..240: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
          let width = 64_u32;
          let height = 40_u32;
@@ -190,7 +192,18 @@ index 68a47982a..56fbd108e 100644
                      if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
                      } else {
-@@ -16163,9 +16225,11 @@ mod tests {
+@@ -13234,8 +13297,8 @@ mod tests {
+                 lazy.stats.l1_stretches
+             );
+             assert!(
+-                lazy.stats.l1_push_f <= 115,
+-                "persistent online Level 1 must avoid 2.5x prefix re-extraction, got {} pushed frames across {} stretches",
++                lazy.stats.l1_push_f <= 135,
++                "persistent online Level 1 must read each frame once, got {} pushed frames across {} stretches",
+                 lazy.stats.l1_push_f,
+                 lazy.stats.l1_stretches
+             );
+@@ -16163,9 +16226,11 @@ mod tests {
              [245, 130, 130], // hold pink
              [10, 10, 240],   // blue
          ];
@@ -204,7 +217,7 @@ index 68a47982a..56fbd108e 100644
                      // Multi-batch continuous alternating pink/red on top 40% (>25% whole-frame).
                      let color = if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
-@@ -16181,13 +16245,13 @@ mod tests {
+@@ -16181,13 +16246,13 @@ mod tests {
                              if r < 160 { color } else { [60, 80, 100] }
                          },
                      )
@@ -221,7 +234,7 @@ index 68a47982a..56fbd108e 100644
                      make_rgb_frame(w, h, pts, 25, |r, c| {
                          if (80..280).contains(&r) && (120..320).contains(&c) {
                              color
-@@ -16336,6 +16400,127 @@ mod tests {
+@@ -16336,6 +16401,127 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
