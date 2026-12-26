@@ -869,7 +869,8 @@ impl Analyzer {
 
 /// Bitmask of pattern stages (`0..8`) whose `Dropped` count on this frame was not certified
 /// because `was_sampled == true` returned `PreScanned::UnderCovered` (or reused one via
-/// `peer_index`, `stand_in`, or `repeated`).
+/// `peer_index`, `stand_in`, or `repeated`). `prev_unverified_mask` also marks the stages whose
+/// count on the previous frame was certified later, while the detector kept the bound from before.
 fn compute_unverified_dropped_mask(
     was_sampled: bool,
     prescanned: &[Option<crate::pattern::PreScanned>],
@@ -1224,7 +1225,8 @@ fn verify_and_update_sampled_dropped_with_bands(
         unverified_mask = 0;
     }
     // The detector keeps the bound from before the exact count, and a repeat of the picture takes
-    // it over. So the repeat stays unverified where that bound hides pixels over a limit.
+    // it over. So the repeat stays unverified where that bound hides pixels over a limit. The bound
+    // itself stays as it is, because it also says how the frame was proved, and peers copy that.
     let hidden = (0..)
         .zip(&ledger.exact_dropped)
         .filter(|(_, dropped)| dropped.is_some_and(|dropped| exceeds(dropped.either)))
@@ -6025,11 +6027,21 @@ mod tests {
         }
     }
 
-    /// The dropped pixels of every stage on three frames of a checkerboard, over the limits on each,
-    /// as `verify_and_update_sampled_dropped` leaves them. `found[frame][stage]` is what the scan
-    /// of that frame reported, `None` where it read a part of the lines and saw nothing over a
-    /// limit. The third frame repeats the second.
-    fn checkerboard_dropped(found: [[Option<u64>; 2]; 3]) -> Vec<Vec<bool>> {
+    /// What the pattern detectors say of a frame of a checkerboard that is over the limits.
+    #[derive(Clone, Copy)]
+    enum Said {
+        /// The dropped pixels that the scan found for the first stage and for the others. `None`
+        /// where it read a part of the lines and saw nothing over a limit.
+        Scanned([Option<u64>; 2]),
+        /// The frame repeats the picture, and the bound says what the last scan found.
+        Repeated,
+        /// The frame repeats the picture, and the bound was inconclusive.
+        Inconclusive,
+    }
+
+    /// For each frame that was not inconclusive, whether `verify_and_update_sampled_dropped` leaves
+    /// the dropped pixels of each stage over a limit.
+    fn checkerboard_dropped(frames: &[Said]) -> Vec<Vec<bool>> {
         use crate::bands::{BAND_ROWS, Bands};
         use crate::pattern::{BoundPlane, Dropped, PreScanned};
         use crate::rule_set::RULE_SETS;
@@ -6054,9 +6066,9 @@ mod tests {
         let stages = analyzer.patterns.len();
         let (mut need_clean, mut scratch) = (false, Vec::new());
         let ledger = analyzer.ledger.as_deref_mut().expect("a ledger");
-        let mut over = Vec::new();
-        for (number, found) in (1_u32..).zip(found) {
-            let repeated = number == 3;
+        let (mut over, mut last_scan) = (Vec::new(), [None; 2]);
+        for (number, said) in (1_u32..).zip(frames) {
+            let repeated = !matches!(said, Said::Scanned(_));
             let snapshots: Vec<super::BoundStageSnapshot> = analyzer
                 .patterns
                 .iter()
@@ -6069,7 +6081,10 @@ mod tests {
                     peer_index: None,
                 })
                 .collect();
-            let found = |stage: usize| found[stage.min(1)];
+            if let Said::Scanned(found) = said {
+                last_scan = *found;
+            }
+            let found = |stage: usize| last_scan[stage.min(1)];
             let scans: Vec<Option<PreScanned>> = (0..stages)
                 .map(|stage| {
                     (!repeated).then(|| PreScanned::UnderCovered {
@@ -6085,7 +6100,7 @@ mod tests {
                 &analyzer.patterns,
                 ledger.last_unverified_mask,
             );
-            let mut bounds = Some(
+            let mut bounds = (!matches!(said, Said::Inconclusive)).then(|| {
                 (0..stages)
                     .map(|stage| {
                         let either = found(stage).unwrap_or(0);
@@ -6096,8 +6111,8 @@ mod tests {
                         };
                         (dropped, 0, 0)
                     })
-                    .collect(),
-            );
+                    .collect::<Vec<_>>()
+            });
             let _ = super::verify_and_update_sampled_dropped(
                 number,
                 !repeated,
@@ -6113,31 +6128,37 @@ mod tests {
                 pixels,
             );
             let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
-            over.push(
-                bounds
-                    .expect("the bounds stay")
-                    .iter()
-                    .map(|(dropped, _, _)| exceeds(dropped.either))
-                    .collect(),
-            );
+            over.extend(bounds.map(|bounds| {
+                let dropped = bounds.iter().map(|(dropped, _, _)| dropped.either);
+                dropped.map(exceeds).collect()
+            }));
         }
         over
     }
 
     #[test]
     fn a_repeat_takes_over_the_exact_count_of_dropped_pixels() {
-        // The scan of the second frame misses the squares and the exact count finds them. The third
-        // frame repeats the bound from before the exact count.
-        let all = Some(128 * 96);
-        let over = checkerboard_dropped([[all; 2], [None; 2], [Some(0); 2]]);
-        assert!(over.iter().flatten().all(|over| *over), "{over:?}");
+        // The scan of the second frame misses the squares and the exact count finds them. The frames
+        // after it repeat the bound from before the exact count.
+        let all = Said::Scanned([Some(128 * 96); 2]);
+        let missed = Said::Scanned([None; 2]);
+        for repeats in [
+            &[Said::Repeated; 3][..],
+            &[Said::Inconclusive, Said::Repeated, Said::Repeated],
+            &[Said::Repeated, Said::Inconclusive, Said::Repeated],
+        ] {
+            let over = checkerboard_dropped(&[&[all, missed], repeats].concat());
+            assert!(over.len() >= 4);
+            assert!(over.iter().flatten().all(|over| *over), "{over:?}");
+        }
     }
 
     #[test]
     fn a_frame_over_a_limit_in_one_stage_counts_the_dropped_pixels_of_the_others() {
         // Only the first stage sees the squares on the first frame.
-        let all = Some(128 * 96);
-        let over = checkerboard_dropped([[all, None], [all; 2], [all; 2]]);
+        let first_stage = Said::Scanned([Some(128 * 96), None]);
+        let over = checkerboard_dropped(&[first_stage, Said::Repeated]);
+        assert_eq!(over.len(), 2);
         assert!(over.iter().flatten().all(|over| *over), "{over:?}");
     }
 
@@ -6182,7 +6203,7 @@ mod tests {
     }
 
     #[test]
-    fn an_uncounted_pattern_starts_at_the_same_frame_in_every_order_of_the_scans() {
+    fn an_uncounted_pattern_is_the_same_whichever_scans_are_seen() {
         use super::pattern_async::ScansSeen;
         use crate::rule_set::RULE_SETS;
 
