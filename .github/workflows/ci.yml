@@ -15,7 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: green, what: program-pairlongcombo, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2-red, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2, what: agreement, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round2, what: flash, ref: fca747eb38944c0b5a4960127200b830795dcb77}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
