@@ -2,7 +2,7 @@
 name: Groups again against the single pass
 on:
   push:
-    branches: [tmp/1084-single]
+    branches: [tmp/1084-rest]
 permissions:
   contents: read
   actions: read
@@ -14,12 +14,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        clip: [red24, red30]
+        clip: [a, b]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: for n in base new; do gh run download 51969350778 -R martinfrancois/seizurecheck -n program-$n -D bin; done; ls -l bin
+      - run: for n in base new new-trace; do gh run download 51969350778 -R martinfrancois/seizurecheck -n program-$n -D bin; done; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
-          bash zz/clip.sh ${{ matrix.clip }}; python3 zz/factor.py ${{ matrix.clip }}
+          python3 zz/rest.py
