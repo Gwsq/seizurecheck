@@ -698,7 +698,7 @@ first transition saves the rings of every stage that never sees a transition: al
 still picture and the red ones on a picture without red. Sharing counting stages saves the rings
 of ISO at 30 frames per second, and on PQ content those of NHK/JBA, and the time to write them.
 
-The largest parts of the memory now, at 30 frames per second, in bytes per pixel: 12 for the code
+The largest parts of the memory then, at 30 frames per second, in bytes per pixel: 12 for the code
 values of two frames, 10 per photometric model for the luminance and saturated-red flags of two
 frames, 1 per detection stage for the transitions and 4 more where a rule set measures strength,
 and, once a counting stage has seen a transition, 32 for its rings of seven places and each
@@ -1583,7 +1583,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28, 22 for 8-bit video |
 | Gradual red, per reading, once it records a transition | the number of the pixel's list of transitions, in a table that pixels with the same list share ([ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md)) | 4 and the table, 56 before, 88 before under NHK/JBA |
 | Gradual red, red share, at a pixel that the unbroken reading follows ([ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md)) | the pixel number, a colour, two frames and a direction; the number of the list again, for every pixel, while the readings differ | 20 at the followed pixels, and 4 |
-| Counting, per stage, once it has seen a transition | the newest runs and the last transition: in bit slices where frames are analysed in groups and the width is a multiple of 64 ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)), otherwise 7 ring places, 11 for NHK/JBA, of 32 bits each | 10 in bit slices, otherwise 34, or 50 for NHK/JBA, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
+| Counting, per stage, once it has seen a transition | the newest runs and the last transition: in bit slices where frames are analysed in groups and the width is a multiple of 64 ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)), otherwise 7 ring places, 11 for NHK/JBA, of 32 bits each | 10 in bit slices. Otherwise 34, or 50 for NHK/JBA, and on top of that 8 for Ofcom's leading edges and 4 for ITU-R and Ofcom once a pixel is over the count |
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
 | NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
