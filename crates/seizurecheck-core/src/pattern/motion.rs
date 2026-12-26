@@ -3979,7 +3979,7 @@ mod tests {
                     follow(
                         &mut track,
                         held.then_some(level),
-                        true,
+                        (false, true),
                         CRITICAL,
                         None,
                         &mut dummy,

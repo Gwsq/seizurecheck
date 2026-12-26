@@ -32,7 +32,7 @@ jobs:
   clips:
     needs: build
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -43,20 +43,28 @@ jobs:
           - {sets: pulses, part: 3, of: 6}
           - {sets: pulses, part: 4, of: 6}
           - {sets: pulses, part: 5, of: 6}
-          - {sets: pans, part: 0, of: 14}
-          - {sets: pans, part: 1, of: 14}
-          - {sets: pans, part: 2, of: 14}
-          - {sets: pans, part: 3, of: 14}
-          - {sets: pans, part: 4, of: 14}
-          - {sets: pans, part: 5, of: 14}
-          - {sets: pans, part: 6, of: 14}
-          - {sets: pans, part: 7, of: 14}
-          - {sets: pans, part: 8, of: 14}
-          - {sets: pans, part: 9, of: 14}
-          - {sets: pans, part: 10, of: 14}
-          - {sets: pans, part: 11, of: 14}
-          - {sets: pans, part: 12, of: 14}
-          - {sets: pans, part: 13, of: 14}
+          - {sets: pans, part: 0, of: 22}
+          - {sets: pans, part: 1, of: 22}
+          - {sets: pans, part: 2, of: 22}
+          - {sets: pans, part: 3, of: 22}
+          - {sets: pans, part: 4, of: 22}
+          - {sets: pans, part: 5, of: 22}
+          - {sets: pans, part: 6, of: 22}
+          - {sets: pans, part: 7, of: 22}
+          - {sets: pans, part: 8, of: 22}
+          - {sets: pans, part: 9, of: 22}
+          - {sets: pans, part: 10, of: 22}
+          - {sets: pans, part: 11, of: 22}
+          - {sets: pans, part: 12, of: 22}
+          - {sets: pans, part: 13, of: 22}
+          - {sets: pans, part: 14, of: 22}
+          - {sets: pans, part: 15, of: 22}
+          - {sets: pans, part: 16, of: 22}
+          - {sets: pans, part: 17, of: 22}
+          - {sets: pans, part: 18, of: 22}
+          - {sets: pans, part: 19, of: 22}
+          - {sets: pans, part: 20, of: 22}
+          - {sets: pans, part: 21, of: 22}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

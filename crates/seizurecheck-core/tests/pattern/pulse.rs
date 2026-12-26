@@ -599,12 +599,11 @@ fn issue_1077_a_short_dip_between_two_larger_moves_counts_beside_steady_stripes(
             let position = i64::from(x) - slide;
             let stripe = position.div_euclid(dip.period);
             // Steady are the first ones of every eight, or two whole ones at each side.
-            let steady = match dip.groups {
-                Some(first) => stripe.rem_euclid(8) < first,
-                None => {
-                    let whole = |edge: i64| (edge - slide).div_euclid(dip.period);
-                    stripe <= whole(99) + 2 || stripe >= whole(760) - 2
-                }
+            let steady = if let Some(first) = dip.groups {
+                stripe.rem_euclid(8) < first
+            } else {
+                let whole = |edge: i64| (edge - slide).div_euclid(dip.period);
+                stripe <= whole(99) + 2 || stripe >= whole(760) - 2
             };
             if position.rem_euclid(dip.period) >= dip.light {
                 20
