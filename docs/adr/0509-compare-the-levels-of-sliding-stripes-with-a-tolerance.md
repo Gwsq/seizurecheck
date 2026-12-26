@@ -80,13 +80,14 @@ The mark ends when the track starts again, or when its level steps in a frame in
 the stripe stay where they were, to the sample. It also ends when the stripe rests after the larger
 move. The first frame without such a move compares the level with that of the last step. If they
 differ by at most an eighth of the critical difference, the next step takes the mark away. Without
-the change the track would have started again in that frame, at this level. Both paths have the same
-level from then on, so a pulse that counted without the change still counts. The mark takes two
+the change the track would have started again in that frame, at this level. Where the level is
+exactly the same, both paths have the same state after the next step. Where it is not, they part,
+and the change can lose a pulse that counted before, see the consequences. The mark takes two
 bits of the frame number, so a track still costs 8 bytes a pixel. The highest frame number becomes
 2^29 - 1, which is 51 days at 120 frames a second.
 
-A larger move that ADR 0455 follows leaves no mark, so a path of such moves counts as before. It
-needs exactly equal levels, stripes as wide as their gaps, and a move below half of that width.
+A larger move that ADR 0455 follows leaves no mark where the stripes are flat, so a path of such
+moves counts as before. It needs exactly equal levels, stripes as wide as their gaps, and a move below half of that width.
 
 Weaker forms were tried: dropping the mark at every step, dropping it where the ends moved by up to
 one sample, starting a track without it, setting none where both neighbours have exactly the same
@@ -98,8 +99,16 @@ change.
 * Good, because narrow stripes, stripes of two widths and encoded stripes keep their pulse.
 * Good, because a stripe can slide by up to half a period. Before, more than half of it had to
   stay in place.
-* Bad, because a pulse is still missed in many places where steady stripes of the same pattern have
-  about the level it reaches before it turns back. Those pulses were missed before too.
+* Bad, because pulses that counted before are lost in three cases, each confirmed with whole
+  programs. In the first, stripes slide at a middle level and then pulse around it, also after they
+  have stopped: the track keeps the middle level, which is no step away from either end of the
+  pulse. In the second, a dip beside steady stripes ends softly, for example at code 253 for one
+  frame before 255: the level of the last step is then not the level of the stripe at rest, so the
+  mark stays. In the third, each picture is shown twice and a dip comes right after a larger move.
+  The tests that hold these cases fail with this rule.
+* Bad, because a pulse is still missed where steady stripes of the same pattern have a level between
+  its two ends, a whole step from both. A step up does not count while a stripe a step darker is in
+  view, and a step down does not count while a stripe a step brighter is.
 * Bad, because a pan over stripes whose light rises and falls slowly along the pattern can now fail
   at about two or three periods a frame. In all ten cases found, one cycle of the light is longer
   than the visible line. The likely reason is that the stripe with the earlier level has left the
@@ -202,7 +211,8 @@ not, 10 of 150 do.
 
 Pulses beside steady stripes were tried in 320 patterns whose stripes slide by 2 to 3 pixels a
 frame, and in 204 patterns that slide by 2.1 to 2.5 pixels with dips of one to three frames between
-two moves of three pixels. No pulse that failed before passes now.
+two moves of three pixels. None of these pulses that failed before passes now. They cover the three
+cases of lost pulses above barely or not at all.
 
 | Pulses that fail | Lossless | CRF 18 | CRF 23 |
 | --- | ---: | ---: | ---: |
@@ -210,6 +220,17 @@ two moves of three pixels. No pulse that failed before passes now.
 | Beside steady stripes, 320, with the change | 233 | 220 | 254 |
 | Short dips, 204, before | 119 | 100 | 105 |
 | Short dips, 204, with the change | 174 | 164 | 168 |
+
+The three cases of lost pulses were tried with 60 random patterns each, encoded in the same three
+ways, 180 clips a row, with whole programs. "Pulse" counts clips with a changing pattern under at
+least one rule set. The last two columns count clips in which at least one rule set changes its
+verdict.
+
+| Case | Pulse before | Pulse with the change | Fail becomes pass | Pass becomes fail |
+| --- | ---: | ---: | ---: | ---: |
+| Slide at a middle level, then a pulse around it | 98 | 125 | **22** | 9 |
+| Dip beside steady stripes that ends softly | 37 | 128 | **3** | 40 |
+| Dip beside steady stripes, each picture shown two or three times | 82 | 145 | **3** | 40 |
 
 How strong the pulse must be depends on the encoder. The table gives the pulse as the light level's
 way down from 200 cd/m2, for stripes that slide three pixels a frame, and the rule sets that fail.

@@ -208,11 +208,16 @@ fn issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing() {
 
 /// Flashes also fail the 30 fps clip. Check the kind and area in each pattern result.
 fn check_pan(fps: u32, expected: bool, grey: impl Fn(u32, u32) -> u16) {
+    check_pan_of(45, fps, expected, grey);
+}
+
+/// [`check_pan`] over `frames` frames.
+fn check_pan_of(frames: u32, fps: u32, expected: bool, grey: impl Fn(u32, u32) -> u16) {
     let analysis = drawn_columns_analysis_at(
         1_920,
         1_080,
         [1, fps],
-        &(0..45).collect::<Vec<_>>(),
+        &(0..i64::from(frames)).collect::<Vec<_>>(),
         |frame| frame,
         |&frame, x| grey(frame, x),
         &WITH_A_PATTERN_RULE,
@@ -633,6 +638,81 @@ fn issue_1077_a_short_dip_between_two_larger_moves_counts_beside_steady_stripes(
             }
         });
     }
+}
+
+/// The code value at `x` of light stripes `light` of 20 pixels wide that lie `slide` pixels to the
+/// right of where they started, over columns 100 to 759. `level` gives the light level of a stripe.
+fn sliding(x: u32, light: i64, slide: i64, level: impl Fn(i64) -> u16) -> u16 {
+    let position = i64::from(x) - slide;
+    if !(100..760).contains(&x) {
+        128
+    } else if position.rem_euclid(20) < light {
+        level(position.div_euclid(20))
+    } else {
+        20
+    }
+}
+
+#[test]
+fn issue_1077_a_pulse_around_the_level_of_a_slide_counts() {
+    // The stripes slide at 127 cd/m2 and then go to 143 and 110 in turn, 33 cd/m2 apart. Neither
+    // is a step from the level of the slide.
+    for slides in [4, 6] {
+        check_pan(30, true, |frame, x| {
+            let level = match frame.checked_sub(slides) {
+                None => 209,
+                Some(since) if since % 4 < 2 => 220,
+                Some(_) => 196,
+            };
+            sliding(x, 7, 3 * i64::from(frame.min(slides)), |_| level)
+        });
+    }
+    check_pan(30, true, |frame, x| {
+        let level = match frame {
+            0..6 => 209,
+            _ if frame % 2 == 1 => 220,
+            _ => 196,
+        };
+        sliding(x, 14, 22 * i64::from(frame) / 10, |_| level)
+    });
+}
+
+#[test]
+fn issue_1077_a_dip_that_ends_softly_counts_beside_steady_stripes() {
+    // Every eighth stripe is steady at the level of the dip. The others come back over one frame a
+    // little below their level, or sink slowly until the next dip.
+    let sinks = |into: u32| 257 - u16::try_from(into).expect("a frame of the cycle");
+    let after: [&dyn Fn(u32) -> u16; 3] = [
+        &|into| if into == 2 { 253 } else { 255 },
+        &|into| if into == 2 { 248 } else { 255 },
+        &sinks,
+    ];
+    for level in after {
+        check_pan(15, true, |frame, x| {
+            sliding(x, 14, 22 * i64::from(frame) / 10, |stripe| {
+                if stripe.rem_euclid(8) == 0 || frame % 12 < 2 {
+                    195
+                } else {
+                    level(frame % 12)
+                }
+            })
+        });
+    }
+}
+
+#[test]
+fn issue_1077_a_dip_after_a_larger_move_counts_when_each_picture_is_shown_twice() {
+    // Picture 20 has moved by three pixels, and picture 21 is the dark one.
+    check_pan_of(72, 30, true, |frame, x| {
+        let picture = frame / 2;
+        sliding(x, 14, 22 * i64::from(picture) / 10, |stripe| {
+            if stripe.rem_euclid(8) == 0 || picture == 21 {
+                195
+            } else {
+                255
+            }
+        })
+    });
 }
 
 #[test]

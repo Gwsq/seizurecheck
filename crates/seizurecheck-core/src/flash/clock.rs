@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_frame_after_the_last_frame_number_ends_the_analysis() {
-        // Its number would be 2^30, which needs the bit of a run's mark.
+        // Its number would be 2^29, which needs a bit of a pulse track's mark.
         let mut clock = clock_at(LAST_FRAME_NUMBER, 100);
         assert_eq!(clock.advance(at(101)), Err(ClockError::TooManyFrames));
     }

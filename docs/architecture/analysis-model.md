@@ -1211,8 +1211,8 @@ What the code has of this today, and where it differs:
   area limit to each transition and fails on any pixel over the count, every other rule set
   compares the flash area with its limit, on the whole frame or in every window.
 - `push` refuses a frame of another format, another time base or a timestamp that does not rise,
-  and leaves the analysis as it was. It also refuses the frame after frame 2^30 - 1, because a run
-  stores its frame number in 30 bits (`AnalysisError::TooManyFrames`). `finish` refuses a video
+  and leaves the analysis as it was. It also refuses the frame after frame 2^29 - 1, because a pulse
+  track stores its frame number in 29 bits (`AnalysisError::TooManyFrames`). `finish` refuses a video
   without frames, which gets no verdict.
 - The detector is three kinds of stage: photometry per photometric model, detection per
   photometric model, lookback and critical difference or chromaticity distance, for red also per
