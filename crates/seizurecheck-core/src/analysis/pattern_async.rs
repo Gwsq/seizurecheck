@@ -1284,6 +1284,18 @@ impl AsyncPatternBounds {
     /// [`TemporalPatternTracker`] receives clean/cached groups out-of-order with zero lag.
     /// `on_done` takes `done.clean_groups` so each frame's clean groups are recorded at most once.
     pub(super) fn drain_completed(&mut self, mut on_done: impl FnMut(&mut PreScanOut)) {
+        match std::env::var("ZZ_ORDER").as_deref() {
+            Ok("never") => return,
+            Ok("wait") => {
+                while self.pending.len() < self.in_flight {
+                    let Ok(done) = self.rx.recv_timeout(std::time::Duration::from_secs(5)) else {
+                        break;
+                    };
+                    self.pending.insert(done.number, done);
+                }
+            }
+            _ => {}
+        }
         while let Ok(mut done) = self.rx.try_recv() {
             if !done.clean_groups.is_empty() {
                 on_done(&mut done);

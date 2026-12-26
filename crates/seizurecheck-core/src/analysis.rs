@@ -1178,6 +1178,48 @@ fn verify_and_update_sampled_dropped_with_bands(
 
     let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
     let width = local_bands.width();
+    let log = std::env::var_os("ZZ_LOG").is_some();
+    if log {
+        let show = |r: &Option<Vec<(crate::pattern::Dropped, u64, u64)>>| match r {
+            None => "none".to_owned(),
+            Some(b) => format!("{:?}", b.iter().map(|&(d, y, m)| (d.either, y, m)).collect::<Vec<_>>()),
+        };
+        eprintln!(
+            "ZZ frame {number} sampled {was_sampled} mask {unverified_mask:b} span {} retro {} need {} pending {} repeated {:?} peers {:?} result {}",
+            ledger.in_dropped_span,
+            ledger.consecutive_retro,
+            *pattern_need_clean_checkpoint,
+            ledger.sampled_pending.len(),
+            snapshots.iter().map(|s| u8::from(s.repeated)).collect::<Vec<_>>(),
+            snapshots.iter().map(|s| s.peer_index).collect::<Vec<_>>(),
+            show(result)
+        );
+        if unverified_mask == 0 && let Some(bounds) = result.as_ref() {
+            let exact: Vec<u64> = patterns
+                .iter()
+                .enumerate()
+                .map(|(s, stage)| {
+                    let snap = &snapshots[s];
+                    let req = [ExactDroppedReq {
+                        key: ExactDroppedKey {
+                            arc_id: snap.luminance.arc_id(),
+                            critical: stage.key.critical_difference,
+                            band: stage.band,
+                            least_pairs: stage.key.least_pairs,
+                            checkerboards_exempt: stage.key.checkerboards_exempt,
+                        },
+                        luminance: &snap.luminance,
+                        block_ranges: &snap.block_ranges,
+                        range: snap.range,
+                    }];
+                    eval_exact_dropped_batch(&req, width, local_bands, batch_bands, scratch_pool, &exceeds)[0].either
+                })
+                .collect();
+            if exact.iter().zip(bounds).any(|(&e, b)| exceeds(e) != exceeds(b.0.either)) {
+                eprintln!("ZZ WRONG frame {number} exact {exact:?}");
+            }
+        }
+    }
 
     // If this frame is an unsampled checkpoint (that repeated an unverified sampled frame) OR
     // we are already inside a dropped/inconclusive span, verify its own unverified stages inline
@@ -1374,6 +1416,9 @@ fn verify_and_update_sampled_dropped_with_bands(
                 }
             }
             for (n, s, d) in patches {
+                if log {
+                    eprintln!("ZZ patch {n} stage {s} either {}", d.either);
+                }
                 ledger.patch_dropped(n, s, d);
             }
         } else {

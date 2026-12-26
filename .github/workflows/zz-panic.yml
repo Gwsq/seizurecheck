@@ -2,31 +2,19 @@
 name: One clip
 on:
   push:
-    branches: [tmp/1084-panic]
+    branches: [tmp/1420]
 permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
 jobs:
-  clip:
-    name: ${{ matrix.code }}
+  trace:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [new, base, before1019, main]
-        include:
-          - {code: base, rev: ba89be530e0a3713ee434256609ef4d7bfd97165}
-          - {code: before1019, rev: 4ad9ab025f43b4d6772fcd57230262ba26aa6b01}
-          - {code: main, rev: e5686a4db022e601777815d5e8f51cfdba9d17ab}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
-      - run: |
-          set +e
-          if [ -n "${{ matrix.rev }}" ]; then rm -rf crates/seizurecheck-core/src; git checkout ${{ matrix.rev }} -- crates/seizurecheck-core/src || exit 9; git diff --cached --stat | tail -1; fi
-          ci/run bash zz/repeat.sh > all.log 2>&1; r=$?
-          grep -E '^error|^  -->|^RUNS|cannot find' all.log | head -30; tail -5 all.log; echo "CODE ${{ matrix.code }} exit $r"
-          grep -B1 -A9 -m3 '^DIFFERS' all.log | cut -c1-900
-        shell: bash
+      - run: ci/run bash zz/trace.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: logs, path: target/zz, retention-days: 3}
