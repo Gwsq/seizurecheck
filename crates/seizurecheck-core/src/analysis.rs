@@ -1169,17 +1169,13 @@ fn verify_and_update_sampled_dropped_with_bands(
     let of_previous = core::mem::take(&mut ledger.exact_dropped);
 
     let over_a_limit = |bounds: &[(crate::pattern::Dropped, u64, u64)]| {
-        bounds
-            .iter()
-            .any(|(dropped, _, _)| exceeds(dropped.either))
+        bounds.iter().any(|(dropped, _, _)| exceeds(dropped.either))
     };
 
     // If this frame is an unsampled checkpoint (that repeated an unverified sampled frame) OR
     // we are already inside a dropped/inconclusive span OR another stage opens one here, verify its
     // own unverified stages inline so it stays certified without ever being poisoned to `None`.
-    if (!was_sampled
-        || ledger.in_dropped_span
-        || result.as_deref().is_some_and(over_a_limit))
+    if (!was_sampled || ledger.in_dropped_span || result.as_deref().is_some_and(over_a_limit))
         && unverified_mask != 0
         && let Some(bounds) = result.as_mut()
     {
@@ -6175,7 +6171,10 @@ mod tests {
             let spot = [[60, 128, 128], [63, 102, 240]][frame.saturating_sub(calm) / 3 % 2];
             let colour = move |row: usize, column: usize| {
                 let within = row < 12 && column >= 10;
-                if frame >= calm && within && (row * 7 + column * 3 + row * column) % 5 == 0 {
+                if frame >= calm
+                    && within
+                    && (row * 7 + column * 3 + row * column).is_multiple_of(5)
+                {
                     spot
                 } else {
                     // Groups begin once the video has colour.

@@ -2,7 +2,7 @@
 name: Tests of 1107
 on:
   push:
-    branches: [tmp/1107tests]
+    branches: [tmp/1107lint]
 permissions:
   contents: read
 env:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        undo: ["", repeat, stage, again]
+        undo: [""]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -23,7 +23,7 @@ jobs:
           set +e
           [ -z "${{ matrix.undo }}" ] || python3 zz/undo.py ${{ matrix.undo }} || exit 9
           part=new; [ -n "${{ matrix.undo }}" ] || part=all
-          ci/run bash zz/fix.sh $part > all.log 2>&1
+          ci/run bash zz/lint.sh > all.log 2>&1
           grep -E '^RES|^error|^  *-->|^test .*FAILED|^Diff|panicked at|^test result' all.log | cut -c1-300 | head -60; tail -5 all.log
           ! grep -q '^RES .* exit [1-9]' all.log && grep -q '^RES' all.log
         shell: bash
