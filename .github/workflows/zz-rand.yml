@@ -11,7 +11,15 @@ concurrency:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
 jobs:
+  small:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: ci/run bash zz/shard.sh small && ci/run bash zz/shard.sh many 1..61
   build:
+    needs: small
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -21,6 +29,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: program, path: target/zz/seizurecheck, retention-days: 3}
   core:
+    needs: small
     name: core ${{ matrix.w }} ${{ matrix.part }} ${{ matrix.seeds }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
@@ -49,6 +58,7 @@ jobs:
           ci/run bash zz/shard.sh small > small.log 2>&1; a=$?; grep -c "^DIFFERS" small.log; grep -A2 "^DIFFERS" small.log | cut -c1-400 | head -12; tail -3 small.log
           ci/run bash zz/shard.sh many ${{ matrix.seeds }} > many.log 2>&1; b=$?; grep -c "^DIFFERS" many.log; grep -A2 "^DIFFERS" many.log | cut -c1-400 | head -30; tail -3 many.log
           echo "FAULT ${{ matrix.w }}: small exit $a, many exit $b"
+          grep -q "of [0-9]* clips fail" small.log && grep -q "of [0-9]* clips fail" many.log || { echo "FAULT ${{ matrix.w }}: THE COMPARISON DID NOT RUN"; tail -40 many.log; exit 1; }
         shell: bash
   json:
     name: json ${{ matrix.from }}

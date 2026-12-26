@@ -1,12 +1,11 @@
 """jsoncmp.py PROGRAM CLIPS SEED..SEED: makes each drawn clip a file (FFV1) and compares the JSON report of 4 and 24
 threads, where frames are counted in groups, with that of 1 thread, where they are not, byte for byte."""
-import os, random, subprocess, sys, concurrent.futures as cf
+import os, subprocess, sys, concurrent.futures as cf
 program, clips, seeds = sys.argv[1:]
 first, last = map(int, seeds.split(".."))
 listed = subprocess.run([program, "--help"], capture_output=True, text=True).stdout
 ids = [w.split()[0] for w in listed.split("Rule sets, each checked")[1].splitlines()[1:7]]
 print("rule sets:", ids, flush=True); assert len(ids) == 6
-SETS = [s for s in range(1, 64) if 2 <= bin(s).count("1") <= 5]; assert len(SETS) == 56
 def run(name, chosen, threads):
     out = f"{clips}/{name}-{'_'.join(map(str, chosen))}-{threads}.json"
     pick = [] if len(chosen) == 6 else ["--rule-set", ",".join(ids[i] for i in chosen)]
@@ -23,7 +22,7 @@ def clip(line):
         "-vf", f"settb=1/{12 * int(rate)},setpts='{expr}'", "-fps_mode", "passthrough", "-enc_time_base", f"1:{12 * int(rate)}", "-c:v", "ffv1", "-level", "3", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", f"{clips}/{name}.mkv"], capture_output=True, text=True)
     os.remove(f"{clips}/{seed}.yuv")
     if p.returncode: return f"NOFILE {seed} {p.stderr[-300:]}"
-    draw = random.Random(int(seed)); sets = [tuple(range(6))] + [(i,) for i in range(6)] + [tuple(i for i in range(6) if SETS[(int(seed) + k) % 56] >> i & 1) for k in (0, 28)]
+    some = [tuple(i for i in range(6) if m >> i & 1) for m in range(64) if 2 <= bin(m).count("1") <= 5]; sets = [tuple(range(6))] + [(i,) for i in range(6)] + [some[(2 * int(seed) + k) % 56] for k in (0, 1)]
     bad = []; fails = 0; refused = 0
     for chosen in sets:
         one = run(name, chosen, 1); fails += one[0] == 1

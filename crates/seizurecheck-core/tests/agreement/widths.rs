@@ -74,10 +74,12 @@ impl Part {
         } else {
             1 + random.below(height)
         };
-        let left = if random.one_in(4) {
-            random.below(width - across + 1)
-        } else {
-            width - across
+        // The pixels behind the last ones of a band are the first ones of the next band, so parts at
+        // the left edge matter too.
+        let left = match random.below(6) {
+            0 => random.below(width - across + 1),
+            1 | 2 => 0,
+            _ => width - across,
         };
         let top = if random.one_in(2) {
             height - down
@@ -86,6 +88,8 @@ impl Part {
         };
         let first = if large {
             calm + random.below(frames - calm)
+        } else if random.one_in(2) {
+            random.below(4)
         } else {
             random.below(frames / 2)
         };
@@ -274,9 +278,17 @@ fn clip_of(seed: u64, bursts: bool) -> Clip {
     }
 }
 
-/// Two to five of the rule sets, in their order. The 56 selections come in turn.
-pub fn some_rule_sets(turn: u64) -> Vec<RuleSet> {
-    let selections: Vec<u32> = (1_u32..64).filter(|set| (2..=5).contains(&set.count_ones())).collect();
-    let set = selections[usize::try_from(turn % 56).expect("a small number")];
-    (0..RULE_SETS.len()).filter(|index| set >> index & 1 == 1).map(|index| RULE_SETS[index]).collect()
+/// Two of the 56 selections of two to five rule sets. The seeds go through all of them in turn.
+pub fn some_rule_sets(seed: u64) -> [Vec<RuleSet>; 2] {
+    let selections: Vec<u32> = (0_u32..1 << RULE_SETS.len())
+        .filter(|chosen| (2..=5).contains(&chosen.count_ones()))
+        .collect();
+    [2 * seed, 2 * seed + 1].map(|turn| {
+        let turn = usize::try_from(turn).expect("a small seed") % selections.len();
+        let chosen = RULE_SETS.iter().enumerate();
+        chosen
+            .filter(|(index, _)| selections[turn] >> index & 1 != 0)
+            .map(|(_, rule_set)| *rule_set)
+            .collect()
+    })
 }

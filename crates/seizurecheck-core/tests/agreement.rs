@@ -184,19 +184,19 @@ fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
 /// of 64 pixels, for all rule sets, each of them and some of them, on 1, 4 and 24 threads.
 #[test]
 fn groups_give_the_results_of_single_frames_at_random_widths() {
-    check_widths(1..41, 4);
+    check_widths(1..41, 4, widths::clip);
 }
 
 /// Reads `SEIZURECHECK_SEEDS` too.
 #[test]
 #[ignore = "the random widths on many more clips, for a change to how a band holds its pixels"]
 fn groups_give_the_results_of_single_frames_at_many_random_widths() {
-    check_widths(many_seeds(), 6);
+    check_widths(many_seeds(), 6, widths::bursts);
 }
 
-fn check_widths(seeds: std::ops::Range<u64>, workers: usize) {
-    check_by(seeds, workers, widths::bursts, |seed, clip| {
-        let selections = [widths::some_rule_sets(seed), widths::some_rule_sets(seed + 28)];
+fn check_widths(seeds: std::ops::Range<u64>, workers: usize, clip: fn(u64) -> Clip) {
+    check_by(seeds, workers, clip, |seed, clip| {
+        let selections = widths::some_rule_sets(seed);
         ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
     });
 }
