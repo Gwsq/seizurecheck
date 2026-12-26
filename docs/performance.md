@@ -1583,7 +1583,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28, 22 for 8-bit video |
 | Gradual red, per reading, once it records a transition | the number of the pixel's list of transitions, in a table that pixels with the same list share ([ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md)) | 4 and the table, 56 before, 88 before under NHK/JBA |
 | Gradual red, red share, at a pixel that the unbroken reading follows ([ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md)) | the pixel number, a colour, two frames and a direction; the number of the list again, for every pixel, while the readings differ | 20 at the followed pixels, and 4 |
-| Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
+| Counting, per stage, once it has seen a transition | the newest runs and the last transition: in bit slices where frames are analysed in groups and the width is a multiple of 64 ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)), otherwise 7 ring places, 11 for NHK/JBA, of 32 bits each | 10 in bit slices, otherwise 34, or 50 for NHK/JBA, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
 | NHK/JBA's relaxed tier | strength of the newest runs (32 bits twice) and a flag | 9, twice with the count within 66 ms beside the turning points |
@@ -2352,8 +2352,9 @@ per second with 1, 2, 4 and 24 threads.
 
 What stays: on a picture whose width is no multiple of 64
 ([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)), and with `--threads 1`, frames are still analysed
-alone. There the map of the flashes is the largest part of the difference
-([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)).
+alone. There the map of the flashes was the largest part of the difference when this was measured
+([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)). Since then the map reads which runs start
+from the count ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)).
 
 ### Pictures of the HTML report
 
@@ -2406,8 +2407,8 @@ both built with glibc and line tables on a machine with 24 threads.
 
 The load average was about 30, so elapsed times say nothing here. Most of the time beyond the
 analysis is the second count for the marks. A film has the same number of marks and far more pictures:
-by the time for one image, the 4,717 of the film report above take an estimated 430 to 630 s at the
-old level and about 20 s at the new one. No feature film was measured.
+by the time for one image or for one byte, the 4,717 of the film report above take an estimated 430 to
+630 s at the old level and about 20 s at the new one. No feature film was measured.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
 pictures takes about 6 s and 50 s of processor time. It stays after the replay: beside it, another

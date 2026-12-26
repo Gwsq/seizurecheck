@@ -647,8 +647,8 @@ than a tenth of the frame, and then they warn above that. Where the rule set alr
 luminance flashes in the same measurement, or warns of its relaxed tier, a warning that begins and
 ends within a second of those flashes is left out.
 
-A video without this warning can still hold such a flash: a smaller one, one that turns slowly
-to or from a saturated red, or small objects that move and flash against each other. That is why the case stays under
+A video without this warning can still hold such a flash: a smaller one, a red one whose luminance
+changes too little to count, or small objects that move and flash against each other. That is why the case stays under
 [what seizurecheck does not check](#what-a-verdict-means).
 [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) has the method and
 its numbers.
