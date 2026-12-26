@@ -1886,10 +1886,15 @@ fn plan_parallel_schedule(
             spare = spare.saturating_sub(per_worker.saturating_mul(extra as u64));
         }
     }
+    let recent_cap = if pixels > 500_000 {
+        pixels.saturating_mul(96)
+    } else {
+        pixels.saturating_mul(6 * 256)
+    };
     let recent_budget = if parallel && has_patterns && rule_sets_len >= 6 && threads >= 12 {
-        usize::try_from(pixels.saturating_mul(96)).ok()
+        usize::try_from(recent_cap).ok()
     } else if parallel && has_patterns && threads >= 8 && spare > 0 {
-        let half_spare = (spare / 2).min(pixels.saturating_mul(96));
+        let half_spare = (spare / 2).min(recent_cap);
         spare = spare.saturating_sub(half_spare);
         usize::try_from(half_spare).ok()
     } else {
