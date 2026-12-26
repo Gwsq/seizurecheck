@@ -56,8 +56,9 @@ impl<T: Copy + Default> History<T> {
     }
 
     /// Maximum number of uniquely owned spare planes retained for reuse.
-    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and `batch_all6` tail lookbacks.
-    const MAX_SPARES: usize = 8;
+    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and replay batch lookbacks without
+    /// starving `History::take_buffer` under single-rule-set replay.
+    const MAX_SPARES: usize = 12;
 
     /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {

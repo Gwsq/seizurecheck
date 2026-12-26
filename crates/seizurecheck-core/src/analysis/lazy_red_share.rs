@@ -2760,7 +2760,7 @@ impl LazyRedShare {
                 .is_some_and(|&(f, _)| f < window_from)
             {
                 let (_, old) = self.tile_summaries.pop_front().expect("checked non-empty");
-                if self.tile_summary_spares.len() < 24 {
+                if self.tile_summary_spares.len() < 64 {
                     self.tile_summary_spares.push(old);
                 }
             }

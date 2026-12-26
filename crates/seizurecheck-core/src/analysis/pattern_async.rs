@@ -1145,7 +1145,7 @@ impl AsyncPatternBounds {
             .saturating_sub(max_concurrent + 1)
             .min(4)
             .max(max_burst);
-        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
+        let max_in_flight = (max_concurrent * 5).clamp(32, 48);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1934,7 +1934,7 @@ mod tests {
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((48..=80).contains(&pool.max_in_flight));
+        assert!((32..=48).contains(&pool.max_in_flight));
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);
