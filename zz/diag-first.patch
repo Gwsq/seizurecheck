@@ -362,7 +362,7 @@ index 68a47982a..f6bbe7a11 100644
      /// More memory keeps more frames. The red check must not read more because of that.
      #[test]
      fn more_kept_frames_do_not_make_the_red_check_read_more() {
-@@ -16853,4 +17039,114 @@ mod tests {
+@@ -16853,4 +17039,132 @@ mod tests {
          assert!(failing > 30, "{failing} failing analyses");
          assert!(different.is_empty(), "{different:?}");
      }
@@ -436,23 +436,41 @@ index 68a47982a..f6bbe7a11 100644
 +    }
 +
 +
-+    fn zz_clip(from: i64, small: bool) -> Vec<Frame> {
-+        let mut frames = zz_flicker(from, 0, if small { 12 } else { 24 });
-+        frames.extend((from..from + 130).map(|t| {
-+            let red = t < from + 80;
-+            let colour = match t / 2 % 2 { 0 if red => [245, 5, 5], 1 if red => [245, 130, 130], _ => [60, 80, 100] };
-+            make_rgb_frame(128, 64, t, 24, |row, _| if row < 26 { colour } else { [60, 80, 100] })
-+        }));
-+        frames
++    /// Calm, `early` in `a.0..a.1`, `late` in `b.0..b.1`, 25 frames per second.
++    fn zz_two(early: &dyn Fn(i64) -> [u8; 3], a: (i64, i64), late: &dyn Fn(i64) -> [u8; 3], b: (i64, i64)) -> Vec<Frame> {
++        (0..b.1 + 70).map(|t| {
++            let c = if (a.0..a.1).contains(&t) { early(t - a.0) } else if (b.0..b.1).contains(&t) { late(t - b.0) } else { [60, 80, 100] };
++            make_rgb_frame(128, 64, t, 25, |row, _| if row < 26 { c } else { [60, 80, 100] })
++        }).collect()
 +    }
 +    #[test]
 +    fn zz_diag() {
 +        let both = [OFCOM_ANNEX_1, ISO_9241_391];
 +        let only = [OFCOM_ANNEX_1];
-+        let clips = [("f1-110", zz_clip(110, false)), ("f1-200", zz_clip(200, false)), ("f1-200s", zz_clip(200, true)), ("late0", zz_late(0)), ("late40", zz_late(40)), ("early", zz_flicker(200, 0, 24))];
++        let pink = |t: i64| if t / 2 % 2 == 0 { [245, 5, 5] } else { [245, 130, 130] };
++        let full = |t: i64| if t % 2 == 0 { [240, 5, 2] } else { [60, 80, 100] };
++        let ramp = |t: i64| {
++            let at = t.rem_euclid(16);
++            let sixths = if at < 8 { (at + 1).min(6) } else { 6 - (at - 7).min(6) };
++            [(60, 215), (70, 25), (150, 30)].map(|(b, r): (i64, i64)| u8::try_from(b + (r - b) * sixths / 6).unwrap())
++        };
++        let gb = |t: i64| { let v = [200, 160, 120, 10, 120, 160][usize::try_from(t % 6).unwrap()]; [220, v, v] };
++        let black = |t: i64| match t { 0..6 => [0, 0, 0], _ => gb(t) };
++        let dark = |t: i64| match t % 8 { 0..2 => [0, 0, 0], 2..4 => [120, 20, 20], 4..6 => [245, 5, 5], _ => [120, 20, 20] };
++        let seq = |t: i64| [[10, 10, 240], [245, 130, 130], [245, 5, 5], [245, 130, 130], [245, 130, 130], [10, 10, 240]][usize::try_from(t % 6).unwrap()];
++        let clips = [
++            ("f1", zz_two(&full, (0, 24), &pink, (150, 230))),
++            ("f1b", zz_two(&full, (0, 24), &pink, (110, 190))),
++            ("ramp", zz_two(&pink, (30, 60), &ramp, (200, 236))),
++            ("gb", zz_two(&pink, (30, 60), &gb, (200, 236))),
++            ("black", zz_two(&pink, (30, 60), &black, (200, 236))),
++            ("dark", zz_two(&pink, (30, 60), &dark, (200, 236))),
++            ("seq", zz_two(&pink, (30, 60), &seq, (200, 236))),
++            ("full", zz_two(&pink, (30, 60), &full, (200, 206))),
++        ];
 +        for (name, frames) in &clips {
-+            for (rn, rules) in [("both", &both[..]), ("ofcom", &only[..]), ("all", &RULE_SETS[..])] {
-+                for keep in [45_usize, 90, 120] {
++            for (rn, rules) in [("both", &both[..]), ("ofcom", &only[..]), ("wcag", &RULE_SETS[..])] {
++                for keep in [60_usize, 90] {
 +                    for threads in [4_usize, 8] {
 +                        let format = *frames[0].format();
 +                        let mut par = ParallelAnalyzer::new(rules, ViewingCondition::Default, format, NonZeroUsize::new(threads).unwrap(), true, 1 << 20).unwrap();
