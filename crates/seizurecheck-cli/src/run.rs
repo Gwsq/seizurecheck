@@ -3520,13 +3520,16 @@ mod tests {
             // A pass that is not parallel has nothing to lose.
             assert_eq!(run(one_thread, false), (2, None));
         }
-        // From 24 threads on 20 pictures take 160 bytes per pixel, more than the 145 of the small pass.
+        // With 2 replay workers (`8 + 4 = 12` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
+        // 5 decoder threads hold 12 pictures (`96` B/px), while 20 decoder threads hold 20 pictures
+        // (`160` B/px, more than the 145 of the small pass).
+        assert_eq!(super::pictures_in_decoding(24, 5), 12);
         let pictures = 160 * 128;
-        let run = |memory, parallel| run_on(24, 5, memory, parallel);
+        let run = |memory, parallel| run_on(24, 20, memory, parallel);
         assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));
         assert_eq!(run(small + pictures - 1, true), (1, Some(4)));
-        assert_eq!(run(small + pictures, true), (5, Some(4)));
-        assert_eq!(run(160_065_280 + pictures, false), (5, None));
+        assert_eq!(run(small + pictures, true), (20, Some(4)));
+        assert_eq!(run(160_065_280 + pictures, false), (20, None));
     }
 
     /// How many frames can wait in a parallel pass, 4 in the small one and at least 16 in the full
