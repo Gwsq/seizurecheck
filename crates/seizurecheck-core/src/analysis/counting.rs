@@ -1321,13 +1321,23 @@ impl Analyzer {
     }
 
     /// How many of the next `most` frames can be counted before a stage read
-    /// for its leading edges can go over an area limit: a pixel starts at
-    /// most one run in a frame. `None` when a stage no longer knows its
-    /// counts.
+    /// for its leading edges can go over an area limit, as
+    /// [`Self::frames_before_a_failure`] says.
     pub(super) fn frames_before_a_paced_failure(&self, most: usize) -> Option<usize> {
+        self.frames_before_a_failure(most, |stage| stage.leading_edges.is_some())
+    }
+
+    /// How many of the next `most` frames can be counted before one of the stages that `counts`
+    /// names can go over an area limit: a pixel starts at most one run in a frame. `None` when a
+    /// stage no longer knows its counts.
+    pub(super) fn frames_before_a_failure(
+        &self,
+        most: usize,
+        counts: impl Fn(&CountingStage) -> bool,
+    ) -> Option<usize> {
         let mut frames = most;
         for stage in &self.countings {
-            if stage.leading_edges.is_none() || stage.stand_in.is_some() {
+            if !counts(stage) || stage.stand_in.is_some() {
                 continue;
             }
             let limit = usize::try_from(stage.transition_limit).ok()?;

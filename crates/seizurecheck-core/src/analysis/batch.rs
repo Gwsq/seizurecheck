@@ -1007,14 +1007,6 @@ impl Analyzer {
         }
 
         k_safe = frame_plans.len();
-        if !nine_frames_pace {
-            k_safe = self.frames_before_a_paced_failure(k_safe)?;
-            frame_plans.truncate(k_safe);
-        }
-        if k_safe < 2 {
-            return None;
-        }
-        // Only the loop on compact bits records into bit slices.
         let in_bit_slices = self
             .countings
             .iter()
@@ -1022,6 +1014,19 @@ impl Analyzer {
             || frame_plans
                 .iter()
                 .any(|frame| frame.hist_span > LONGEST_PACKED_WINDOW);
+        // The last frame of a batch in packed runs may fail. A failure reads the runs of single
+        // pixels, which bit slices don't give, so a frame that can fail is then analysed alone.
+        if in_bit_slices {
+            k_safe = self.frames_before_a_failure(k_safe, |_| true)?;
+        } else if !nine_frames_pace {
+            k_safe = self.frames_before_a_paced_failure(k_safe)?;
+        }
+        frame_plans.truncate(k_safe);
+        if k_safe < 2 {
+            return None;
+        }
+        // Only the loop on compact bits records into bit slices. Where the frame with a long window
+        // was cut off above, this still refuses the batch, which costs speed alone.
         if in_bit_slices
             && (!self.batch_takes_compact_bits()
                 || self
@@ -4057,6 +4062,39 @@ mod tests {
                     assert!(compact, "seed {seed}, width {width}");
                     assert_eq!(result, Some(expected.clone()), "seed {seed}, width {width}");
                 }
+            }
+        }
+    }
+
+    /// At 30 frames a second the counts change to bit slices, and they stay in them when the video
+    /// goes on at 25. A failure reads the runs of single pixels, which bit slices don't give.
+    ///
+    /// The flashing changes in every frame, so the first frame that can fail does. It begins at
+    /// eight places, because a batch has up to seven frames.
+    #[test]
+    fn a_failure_after_the_frame_rate_has_fallen_gives_the_result_of_single_frames() {
+        let time_base = TimeBase::new(1, 150).expect("a time base");
+        let red = [[131, 120, 136], [131, 120, 136], [63, 102, 240]];
+        for colours in [[DARK, LIGHT, LIGHT], red] {
+            // Frame 0 is still, and both patches show their other colour in frame 9.
+            let shown = small_flashing_frames(128, 0..128, colours, 25);
+            for from in 75..83 {
+                let frames: Vec<Frame> = (0..110)
+                    .map(|index| {
+                        let flashes = index >= from && (index - from) % 2 == 0;
+                        let of = &shown[if flashes { 9 } else { 0 }];
+                        let quick = i64::from(index.min(45));
+                        let timestamp = Timestamp {
+                            pts: 5 * quick + 6 * (i64::from(index) - quick),
+                            time_base,
+                        };
+                        Frame::new(*of.format(), timestamp, of.pixels().clone()).expect("a frame")
+                    })
+                    .collect();
+                let expected = ofcom_one_at_a_time(&frames);
+                assert_eq!(expected.results[0].verdict, Verdict::Fail);
+                let analyzed = replayed(ofcom_batches(&frames), &frames);
+                assert_eq!(analyzed, Some(expected), "flashes from frame {from} on");
             }
         }
     }
