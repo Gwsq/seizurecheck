@@ -15,27 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: round4, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: agreement, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: flash, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairdrawn, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairreach, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairclear, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairtos, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairlarge, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pairsmall, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pair24-flicker+h285+p4+early+middle+late, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-pair24-clearstart+clearmiddle+clearafter+clearlate+clearall, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-flicker, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-h285, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-p4, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-early, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-middle, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-clearmiddle, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-clearafter, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round4, what: program-paircount-clearall, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round5, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round5, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round5, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round5, what: agreement, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round5, what: flash, ref: fca747eb38944c0b5a4960127200b830795dcb77}
           - {issue: f-early, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
           - {issue: f-guard, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
           - {issue: f-pixels, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}

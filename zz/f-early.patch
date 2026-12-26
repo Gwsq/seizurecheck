@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..4e774d23c 100644
+index 68a47982a..8f8844fbf 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 @@ -806,6 +806,25 @@ const RECENT_EVICTED_CAP: usize = 64;
@@ -58,17 +58,25 @@ index 68a47982a..4e774d23c 100644
                          for chk in failed {
                              // Level 2 follows every pixel through each frame up to
                              // `online_max_uncertified` once. Following on to a frame whose window
-@@ -3943,7 +3974,7 @@ impl LazyRedShare {
+@@ -3943,10 +3974,7 @@ impl LazyRedShare {
              if let Some(runner) = self.in_memory_l2.as_mut()
                  && runner.next_expected <= target
              {
 -                if runner.next_expected < oldest_num {
-+                if !runner.can_follow_from(oldest_num) {
-                     // Required prefix evicted before catch-up; fall back cleanly to Level 2.
-                     self.in_memory_l2 = None;
-                 } else {
-@@ -3965,9 +3996,72 @@ impl LazyRedShare {
+-                    // Required prefix evicted before catch-up; fall back cleanly to Level 2.
+-                    self.in_memory_l2 = None;
+-                } else {
++                if runner.can_follow_from(oldest_num) {
+                     let start = runner.next_expected;
+                     for num in start..=target {
+                         let pic_idx = (num - oldest_num) as usize;
+@@ -3963,9 +3991,75 @@ impl LazyRedShare {
+                             self.stats.sl2_f += 1;
+                         }
                      }
++                } else {
++                    // Required prefix evicted before catch-up; fall back cleanly to Level 2.
++                    self.in_memory_l2 = None;
                  }
              }
 +            if let Some(runner) = self.in_memory_l2.as_mut()
@@ -103,7 +111,7 @@ index 68a47982a..4e774d23c 100644
 +        };
 +        if runner.next_expected != last + 1 {
 +            return false;
-+        }
+         }
 +        self.apply_level2_results(&runner, rules, red_cohorts, gate);
 +        self.phase = LazyPhase::Settled;
 +        true
@@ -113,9 +121,9 @@ index 68a47982a..4e774d23c 100644
 +    fn end_exact_in_memory(&mut self) {
 +        if let Some(runner) = self.in_memory_l2.as_mut() {
 +            runner.release_pixels();
-         }
-     }
- 
++        }
++    }
++
 +    /// Whether the quick proof of `stretches` has all its frames in memory, while the exact
 +    /// measurement would read the file and nothing else needs that yet. The proof can then spare a
 +    /// whole reading. `needed_anyway` is the last frame that needs the exact measurement so far, and
@@ -135,11 +143,9 @@ index 68a47982a..4e774d23c 100644
 +                !self.exact_can_go_on_in_memory(oldest)
 +                    && stretches.iter().all(|stretch| stretch.first >= oldest)
 +            })
-+    }
-+
+     }
+ 
      /// Checks the cohorts of one frame against Theorem 1 and the 1-bit pairwise XOR DAG, without
-     /// reading a pixel. `oldest` is the oldest frame still at hand, `None` if a replay delivers all
-     /// of them again.
 @@ -4074,13 +4168,26 @@ impl LazyRedShare {
          longest.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES
      }
@@ -406,7 +412,7 @@ index 68a47982a..4e774d23c 100644
                      make_rgb_frame(w, h, pts, 25, |r, c| {
                          if (80..280).contains(&r) && (120..320).contains(&c) {
                              color
-@@ -16336,6 +16487,240 @@ mod tests {
+@@ -16336,6 +16487,245 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -432,8 +438,8 @@ index 68a47982a..4e774d23c 100644
 +    struct RedCheck {
 +        /// The frames that the quick proof read in memory.
 +        proved: u64,
-+        /// Whether the proof has more to read from the file.
-+        proof_needs_the_file: bool,
++        /// The first and last frame of every part that the proof has to read from the file.
++        to_prove: Vec<(u32, u32)>,
 +        /// The first and last position of every part that was read from the file again, in order.
 +        read_again: Vec<(u64, u64)>,
 +        /// The frames that the exact measurement read in memory.
@@ -485,7 +491,10 @@ index 68a47982a..4e774d23c 100644
 +            let lazy = lazy.expect("the red check is deferred");
 +            RedCheck {
 +                proved: lazy.stats.l1_push_f,
-+                proof_needs_the_file: matches!(lazy.phase, LazyPhase::Level1 { .. }),
++                to_prove: match lazy.phase {
++                    LazyPhase::Level1 { .. } => lazy.current_stretches(),
++                    _ => Vec::new(),
++                },
 +                read_again: Vec::new(),
 +                measured: lazy.stats.sl2_f,
 +                kept_pixels,
@@ -535,7 +544,7 @@ index 68a47982a..4e774d23c 100644
 +                    check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads, 1);
 +                let case = format!("{name}, {keep} frames kept, {threads} threads");
 +                assert_eq!(check.proved, 0, "{case}");
-+                assert!(!check.proof_needs_the_file, "{case}");
++                assert_eq!(check.to_prove, [], "{case}");
 +                assert_eq!(got, expected, "{case}");
 +            }
 +        }
@@ -569,7 +578,7 @@ index 68a47982a..4e774d23c 100644
 +        for (keep, threads) in [(0, 4), (120, 4), (120, 8)] {
 +            let (check, got) = check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads, 1);
 +            let case = format!("{keep} frames kept, {threads} threads");
-+            assert!(check.proved > 0 || check.proof_needs_the_file, "{case}");
++            assert!(check.proved > 0 || !check.to_prove.is_empty(), "{case}");
 +            assert_eq!(got, expected, "{case}");
 +        }
 +    }
@@ -637,9 +646,11 @@ index 68a47982a..4e774d23c 100644
 +            let (check, got) = check_red(&rules, &frames, 20, threads, readers);
 +            let case = format!("{threads} threads, {readers} readers");
 +            assert!(check.measured > 0, "{case}");
-+            assert!(check.proof_needs_the_file, "{case}");
-+            let first = check.read_again.iter().map(|&(first, _)| first).min();
-+            assert!(first > Some(700), "{case}: {:?}", check.read_again);
++            let first = check.to_prove.iter().map(|&(first, _)| first).min();
++            assert!(first > Some(700), "{case}: {:?}", check.to_prove);
++            // The pattern check reads the start once.
++            let start = check.read_again.iter().filter(|&&(first, _)| first == 0);
++            assert_eq!(start.count(), 1, "{case}: {:?}", check.read_again);
 +            assert_eq!(got, expected, "{case}");
 +        }
 +    }
