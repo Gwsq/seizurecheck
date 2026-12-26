@@ -16,6 +16,7 @@ jobs:
       matrix:
         include:
           - {issue: red-only, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: no-memory, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
           - {issue: green, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
           - {issue: green, what: lint, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
           - {issue: green, what: core-lib, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}

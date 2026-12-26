@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..17a900fff 100644
+index 68a47982a..56fbd108e 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-@@ -806,6 +806,25 @@ const RECENT_EVICTED_CAP: usize = 64;
+@@ -806,6 +806,33 @@ const RECENT_EVICTED_CAP: usize = 64;
  /// `ReplayWindow` (fits inside `RECENT_EVICTED_CAP` and `ReplayWindow`'s 256-frame capacity).
  const ONLINE_L1_BATCH_CADENCE: u32 = 48;
  
@@ -13,32 +13,38 @@ index 68a47982a..17a900fff 100644
 +
 +/// Whether the quick proof of `stretches` would read about as many frames as the exact measurement
 +/// that it can spare. That one reads all frames up to the last of the stretches, and has to read
-+/// those up to `needed_anyway` whatever the proof says.
-+fn the_proof_spares_little(stretches: &[Level1Stretch], needed_anyway: FrameNumber) -> bool {
++/// those up to `needed_anyway` whatever the proof says. `oldest` is the oldest frame in memory,
++/// `None` when all frames have to come from the file.
++fn the_proof_spares_little(
++    stretches: &[Level1Stretch],
++    needed_anyway: FrameNumber,
++    oldest: Option<FrameNumber>,
++) -> bool {
++    // The proof can then spare a whole reading of the file.
++    let only_the_proof_is_in_memory = needed_anyway == 0
++        && oldest.is_some_and(|oldest| oldest > 1 && stretches.iter().all(|s| s.first >= oldest));
 +    let proof: u64 = stretches
 +        .iter()
 +        .map(|s| u64::from(s.last - s.first) + 1)
 +        .sum();
-+    stretches.last().is_some_and(|s| {
-+        let exact = u64::from(s.last.saturating_sub(needed_anyway));
-+        exact <= proof * EXACT_FRAMES_FOR_ONE_OF_THE_PROOF
++    stretches.last().is_some_and(|last| {
++        let exact = u64::from(last.last.saturating_sub(needed_anyway));
++        !only_the_proof_is_in_memory && exact <= proof * EXACT_FRAMES_FOR_ONE_OF_THE_PROOF
 +    })
 +}
 +
  #[derive(Debug)]
  struct DeferredCohort {
      cohort_idx: usize,
-@@ -3718,7 +3737,16 @@ impl LazyRedShare {
+@@ -3718,7 +3745,14 @@ impl LazyRedShare {
          checks_by_frame
              .retain(|&(num, _)| num <= new_checked_up_to && num > self.online_max_uncertified);
          if !checks_by_frame.is_empty() {
 -            let stretches = self.coalesce(checks_by_frame);
 +            let mut stretches = self.coalesce(checks_by_frame);
-+            // Without its start in memory, the exact measurement would have to read the file
-+            // again, and the proof can still spare that.
-+            if (oldest_num == 1 || self.online_max_uncertified > 0)
-+                && the_proof_spares_little(&stretches, self.online_max_uncertified)
-+                && let Some(last) = stretches.last()
++            let needed_anyway = self.online_max_uncertified;
++            if let Some(last) = stretches.last()
++                && the_proof_spares_little(&stretches, needed_anyway, Some(oldest_num))
 +            {
 +                self.online_max_uncertified = last.last;
 +                stretches.clear();
@@ -46,12 +52,41 @@ index 68a47982a..17a900fff 100644
              let use_bg = bands.thread_count() >= 4 && oldest_num > 1 && self.in_memory_l2.is_none();
              if !use_bg && self.bg_worker.is_some() {
                  self.join_bg_worker();
-@@ -4131,6 +4159,13 @@ impl LazyRedShare {
+@@ -4074,13 +4108,26 @@ impl LazyRedShare {
+         longest.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES
+     }
+ 
+-    /// Evaluates Theorem 1 + Level-0.5 bit-DAG on the completed Pass-1 metadata and transitions
+-    /// from `Collecting` to `Settled`, `Level1`, or `Level2`. Idempotent once planned.
++    /// Plans what is left after the first pass, once none of its frames is in memory any more. Does
++    /// nothing after a plan was made.
+     pub(super) fn ensure_planned(
+         &mut self,
+         rules: &mut [RuleState],
+         red_cohorts: &mut [Cohorts],
+         gate: Gate,
++    ) {
++        self.plan(rules, red_cohorts, gate, None);
++    }
++
++    /// Evaluates Theorem 1 + Level-0.5 bit-DAG on the completed Pass-1 metadata and transitions
++    /// from `Collecting` to `Settled`, `Level1`, or `Level2`. Idempotent once planned. `oldest` is
++    /// the oldest frame in memory, `None` without any.
++    fn plan(
++        &mut self,
++        rules: &mut [RuleState],
++        red_cohorts: &mut [Cohorts],
++        gate: Gate,
++        oldest: Option<FrameNumber>,
+     ) {
+         self.join_bg_worker();
+         if !matches!(self.phase, LazyPhase::Collecting) {
+@@ -4131,6 +4178,13 @@ impl LazyRedShare {
          }
          kept_stretches.retain(|st| !st.checks.is_empty());
  
-+        if the_proof_spares_little(&kept_stretches, max_uncertified)
-+            && let Some(last) = kept_stretches.last()
++        if let Some(last) = kept_stretches.last()
++            && the_proof_spares_little(&kept_stretches, max_uncertified, oldest)
 +        {
 +            max_uncertified = last.last;
 +            kept_stretches.clear();
@@ -60,15 +95,133 @@ index 68a47982a..17a900fff 100644
          if kept_stretches.is_empty() {
              if max_uncertified == 0 {
                  self.apply_local_exact_results(rules, red_cohorts, gate);
-@@ -11824,6 +11859,7 @@ fn build_changed_mask_band(
+@@ -4194,7 +4248,14 @@ impl LazyRedShare {
+         bands: &Bands,
+     ) {
+         self.join_bg_worker();
+-        self.ensure_planned(rules, red_cohorts, gate);
++        let oldest_num = u32::try_from(total_frames.saturating_sub(pictures.len() as u64) + 1)
++            .unwrap_or(u32::MAX);
++        self.plan(
++            rules,
++            red_cohorts,
++            gate,
++            (!pictures.is_empty()).then_some(oldest_num),
++        );
+         if matches!(self.phase, LazyPhase::Settled | LazyPhase::Failed) {
+             self.in_memory_l2 = None;
+             return;
+@@ -4211,8 +4272,6 @@ impl LazyRedShare {
+         if pictures.is_empty() {
+             return;
+         }
+-        let oldest_num = u32::try_from(total_frames.saturating_sub(pictures.len() as u64) + 1)
+-            .unwrap_or(u32::MAX);
+         let newest_num = u32::try_from(total_frames).unwrap_or(u32::MAX);
+ 
+         let mut new_local_exacts: Vec<(usize, FrameNumber, u32, Option<OverTheLimit>)> = Vec::new();
+@@ -11824,6 +11883,7 @@ fn build_changed_mask_band(
  mod tests {
      use super::super::parallel::ParallelAnalyzer;
      use super::super::{Analysis, Analyzer, Offered, Verdict};
-+    use super::LazyPhase;
++    use super::{LazyPhase, Level1Stretch, the_proof_spares_little};
      use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
      use crate::flash::red::ShareStates;
      use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-@@ -16336,6 +16372,99 @@ mod tests {
+@@ -12235,13 +12295,13 @@ mod tests {
+         // - SampledRed emits 0 (66 ms step is < 1/5 chromaticity distance!),
+         // - ONLY OfcomTable RedShare8 detects the gradual transitions!
+         //
+-        // Subcase 1: late gradual count = 1..=2 after a 35-frame quiet prefix (so Level 1 runs
+-        // on the late window, fails certification, and triggers Level 2 fallback!).
++        // Subcase 1: late gradual count = 1..=2 after a quiet prefix, long enough that Level 1 runs
++        // on the late window (ADR 0609), fails certification, and triggers Level 2 fallback!
+         let ramp_gb: &[u8] = &[200, 170, 140, 110, 70, 10, 70, 110, 140, 170, 200];
+         let mut frames_cnt = Vec::new();
+-        for pts in 0..55_i64 {
+-            let gb = if (35..46).contains(&pts) {
+-                ramp_gb[usize::try_from(pts - 35).expect("non-negative")]
++        for pts in 0..255_i64 {
++            let gb = if (235..246).contains(&pts) {
++                ramp_gb[usize::try_from(pts - 235).expect("non-negative")]
+             } else {
+                 200
+             };
+@@ -12274,9 +12334,9 @@ mod tests {
+         // OfcomTable RedShare8 emits count = 7 -> synchronized_red = true FAILURE!).
+         let fast_ramp: &[u8] = &[200, 160, 120, 10, 120, 160];
+         let mut frames_fail = Vec::new();
+-        for pts in 0..90_i64 {
+-            let gb = if (25..75).contains(&pts) {
+-                fast_ramp[usize::try_from(pts - 25).expect("non-negative") % fast_ramp.len()]
++        for pts in 0..515_i64 {
++            let gb = if (450..500).contains(&pts) {
++                fast_ramp[usize::try_from(pts - 450).expect("non-negative") % fast_ramp.len()]
+             } else {
+                 200
+             };
+@@ -13160,22 +13220,24 @@ mod tests {
+ 
+     #[test]
+     fn persistent_online_level1_certifier_matches_eager_across_multiple_batches() {
+-        // 180-frame 25fps clip with a retained window (`budget = 700 KiB`, ~45 frames at 64x40
++        // 240-frame 25fps clip with a retained window (`budget = 700 KiB`, ~45 frames at 64x40
+         // PackedRgb) so frame 1 evicts mid-clip and `certify_online_from_window` runs across
+         // multiple consecutive 16-frame batches:
+-        //   - Frames 0..85: 40% of the screen alternates every 2 frames between saturated red
++        //   - Frames 0..60: calm, so that frame 1 has left memory before the first batch. Otherwise
++        //     the exact measurement would start right away (ADR 0609).
++        //   - Frames 60..145: 40% of the screen alternates every 2 frames between saturated red
+         //     `[245, 5, 5]` and pink `[245, 130, 130]` (within 1/5 chromaticity distance of
+         //     saturated red). `SampledRed` emits `count = 0` (`k_break = 1`) and
+         //     `popcount(red(d) ^ red(o)) = 40% > 25%`, so Level-0.5 hands off to persistent
+         //     `online_l1` across >= 3 consecutive 16-frame batches. Inside `online_l1`,
+         //     `fnr_bits` (`within_fifth`) pre-filters 100% of origins (`l1_chrom_f == 0`), and
+         //     ring continuation avoids 2.5x prefix re-extraction (`l1_push_f <= 115`).
+-        //   - Frames 85..180: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
++        //   - Frames 145..240: quiet non-red tail (> 64 frames) so `online_l1` releases its RAM.
+         let width = 64_u32;
+         let height = 40_u32;
+-        let frames: Vec<Frame> = (0..180_i64)
++        let frames: Vec<Frame> = (0..240_i64)
+             .map(|pts| {
+-                let color = if pts < 85 {
++                let color = if (60..145).contains(&pts) {
+                     if (pts / 2) % 2 == 0 {
+                         [245, 5, 5]
+                     } else {
+@@ -16163,9 +16225,11 @@ mod tests {
+             [245, 130, 130], // hold pink
+             [10, 10, 240],   // blue
+         ];
+-        let frames: Vec<Frame> = (0..340_i64)
++        // 40 more calm frames at the start, so that frame 1 has left memory when Case A begins and
++        // the proof runs (ADR 0609).
++        let frames: Vec<Frame> = (0..380_i64)
+             .map(|pts| {
+-                if (60..170).contains(&pts) {
++                if (100..210).contains(&pts) {
+                     // Multi-batch continuous alternating pink/red on top 40% (>25% whole-frame).
+                     let color = if (pts / 2) % 2 == 0 {
+                         [245, 5, 5]
+@@ -16181,13 +16245,13 @@ mod tests {
+                             if r < 160 { color } else { [60, 80, 100] }
+                         },
+                     )
+-                } else if (260..268).contains(&pts) {
++                } else if (300..308).contains(&pts) {
+                     // Black reset inside the replay window before the localized gradual flash.
+                     make_rgb_frame(w, h, pts, 25, |_, _| [0, 0, 0])
+-                } else if (278..314).contains(&pts) {
++                } else if (318..354).contains(&pts) {
+                     // Real gradual red flash in a 200x200 patch (40,000 px > WCAG 10-deg window limit).
+                     let color =
+-                        seq_flash[usize::try_from(pts - 278).expect("non-neg") % seq_flash.len()];
++                        seq_flash[usize::try_from(pts - 318).expect("non-neg") % seq_flash.len()];
+                     make_rgb_frame(w, h, pts, 25, |r, c| {
+                         if (80..280).contains(&r) && (120..320).contains(&c) {
+                             color
+@@ -16336,6 +16400,127 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -118,8 +271,8 @@ index 68a47982a..17a900fff 100644
 +        let (read, from_the_file) = {
 +            let lazy = par.primary_mut().lazy_red_share.as_deref();
 +            let lazy = lazy.expect("the red check is deferred");
-+            let proof = matches!(lazy.phase, LazyPhase::Level1 { .. });
-+            (lazy.stats.l1_push_f, proof)
++            let from_the_file = matches!(lazy.phase, LazyPhase::Level1 { .. });
++            (lazy.stats.l1_push_f, from_the_file)
 +        };
 +        while !stretches.is_empty() {
 +            for (first, last) in stretches {
@@ -143,7 +296,7 @@ index 68a47982a..17a900fff 100644
 +            ("early", red_flicker(240, 48, 72)),
 +        ] {
 +            let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
-+            for (keep, threads) in [(0, 2), (0, 4), (120, 1), (120, 4), (256, 4)] {
++            for (keep, threads) in [(0, 4), (0, 8), (120, 4), (120, 8), (256, 4)] {
 +                let (read, from_the_file, got) = proof_and_result(&frames, keep, threads);
 +                let case = format!("{name}, {keep} frames kept, {threads} threads");
 +                assert_eq!((read, from_the_file), (0, false), "{case}");
@@ -152,12 +305,40 @@ index 68a47982a..17a900fff 100644
 +        }
 +    }
 +
++    /// The limit is one frame of the proof for four of the exact measurement.
++    #[test]
++    fn the_proof_is_left_out_from_a_quarter_of_the_exact_frames_on() {
++        let stretch = |first, last| Level1Stretch {
++            first,
++            last,
++            checks: Vec::new(),
++            done: false,
++        };
++        let late = [stretch(76, 100)];
++        assert!(the_proof_spares_little(&late, 0, None));
++        assert!(!the_proof_spares_little(&[stretch(77, 100)], 0, None));
++        assert!(the_proof_spares_little(
++            &[stretch(11, 20), stretch(86, 100)],
++            0,
++            None
++        ));
++        // The frames up to 5 are measured anyway.
++        assert!(the_proof_spares_little(&[stretch(77, 100)], 5, None));
++        // With the first frame gone, only the proof can do without the file.
++        assert!(the_proof_spares_little(&late, 0, Some(1)));
++        assert!(!the_proof_spares_little(&late, 0, Some(2)));
++        assert!(!the_proof_spares_little(&late, 0, Some(76)));
++        assert!(the_proof_spares_little(&late, 0, Some(77)));
++        assert!(the_proof_spares_little(&late, 5, Some(76)));
++        assert!(!the_proof_spares_little(&[], 0, None));
++    }
++
 +    /// Late in a video the exact measurement has to read many more frames than the proof.
 +    #[test]
 +    fn red_flicker_late_in_a_video_is_proved_first() {
 +        let frames = red_flicker(420, 396, 420);
 +        let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
-+        for (keep, threads) in [(0, 2), (120, 1), (120, 4)] {
++        for (keep, threads) in [(0, 4), (120, 4), (120, 8)] {
 +            let (read, from_the_file, got) = proof_and_result(&frames, keep, threads);
 +            let case = format!("{keep} frames kept, {threads} threads");
 +            assert!(read > 0 || from_the_file, "{case}");
