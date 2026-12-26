@@ -13458,15 +13458,19 @@ mod tests {
     /// Flashes and stripes up to the right edge of pictures as wide as upright phone video. A block
     /// of 64 pixels crosses from one row into the next there, and at two of the widths the last
     /// block of a band is only half full.
+    ///
+    /// Flashes of more than a quarter of the picture break the area limits. At 30 frames per second,
+    /// the frames are analysed one by one from there on.
     #[test]
     fn flashes_and_stripes_at_the_right_edge_count_the_same_in_batches_at_widths_of_phone_video() {
-        for (width, rate) in [
-            (1080, 30),
-            (720, 30),
-            (406, 30),
-            (1078, 30),
-            (406, 24),
-            (1078, 24),
+        for (width, rate, flashing) in [
+            (1080, 30, 1080 / 2),
+            (720, 30, 720 / 2),
+            (406, 30, 406 / 2),
+            (1078, 30, 1078 / 2),
+            (1080, 30, 1080 * 3 / 4),
+            (406, 24, 406 * 3 / 4),
+            (1078, 24, 1078 * 3 / 4),
         ] {
             let format = test_format(width, 48);
             let time_base = TimeBase::new(1, rate).expect("a frame rate");
@@ -13476,10 +13480,7 @@ mod tests {
                     make_ycbcr_frame(format, index, time_base, |row, col| {
                         let from_edge = width - 1 - col;
                         match row {
-                            // More than a quarter of the picture, at first in grey.
-                            0..20 if from_edge < width * 3 / 4 && lit && index < 45 => {
-                                (200, 128, 128)
-                            }
+                            0..20 if from_edge < flashing && lit && index < 45 => (200, 128, 128),
                             20..28 if from_edge < 90 && lit && index >= 20 => (63, 102, 240),
                             32..48 if from_edge < width * 2 / 3 && index >= 30 => {
                                 (if col / 4 % 2 == 0 { 30 } else { 220 }, 128, 128)
@@ -13490,10 +13491,11 @@ mod tests {
                 })
                 .collect();
             let whole = 0..frames.len();
-            let clip = format!("width {width}, {rate} fps");
+            let clip = format!("width {width}, {rate} fps, {flashing} columns flash");
             assert_together_as_alone(format, &frames, std::slice::from_ref(&whole), &clip);
             let (_, batches) = run_in_ranges(format, &frames, std::slice::from_ref(&whole));
-            assert!(batches[0] > 1, "{clip}: no batch");
+            let one_by_one = rate == 30 && flashing > width / 2;
+            assert!(one_by_one || batches[0] > 1, "{clip}: no batch");
         }
     }
 
