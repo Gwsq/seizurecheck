@@ -8,6 +8,8 @@ mod stripes;
 mod varied;
 #[path = "agreement/ways.rs"]
 mod ways;
+#[path = "agreement/widths.rs"]
+mod widths;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +22,18 @@ use stripes::{Rest, Rested};
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
 /// set fails.
 fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
+    check_by(seeds, workers, clip, |_, clip| {
+        ways::compare(&clip.frames, &clip.ranges)
+    });
+}
+
+/// As [`check`], with what `compare` says about the clip of a seed.
+fn check_by(
+    seeds: std::ops::Range<u64>,
+    workers: usize,
+    clip: impl Fn(u64) -> Clip + Sync,
+    compare: impl Fn(u64, &Clip) -> ways::Compared + Sync,
+) {
     let next = AtomicU64::new(seeds.start);
     let fails = Mutex::new([0_u32; RULE_SETS.len()]);
     let wrong = Mutex::new(Vec::new());
@@ -32,7 +46,7 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                         break;
                     }
                     let clip = clip(seed);
-                    let compared = ways::compare(&clip.frames, &clip.ranges);
+                    let compared = compare(seed, &clip);
                     for (sum, &fail) in fails.lock().expect("fails").iter_mut().zip(&compared.fails)
                     {
                         *sum += u32::from(fail);
@@ -166,6 +180,27 @@ fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
     check_rested(false, Rest::Plain);
 }
 
+/// Groups of frames and single frames agree at widths where a row of the picture is no whole number
+/// of 64 pixels, for all rule sets, each of them and some of them, on 1, 4 and 24 threads.
+#[test]
+fn groups_give_the_results_of_single_frames_at_random_widths() {
+    check_widths(1..41, 4);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the random widths on many more clips, for a change to how a band holds its pixels"]
+fn groups_give_the_results_of_single_frames_at_many_random_widths() {
+    check_widths(many_seeds(), 6);
+}
+
+fn check_widths(seeds: std::ops::Range<u64>, workers: usize) {
+    check_by(seeds, workers, widths::bursts, |seed, clip| {
+        let selections = [widths::some_rule_sets(seed), widths::some_rule_sets(seed + 28)];
+        ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
+    });
+}
+
 /// Every way of analysis: each rule set alone and all six, on one thread and on several.
 fn check_rested(returns: bool, how: Rest) {
     let clip = Rested {
@@ -258,4 +293,40 @@ fn every_way_gives_the_same_results_on_many_rested_stripes() {
 
 fn many_seeds() -> std::ops::Range<u64> {
     scenes::seeds(1_000..3_000)
+}
+
+/// Throwaway: writes the clips of `SEIZURECHECK_SEEDS` as raw files to `SEIZURECHECK_CLIPS`.
+#[test]
+#[ignore = "throwaway"]
+fn dump_random_widths() {
+    use seizurecheck_core::frame::{ChromaSubsampling, Pixels};
+    use std::io::Write as _;
+    let directory = std::env::var("SEIZURECHECK_CLIPS").unwrap();
+    let mut list = String::new();
+    for seed in many_seeds() {
+        let clip = widths::bursts(seed);
+        let mut file =
+            std::io::BufWriter::new(std::fs::File::create(format!("{directory}/{seed}.yuv")).unwrap());
+        let mut kind = "";
+        for frame in &clip.frames {
+            let Pixels::PlanarYCbCr8 { subsampling, y, cb, cr } = frame.pixels() else {
+                unreachable!()
+            };
+            kind = if *subsampling == ChromaSubsampling::Cs420 { "yuv420p" } else { "yuv444p" };
+            for plane in [y, cb, cr] {
+                file.write_all(plane).unwrap();
+            }
+        }
+        let format = clip.frames[0].format();
+        let base = clip.frames[0].timestamp().time_base;
+        let rate = format!("{base:?}");
+        let rate: Vec<&str> = rate.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).collect();
+        let rate = rate[1].parse::<u32>().unwrap() / 12;
+        list += &format!("{seed} {} {} {kind} {rate}", format.width, format.height);
+        for frame in &clip.frames {
+            list += &format!(" {}", frame.timestamp().pts);
+        }
+        list += "\n";
+    }
+    std::fs::write(format!("{directory}/list"), list).unwrap();
 }

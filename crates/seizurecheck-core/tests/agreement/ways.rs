@@ -61,19 +61,76 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
     check("together, one frame at a time", all, &references);
     let all = caught(|| in_batches(&RULE_SETS, frames, ranges));
     check("together, in batches", all, &references);
-    let all = caught(|| as_the_command(&RULE_SETS, frames));
+    let all = caught(|| as_the_command(&RULE_SETS, frames, 8));
     check("together, as the command", all, &references);
     for (rule_set, reference) in RULE_SETS.iter().zip(&references) {
         let alone = caught(|| in_batches(&[*rule_set], frames, ranges));
         check("alone, in batches", alone, std::slice::from_ref(reference));
         if rule_set.pattern.is_some() {
-            let alone = caught(|| as_the_command(&[*rule_set], frames));
+            let alone = caught(|| as_the_command(&[*rule_set], frames, 8));
             check(
                 "alone, as the command",
                 alone,
                 std::slice::from_ref(reference),
             );
         }
+    }
+    compared
+}
+
+/// Compares the ways that count frames in groups with one frame at a time and each rule set alone:
+/// as the command does on each number of threads in `counts`, for all rule sets, for each of
+/// them and for those of `selections`, and in the parts of `ranges`.
+pub fn compare_groups(
+    frames: &[Frame],
+    ranges: &[Range<usize>],
+    selections: &[Vec<RuleSet>],
+    counts: &[usize],
+) -> Compared {
+    let mut compared = Compared::default();
+    let mut references = Vec::new();
+    for (rule_set, fails) in RULE_SETS.iter().zip(&mut compared.fails) {
+        let reference = one_at_a_time(&[*rule_set], frames, 1);
+        *fails = reference.results[0].verdict == Verdict::Fail;
+        references.push(reference);
+    }
+    let mut check = |way: String, rule_sets: &[RuleSet], analysis: Result<Analysis, String>| {
+        let of = |rule_sets: &[RuleSet]| {
+            let names: Vec<_> = rule_sets.iter().map(|set| set.short_name).collect();
+            names.join(", ")
+        };
+        match analysis {
+            Ok(analysis) => {
+                assert_eq!(analysis.results.len(), rule_sets.len());
+                for result in &analysis.results {
+                    let same = |reference: &&Analysis| {
+                        reference.results[0].rule_set.id == result.rule_set.id
+                    };
+                    let reference = references.iter().find(same).expect("a reference");
+                    let expected = &reference.results[0];
+                    if result != expected {
+                        let place = first_difference(result, expected);
+                        let name = expected.rule_set.short_name;
+                        let difference = format!("{way}, {}, {name}: {place}", of(rule_sets));
+                        compared.differences.push(difference);
+                    }
+                }
+            }
+            Err(message) => {
+                let difference = format!("{way}, {}: {message}", of(rule_sets));
+                compared.differences.push(difference);
+            }
+        }
+    };
+    let alone = RULE_SETS.iter().map(|rule_set| vec![*rule_set]);
+    let all = core::iter::once(RULE_SETS.to_vec()).chain(alone);
+    for rule_sets in all.chain(selections.iter().cloned()) {
+        for &count in counts {
+            let analysis = caught(|| as_the_command(&rule_sets, frames, count));
+            check(format!("{count} threads"), &rule_sets, analysis);
+        }
+        let analysis = caught(|| in_batches(&rule_sets, frames, ranges));
+        check("in parts".to_owned(), &rule_sets, analysis);
     }
     compared
 }
@@ -172,13 +229,13 @@ fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) 
 /// The analysis with all that the command turns on when it has the memory: recent frames kept
 /// for the patterns, more pattern workers, buffers given back early and stretches read again
 /// side by side.
-fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
+fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> Analysis {
     let format = frames[0].format();
     let pixels = usize::try_from(format.width * format.height).expect("a small picture");
     let options = ParallelOptions {
         pattern_workers: Some(4),
         recent_bytes: pixels * 6 * 256,
-        ..options(8)
+        ..options(count)
     };
     let mut analyzer = parallel(rule_sets, frames, options);
     feed(&mut analyzer, frames, 0..frames.len());
