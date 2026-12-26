@@ -5256,6 +5256,38 @@ mod tests {
     /// Differential fuzz test: verifies `BitSlicedBand` against reference `Counter::new`
     /// (`direct == 0`) across 150 frames of random transitions, pauses, Ofcom `ef = 9`,
     /// NHK `ring = 11` + `since`, historical lookbacks, and `unpack_to_dense`.
+    /// At each width the words of a row hold its pixels, wherever the blocks of the band end.
+    #[test]
+    fn row_lanes_reads_each_row_across_the_blocks() {
+        let mut state = 7_u64;
+        for width in [1, 63, 64, 65, 100, 122, 128, 200, 406] {
+            let rows = 5;
+            let pixels: Vec<bool> = (0..width * rows)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(11);
+                    state >> 63 != 0
+                })
+                .collect();
+            let lanes = |pixels: &[bool]| {
+                let bits = pixels.iter().enumerate();
+                bits.fold(0, |lanes, (bit, &on)| lanes | u64::from(on) << bit)
+            };
+            // The bits of the last block after the last pixel are set, so none of them may show.
+            let mut blocks: Vec<u64> = pixels.chunks(RING_BLOCK).map(lanes).collect();
+            if !pixels.len().is_multiple_of(RING_BLOCK) {
+                *blocks.last_mut().expect("a block") |= !0 << (pixels.len() % RING_BLOCK);
+            }
+            for (row, of_row) in pixels.chunks(width).enumerate() {
+                for (word, expected) in of_row.chunks(RING_BLOCK).map(lanes).enumerate() {
+                    let got = row_lanes(width, row, word, |blk| blocks[blk]);
+                    assert_eq!(got, expected, "width {width}, row {row}, word {word}");
+                }
+            }
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
