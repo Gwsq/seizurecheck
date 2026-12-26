@@ -12682,6 +12682,33 @@ mod tests {
         }
     }
 
+    /// At 26 frames per second 9 frames last less than the 360 ms that Ofcom asks for between leading
+    /// edges, so a frame that can go over the limit is analysed alone.
+    #[test]
+    fn batches_start_again_after_a_flash_that_ended_them() {
+        let time_base = TimeBase::new(1, 26).expect("26 fps");
+        let format = test_format(128, 64);
+        // The left half flashes in the middle of the clip, and a corner always has a colour.
+        let frames: Vec<Frame> = (0..140)
+            .map(|pts| {
+                let lit = (30..54).contains(&pts) && pts % 4 < 2;
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    if row < 8 && col >= 120 {
+                        (110, 120, 136)
+                    } else {
+                        (if lit && col < 64 { 235 } else { 110 }, 128, 128)
+                    }
+                })
+            })
+            .collect();
+        let (expected, batched, longest) =
+            run_direct_and_in_ranges(format, &frames, &[0..20, 20..80, 80..140]);
+        let itu = expected.result(RuleSetId::ItuRBt1702).expect("ITU-R");
+        assert_eq!(itu.verdict, Verdict::Fail);
+        assert_eq!(batched, expected);
+        assert!(longest[2] > 1, "no batch after the flash: {longest:?}");
+    }
+
     /// The analysis of `frames` one at a time, and in batches when they come in `ranges`, with
     /// the frames of the longest batch in each range.
     fn run_direct_and_in_ranges(
@@ -12716,6 +12743,17 @@ mod tests {
         frames: &[Frame],
         ranges: &[std::ops::Range<usize>],
     ) -> (super::super::Analysis, Vec<usize>) {
+        run_in_ranges_and_look(rule_sets, format, frames, ranges, |_| {})
+    }
+
+    /// As [`run_rule_sets_in_ranges`]. `look` gets the analyzer after each range.
+    fn run_in_ranges_and_look(
+        rule_sets: &[RuleSet],
+        format: FrameFormat,
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+        mut look: impl FnMut(&mut Analyzer),
+    ) -> (super::super::Analysis, Vec<usize>) {
         let mut parallel = ParallelAnalyzer::new(
             rule_sets,
             ViewingCondition::Default,
@@ -12739,6 +12777,7 @@ mod tests {
                 })
                 .expect("feed");
             longest.push(parallel.primary_mut().max_committed_all6_batch);
+            look(parallel.primary_mut());
             let error = parallel.primary_mut().histogram_error();
             assert_eq!(error, None, "after {range:?}");
         }
@@ -13056,6 +13095,105 @@ mod tests {
             }
         }
         assert!(longest > 1, "{longest} frames in the longest batch");
+    }
+
+    /// The frames in the counting window at which the runs of each pixel started, newest first, for
+    /// each counter that keeps its own.
+    fn starts_in_the_window(analyzer: &Analyzer, pixels: usize) -> Vec<Vec<Vec<u32>>> {
+        use super::super::counting::CountingStage;
+        let own = |stage: &&CountingStage| stage.stand_in.is_none();
+        let of_counter = |stage: &CountingStage| {
+            let parent = stage.twin_parent.map(|of| {
+                let detached = stage.twin_detached.as_slice();
+                (&analyzer.countings[of].counter, detached)
+            });
+            let from = stage.counter.window_from();
+            (0..pixels)
+                .map(|pixel| {
+                    let (runs, _) = stage.counter.runs_since(pixel, from, parent);
+                    runs.into_iter().map(|(frame, _)| frame).collect()
+                })
+                .collect()
+        };
+        let counters = analyzer.countings.iter();
+        counters.filter(own).map(of_counter).collect()
+    }
+
+    /// The counters leave their bit slices after each range, as before a frame alone. Up to 26
+    /// frames in the window they go on sharing runs and the next range has a batch again. Over that
+    /// each gets runs of its own.
+    #[test]
+    fn leaving_the_bit_slices_keeps_the_runs_of_every_counter() {
+        for (rate, packs) in [(24, true), (30, false)] {
+            let (mut left, mut partly_shared, mut again) = (0, 0, 0);
+            for seed in 1..=20 {
+                let (format, frames, _, clip) = random_clip_at(seed, Some(rate));
+                let pixels = format.width as usize * format.height as usize;
+                let ranges = [0..30, 30..50, 50..75, 75..frames.len()];
+                let mut left_after = Vec::new();
+                let look = |analyzer: &mut Analyzer| {
+                    let sliced = |analyzer: &Analyzer| {
+                        analyzer.countings.iter().any(|s| s.counter.is_bitsliced())
+                    };
+                    left_after.push(sliced(analyzer));
+                    if !sliced(analyzer) {
+                        return;
+                    }
+                    let twins = |analyzer: &Analyzer| {
+                        analyzer
+                            .countings
+                            .iter()
+                            .filter(|s| s.twin_parent.is_some())
+                            .count()
+                    };
+                    let (before, twins_before) =
+                        (starts_in_the_window(analyzer, pixels), twins(analyzer));
+                    partly_shared += analyzer
+                        .countings
+                        .iter()
+                        .filter(|stage| {
+                            let blocks: u32 = stage
+                                .twin_detached
+                                .iter()
+                                .flatten()
+                                .map(|word| word.count_ones())
+                                .sum();
+                            blocks > 0 && (blocks as usize) < pixels / 64
+                        })
+                        .count();
+                    let fits = analyzer
+                        .countings
+                        .iter()
+                        .all(|s| s.counter.can_pack_from_bs());
+                    analyzer.leave_bit_slices();
+                    assert!(!sliced(analyzer), "{clip}");
+                    assert_eq!(
+                        twins(analyzer),
+                        if fits { twins_before } else { 0 },
+                        "{clip}"
+                    );
+                    assert!(starts_in_the_window(analyzer, pixels) == before, "{clip}");
+                };
+                let (batched, longest) =
+                    run_in_ranges_and_look(&RULE_SETS, format, &frames, &ranges, look);
+                assert_eq!(
+                    batched,
+                    recounted(&RULE_SETS, format, &frames, &clip),
+                    "{clip}"
+                );
+                left += left_after.iter().filter(|&&left| left).count();
+                again += left_after
+                    .iter()
+                    .zip(&longest[1..])
+                    .filter(|&(&left, &longest)| left && longest > 1)
+                    .count();
+            }
+            assert!(
+                left > 0 && partly_shared > 0,
+                "{rate} fps: {left} {partly_shared}"
+            );
+            assert_eq!(again > 0, packs, "{rate} fps: {again} of {left}");
+        }
     }
 
     /// 25 frames 1 ms apart leave the window in one step, one second after they came. The frames of
