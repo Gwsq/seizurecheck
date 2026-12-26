@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Groups of frames count windows of up to 44 frames in bit slices
 
+The limit on the width is lifted by [ADR 0681](0681-bit-slices-hold-pictures-of-every-width.md): bit
+slices hold pictures of every width, not only where it is a multiple of 64.
+
 ## Context and Problem Statement
 
 seizurecheck analyses frames in groups, which saves loading the same part of the picture into the

@@ -2090,8 +2090,8 @@ second, so together with the cells they are about 85% of the added work.
 What changed:
 
 - Groups count windows of up to 44 frames in the bit slices that exist
-  ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)). The width of
-  the picture must be a multiple of 64.
+  ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)). At first
+  the width of the picture had to be a multiple of 64. The table below was measured then.
 - The changes of a cell are counted 8 pixels at a time, read as one word. The compiler compared the pixels
   one by one before, also where nothing changed.
 
@@ -2125,9 +2125,31 @@ sets on one thread, the first clip takes 304,402 million in place of 310,833 and
 The JSON and HTML reports are the same byte for byte before and after, on seven clips at 24, 25, 30 and 60 frames
 per second with 1, 2, 4 and 24 threads.
 
-What stays: on a picture whose width is no multiple of 64
-([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)), and with `--threads 1`, frames are still analysed
-alone. There the map of the flashes is the largest part of the difference
+Since then groups count such a window at every width
+([ADR 0681](adr/0681-bit-slices-hold-pictures-of-every-width.md)). Upright video gains from that. Processor time
+as a share of the time before both changes, measured the same way on 2026-12-26. All three programs also held
+the changes to the decoder of that day:
+
+| Clip | Rule sets | Threads | Multiples of 64 only | Every width |
+| --- | --- | ---: | ---: | ---: |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide, 30 fps | all six | 4 | 96.8% (96.6 to 97.4) | 59.9% (59.8 to 60.1) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide, 30 fps | all six | 24 | 97.4% (97.2 to 97.6) | 58.8% (58.5 to 59.0) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide, 30 fps | Ofcom | 4 | 97.2% (96.6 to 98.6) | 94.7% (93.7 to 95.7) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide, 30 fps | Ofcom | 24 | 97.3% (96.8 to 97.8) | 90.4% (89.6 to 91.2) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide, 30 fps | Ofcom | 1 | 98.1% (97.5 to 98.8) | 98.1% (97.6 to 98.7) |
+| `tears-of-steel-bridge-daylight.mov`, cut to 1,080 wide, 24 fps | all six | 4 | 99.3% (96.4 to 101.0) | 99.7% (97.8 to 102.7) |
+| `tears-of-steel-bridge-daylight.mov`, cut to 1,080 wide, 24 fps | all six | 24 | 99.0% (98.4 to 103.7) | 99.5% (96.8 to 102.6) |
+| `tears-of-steel-bridge-daylight.mov`, cut to 1,080 wide, 24 fps | Ofcom | 4 | 98.9% (95.4 to 103.4) | 98.9% (96.1 to 102.8) |
+| `tears-of-steel-bridge-daylight.mov`, cut to 1,080 wide, 24 fps | Ofcom | 24 | 99.6% (96.1 to 101.8) | 99.7% (99.4 to 105.5) |
+| `tears-of-steel-bridge-daylight.mov`, cut to 1,080 wide, 24 fps | Ofcom | 1 | 100.1% (98.0 to 101.1) | 101.0% (99.8 to 102.1) |
+
+Peak memory of `lucy-spacecraft-portrait.mp4` with 4 threads fell from 2,339 to 1,730 MiB with all six rule sets,
+and from 1,113 to 974 MiB with Ofcom.
+The reports are not all the same yet: see the open fault in
+[ADR 0681](adr/0681-bit-slices-hold-pictures-of-every-width.md).
+
+What stays: with `--threads 1`, frames are still analysed alone, and with the Ofcom rule set alone upright video
+still takes more processor time than at 6643b6bf. The map of the flashes is the largest part of the difference
 ([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)).
 
 ### Pictures of the HTML report
