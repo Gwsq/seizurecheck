@@ -1,0 +1,46 @@
+# Experiment: clip 1420 with the repair on main, and clips of ordinary size on 0.7.0. Never merged.
+name: Dropped pixels, more
+on:
+  push:
+    branches: [tmp/1107more]
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  clip:
+    name: clip 1420 repaired on main
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          set +e
+          cp zz/fix.patch /tmp/fix.patch
+          git checkout -q e5686a4db022e601777815d5e8f51cfdba9d17ab && git apply /tmp/fix.patch || exit 9
+          git checkout origin/tmp/1420rate -- crates/seizurecheck-core/tests zz/repeat.sh || exit 9
+          ci/run bash zz/repeat.sh > all.log 2>&1
+          grep -E '^error|^  -->|^RUNS|cannot find' all.log | head -30; tail -5 all.log
+          [ "$(grep -c '^RUNS .* differ 0 of 60' all.log)" = 5 ]
+        shell: bash
+  sizes:
+    name: sizes ${{ matrix.seed }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq ffmpeg python3-numpy > /dev/null
+          mkdir /tmp/rel && gh release download v0.7.0 -R ${{ github.repository }} -p '*x86_64-unknown-linux-musl*' -D /tmp/rel
+          cd /tmp/rel && ls && for f in *.tar.*; do case $f in *.tar.gz|*.tar.xz|*.tar.zst) tar xf $f;; esac; done
+          B=$(find /tmp/rel -type f -name seizurecheck | head -1); $B --version; nproc
+          python3 "$GITHUB_WORKSPACE/zz/sizes.py" "$B" ${{ matrix.seed }} 25
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
