@@ -6,8 +6,8 @@ MIMALLOC_VERBOSE=1 "$1" --version 2>&1 | grep -iE 'v[0-9]+\.[0-9]+\.[0-9]+|debug
 failed=0
 for fault in overflow double; do
   echo "== $fault"
-  SC_GATE_CONTROL=$fault "$1" --no-html --json /dev/null "$2" >/dev/null 2>said; status=$?
-  grep mimalloc: said | head -3; echo "exit $status"
+  SC_GATE_CONTROL=$fault "$1" --no-html --json said.json "$2" >/dev/null 2>said; status=$?
+  grep mimalloc: said | head -3; rm -f said.json; echo "exit $status"
   grep -q mimalloc: said || { echo "NOT REPORTED"; failed=1; }
 done
 exit $failed
