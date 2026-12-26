@@ -1394,19 +1394,19 @@ failures SHALL be those of the readings seizurecheck applies (ADR 0165).
 - **THEN** it names the interpretations of its rule set and kind that the verdict relied on and
   whose lenient readings seizurecheck does not evaluate
 
-### Requirement: Frame numbers stop at 2^30 - 1
+### Requirement: Frame numbers stop at 2^29 - 1
 
-The analysis SHALL number frames up to 2^30 - 1 and SHALL end with an error and no verdict at a
+The analysis SHALL number frames up to 2^29 - 1 and SHALL end with an error and no verdict at a
 later frame, so that no frame number wraps.
 
 #### Scenario: The last frame number
 
-- **WHEN** a run is stored at frame 2^30 - 1
+- **WHEN** a run is stored at frame 2^29 - 1
 - **THEN** it keeps its frame, its direction and its mark
 
 #### Scenario: A frame after the last frame number
 
-- **WHEN** a frame comes after frame 2^30 - 1
+- **WHEN** a frame comes after frame 2^29 - 1
 - **THEN** the analysis ends with an error
 
 ### Requirement: The selected presentation is the measured sequence

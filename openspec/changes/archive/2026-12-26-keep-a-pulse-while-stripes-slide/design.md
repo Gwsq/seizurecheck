@@ -25,10 +25,15 @@ up to two samples as they are.
 - A larger shift marks the track, also one that starts with it, unless ADR 0455 follows the same
   shift. The mark outlives a step, because a way up or down in a pan by parts of a pixel can have
   moves of two samples or fewer. A step in a frame in which both ends stay where they were ends it.
-- What `moved_from` and `nearest_earlier_level` find is the same for each pixel of a stripe.
-  `StripeMemo` keeps it for the last stripe of each line, so it is found once per line.
-- `nearest_earlier_level` runs only when a step back on a marked track would count. Three stripes a
-  side count for each frame since the last step.
+- `Note` keeps what the mark still waits for. The first frame without a larger shift decides whether
+  the stripe rests at the level of the last step. Then the next step ends the mark.
+- What `moved_from` finds is the same for each pixel of a stripe. `StripeMemo` keeps it for the last
+  stripe of each line, so it is found once per line.
+- `EarlierLevels` looks for the earlier level only when a step back on a marked track would count.
+  `Chain` keeps the darkest and the brightest stripe of a line as far as it was walked, so the next
+  stripe of the line goes on from there. Two stripes are linked when both have a pattern pixel in the
+  direction of the line at the edge they share. That holds in both directions, so the order in which
+  stripes ask changes no result.
 
 ## Risks / Trade-offs
 

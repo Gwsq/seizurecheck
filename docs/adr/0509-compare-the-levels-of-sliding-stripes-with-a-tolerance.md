@@ -38,8 +38,8 @@ Which stripes are neighbours, and how much may their levels differ?
 ## Decision Outcome
 
 Chosen option: "Half the critical difference, and no stripe in view with the earlier level",
-because it keeps the pulse in every encoded clip tried except the weakest, and fails three of the
-570 random pans that passed before.
+because it keeps the pulse in every encoded clip tried except the weakest, and fails one of the 570
+random pans that passed before.
 
 The neighbours are found by the edges the scan has measured: from the end of the stripe across the
 next one to the next of the same polarity. The stripe in the frame before is the nearest one of the
@@ -59,22 +59,31 @@ follows the detector of ITU-R until the video has a change that only NHK/JBA cou
 
 The tolerance alone lets small differences add up. Where steady stripes differ by 8 cd/m2 from one
 to the next, a pan shows a path that climbs by 20 cd/m2 in three frames and falls again. The
-picture tells the two apart. In a pan the stripe that had the earlier level is still in view a few
-stripes away. In a pulse all stripes have left that level. So a step back does not count while a stripe
-nearby differs from the current one by the critical difference toward the earlier level.
+picture tells the two apart. In a pan the stripe that had the earlier level is still in view. In a
+pulse all stripes have left that level. So a step back does not count while a stripe of the same
+pattern on the same line differs from the current one by the critical difference toward the earlier
+level.
 
-How far away can it be? In a pan of three periods a frame the path skips to every third stripe. The
-stripe that gave the last step then lies three stripes further for each frame since. So the look
-goes three stripes far for each frame since the last step, on both sides. A fixed number of 15, half
-of the 30 frames that 0.5 s has at 60 frames a second, was tried first. It holds for one period a
-frame only, and light that falls and rises slowly along a fence failed at two and three.
+The look goes to the end of the pattern on both sides. Shorter ones were tried. 15 stripes, half of
+the 30 frames that 0.5 s has at 60 frames a second, hold for one period a frame only. Three stripes
+for each frame since the last step follow a path that skips two of three stripes, but light that
+rises and falls slowly along a fence still failed, because the stripe with the earlier level had
+left the picture on one side and lay further away on the other. All stripes of a line see the same
+others, so the line is walked once and not once per stripe.
 
 A pan rarely moves by whole samples. At 22.2 pixels a frame the path moves by two samples in most
 frames and by three in the others, so a whole way up or down can have moves of two only. One larger
 move therefore marks the track, also a track that starts with this move, and only a marked track
-needs the look. The mark stays until the track starts again, or until its level steps in a frame in
-which both ends of the stripe stay where they were, to the sample. It takes a bit of the frame
-number that no video reaches, so a track still costs 8 bytes a pixel.
+needs the look.
+
+The mark ends when the track starts again, or when its level steps in a frame in which both ends of
+the stripe stay where they were, to the sample. It also ends when the stripe rests after the larger
+move. The first frame without such a move compares the level with that of the last step. If they
+differ by at most an eighth of the critical difference, the next step takes the mark away. Without
+the change the track would have started again in that frame, at this level. Both paths have the same
+level from then on, so a pulse that counted without the change still counts. The mark takes two
+bits of the frame number, so a track still costs 8 bytes a pixel. The highest frame number becomes
+2^29 - 1, which is 51 days at 120 frames a second.
 
 A larger move that ADR 0455 follows leaves no mark, so a path of such moves counts as before. It
 needs exactly equal levels, stripes as wide as their gaps, and a move below half of that width.
@@ -89,9 +98,12 @@ change.
 * Good, because narrow stripes, stripes of two widths and encoded stripes keep their pulse.
 * Good, because a stripe can slide by up to half a period. Before, more than half of it had to
   stay in place.
-* Bad, because a pulse can be missed near steady stripes that have about the level it reaches before
-  it turns back. Most such pulses were missed before. A few were found: where stripes slide by
-  between two and three pixels a frame, both steps could fall between two larger moves.
+* Bad, because a pulse is still missed in many places where steady stripes of the same pattern have
+  about the level it reaches before it turns back. Those pulses were missed before too.
+* Bad, because a pan over stripes whose light rises and falls slowly along the pattern can now fail
+  at about two or three periods a frame. In all ten cases found, one cycle of the light is longer
+  than the visible line. The likely reason is that the stripe with the earlier level has left the
+  picture, so no look within one frame can find it.
 * Bad, because stripes below seven samples are still followed only up to a shift of two. The level
   of a narrow stripe changes with where its soft edges fall between the samples.
 * Bad, because neighbours that pulse in opposite phase still do not agree.
@@ -114,9 +126,8 @@ counts.
 
 * Good, because the two mistakes are kept apart: noise is a small difference between neighbours, a
   pan is a whole step between stripes that are in view together.
-* Bad, because a step back needs a look at the stripes nearby, up to 90 on a side at 60 frames a
-  second. It runs only for stripes that slide by more than two samples at some time and then step
-  back.
+* Bad, because a step back needs a look at the stripes of its line. It runs only for stripes that
+  slide by more than two samples at some time and then step back.
 
 ### Half the critical difference alone
 
@@ -157,37 +168,48 @@ control of ADR 0455 at 23 pixels a frame, whose stripes differ on purpose.
 | 18 | 0.7 and 0.8 | 4.5 and 5.6 | 6.4 and 9.7 | 20.5 |
 | 23 | 1.0 and 1.6 | 6.3 and 9.9 | 11.3 and 17.6 | 19.4 |
 
-The rule was tried on 293 generated clips of 30 frames, at 15, 25 and 30 frames a second, without
+The rule was tried on 291 generated clips of 30 frames, at 15, 25 and 30 frames a second, without
 loss and in H.264 (CRF 8, 18 and 23), HEVC (CRF 23) and MPEG-2. In 99 of them stripes on 30.6% of
 the frame pulse while they slide by two to seven pixels a frame. 19 of these failed before the
 change. All 99 fail with it, two of them only under ITU-R and NHK/JBA.
 
-The other 194 show pans over steady stripes of equal, stepped and random levels, soft edges, sine
+The other 192 show pans over steady stripes of equal, stepped and random levels, soft edges, sine
 waves, a single step, a pulse on half of the patch or neighbours in opposite phase. None of them
 changes its verdict. Six of those fail with and without the change, because stripes that drift by
 4.5 pixels a frame count as changing by themselves.
 
 Another 1,499 clips show pans at random speeds from 2 to 70 pixels a frame over steady stripes, at
-15 to 60 frames a second, 233 of them in H.264. 927 fail with and without the change, because so
-fast a drift counts as changing by itself. Of the 570 that passed, three fail one rule set with the
-change, with 25.6% of the frame against the limit of 25%. Two of them were followed step by step.
-They move 2.3 periods a frame over levels that repeat every 20 stripes, so the stripe with the
-earlier level lies just beyond the 15 looked at. Looking further would miss more pulses beside
-steady stripes.
+15 to 60 frames a second, 233 of them in H.264. 929 fail with and without the change, because so
+fast a drift counts as changing by itself. Of the 570 that passed, one fails ITU-R with the change,
+with 25.6% of the frame against the limit of 25%. Another one, a pan at 39.1 pixels a frame in
+H.264, failed NHK/JBA before and now fails ITU-R as well.
 
-Three more of them change under one rule set. A pan at 39.1 pixels a frame in H.264 failed NHK/JBA
-before and now fails ITU-R as well. Its stripes seem to move by one or two pixels back, which counts
-as a pulse in place, and where compression moved an edge the track is no longer lost. Two pans, at
-37.9 and 62.3 pixels a frame, failed NHK/JBA and now pass. Their path moves by two pixels in most
-frames and by three in some, and the mark now covers the moves of two.
+Three more sets have a speed near one, two or three periods a frame, 40 frames each:
 
-Another set of 960 pans, 140 of them in H.264, has stripes whose period is not a whole number of
-pixels, at a speed near one, two or three periods a frame. None of them fails a rule set that it
-passed before. 15 that failed now pass, and three fail one rule set instead of four.
+| Steady stripes | Clips | In H.264 | Passed before | Newly fail | Newly pass |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Period that is not a whole number of pixels | 960 | 140 | 590 | 0 | 8 |
+| Groups of 2 to 20 equal stripes | 720 | 110 | 426 | 0 | 0 |
+| Light that rises and falls along 1,720 pixels | 960 | 152 | 706 | 10 | 1 |
 
-A last set of 720 pans, 110 of them in H.264, has stripes in groups of 2 to 20 equal ones, at a
-speed near one, two or three periods a frame. 430 pass before and after, none newly fails, and six
-that failed now pass.
+The condition set before this measurement was that no pan of these three sets newly fails, and at
+most three of the 570 random ones. The last set misses it with 10 of 706, which is 1.4%. The other
+sets meet it.
+
+The ten have 26% to 35% of the frame. Their light repeats every 60 or 90 stripes, and 39 to 51
+stripes are visible. Where a whole cycle fits on the line, none of 556 newly fails. Where it does
+not, 10 of 150 do.
+
+Pulses beside steady stripes were tried in 320 patterns whose stripes slide by 2 to 3 pixels a
+frame, and in 204 patterns that slide by 2.1 to 2.5 pixels with dips of one to three frames between
+two moves of three pixels. No pulse that failed before passes now.
+
+| Pulses that fail | Lossless | CRF 18 | CRF 23 |
+| --- | ---: | ---: | ---: |
+| Beside steady stripes, 320, before | 133 | 89 | 133 |
+| Beside steady stripes, 320, with the change | 233 | 220 | 254 |
+| Short dips, 204, before | 119 | 100 | 105 |
+| Short dips, 204, with the change | 174 | 164 | 168 |
 
 How strong the pulse must be depends on the encoder. The table gives the pulse as the light level's
 way down from 200 cd/m2, for stripes that slide three pixels a frame, and the rule sets that fail.
@@ -207,11 +229,12 @@ sets and one thread:
 
 | Clip | Before | With the change |
 | --- | ---: | ---: |
-| Street pan of *Tears of Steel*, 1280 by 534 pixels, 31 frames | 39.70 billion | +0.38% |
+| Street pan of *Tears of Steel*, 1280 by 534 pixels, 31 frames | 39.70 billion | +0.37% |
 | Recorded walk along a fence, 1920 by 1080 pixels, 60 frames | 184.30 billion | +0.07% |
-| Stripes that slide and pulse, lossless, fail before and after | 122.26 billion | +4.3% |
-| Steady stripes that slide, H.264, pass before and after | 123.74 billion | +14% |
-| Stripes that slide and pulse, H.264, passed before | 156.86 billion | +25% |
+| Stripes that slide and pulse, lossless, fail before and after | 122.26 billion | +13% |
+| The same turned by 90 degrees | 127.61 billion | +26% |
+| Steady stripes that slide, H.264, pass before and after | 123.74 billion | +17% |
+| Stripes that slide and pulse, H.264, passed before | 156.86 billion | +23% |
 
 The neighbours are compared once per stripe and line. Compared for each pixel, the last clip cost
 128% more.

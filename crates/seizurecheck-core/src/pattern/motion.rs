@@ -4113,9 +4113,7 @@ mod tests {
         // A dark stripe looks at the dark ones only.
         assert_eq!(held(&now, &luminance, &[215, 75]), [first, last]);
         // Less than a step is not the earlier level.
-        for x in 380..390 {
-            luminance[x] = 120 * LUMINANCE_UNITS_PER_CD_M2 - 1;
-        }
+        luminance[380..390].fill(120 * LUMINANCE_UNITS_PER_CD_M2 - 1);
         assert_eq!(held(&now, &luminance, &[203, 5]), [[false, true], first]);
         // Behind a gap in the pattern lies another one, also when it is asked for first.
         for pixel in &mut now[110..130] {

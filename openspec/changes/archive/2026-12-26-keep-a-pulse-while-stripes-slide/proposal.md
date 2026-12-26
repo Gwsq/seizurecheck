@@ -14,7 +14,7 @@ as their gaps and exactly equal levels.
 - The neighbours of a sliding stripe are the light or dark stripes that really lie next to it,
   whatever the widths.
 - Their levels may differ by less than half the critical difference.
-- A pulse does not count while a stripe nearby still shows the level from before.
+- A pulse does not count while a stripe of the same line still shows the level from before.
 
 ## Capabilities
 

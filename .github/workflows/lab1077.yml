@@ -4,148 +4,22 @@ on:
     branches: [trial/1077-way2t]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
+  shapes:
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-    strategy:
-      matrix:
-        which: [base, new]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build
-        run: |
-          sed -i '/^\[profile.release.package.seizurecheck-core\]/,/^codegen-units/s/codegen-units = 1/codegen-units = 16/' Cargo.toml
-          [ ${{ matrix.which }} = new ] || git checkout a139368e -- crates/seizurecheck-core/src
-          cargo build --release -p seizurecheck-core --example lab1077
-          cp target/release/examples/lab1077 ${{ matrix.which }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.which }}
-          path: ${{ matrix.which }}
-  clips:
-    needs: build
-    runs-on: ubuntu-26.04
-    timeout-minutes: 100
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {sets: pulses, part: 0, of: 10}
-          - {sets: pulses, part: 1, of: 10}
-          - {sets: pulses, part: 2, of: 10}
-          - {sets: pulses, part: 3, of: 10}
-          - {sets: pulses, part: 4, of: 10}
-          - {sets: pulses, part: 5, of: 10}
-          - {sets: pulses, part: 6, of: 10}
-          - {sets: pulses, part: 7, of: 10}
-          - {sets: pulses, part: 8, of: 10}
-          - {sets: pulses, part: 9, of: 10}
-          - {sets: pans, part: 0, of: 40}
-          - {sets: pans, part: 1, of: 40}
-          - {sets: pans, part: 2, of: 40}
-          - {sets: pans, part: 3, of: 40}
-          - {sets: pans, part: 4, of: 40}
-          - {sets: pans, part: 5, of: 40}
-          - {sets: pans, part: 6, of: 40}
-          - {sets: pans, part: 7, of: 40}
-          - {sets: pans, part: 8, of: 40}
-          - {sets: pans, part: 9, of: 40}
-          - {sets: pans, part: 10, of: 40}
-          - {sets: pans, part: 11, of: 40}
-          - {sets: pans, part: 12, of: 40}
-          - {sets: pans, part: 13, of: 40}
-          - {sets: pans, part: 14, of: 40}
-          - {sets: pans, part: 15, of: 40}
-          - {sets: pans, part: 16, of: 40}
-          - {sets: pans, part: 17, of: 40}
-          - {sets: pans, part: 18, of: 40}
-          - {sets: pans, part: 19, of: 40}
-          - {sets: pans, part: 20, of: 40}
-          - {sets: pans, part: 21, of: 40}
-          - {sets: pans, part: 22, of: 40}
-          - {sets: pans, part: 23, of: 40}
-          - {sets: pans, part: 24, of: 40}
-          - {sets: pans, part: 25, of: 40}
-          - {sets: pans, part: 26, of: 40}
-          - {sets: pans, part: 27, of: 40}
-          - {sets: pans, part: 28, of: 40}
-          - {sets: pans, part: 29, of: 40}
-          - {sets: pans, part: 30, of: 40}
-          - {sets: pans, part: 31, of: 40}
-          - {sets: pans, part: 32, of: 40}
-          - {sets: pans, part: 33, of: 40}
-          - {sets: pans, part: 34, of: 40}
-          - {sets: pans, part: 35, of: 40}
-          - {sets: pans, part: 36, of: 40}
-          - {sets: pans, part: 37, of: 40}
-          - {sets: pans, part: 38, of: 40}
-          - {sets: pans, part: 39, of: 40}
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: got
-          pattern: '{base,new}'
       - run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; } >/dev/null
-          cp got/base/base got/new/new lab/; chmod +x lab/base lab/new
-          if [ ${{ matrix.sets }} = pulses ]; then bash lab/cases.sh; python3 lab/beside.py; python3 lab/dips.py; else python3 lab/pans4.py; python3 lab/pans3.py; python3 lab/pans.py; python3 lab/pans2.py; fi | awk 'NR % ${{ matrix.of }} == ${{ matrix.part }}' | FRAMES=40 xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
-  program:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        which: [base, new]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: |
-          [ ${{ matrix.which }} = new ] || git checkout a139368e -- crates/seizurecheck-core/src
-          command -v clang >/dev/null || true
-          cargo xtask fetch-ffmpeg
-          cargo build --locked --release -p seizurecheck-cli
-          mkdir out; cp target/release/seizurecheck out/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: program-${{ matrix.which }}
-          path: out
-  tests:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        run:
-          - cargo fmt --all --check
-          - "git checkout a139368e -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077_a_short_dip"
-          - "git checkout 52afa526 -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
-          - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
-          - "cargo test --locked -p seizurecheck-core --test pattern pulse::"
-          - "cargo test --locked -p seizurecheck-core --lib pattern::motion"
-          - "cargo test --locked -p seizurecheck-core --lib -- --skip pattern::motion"
-          - cargo test --locked -p seizurecheck-core --test agreement
-          - "cargo test --locked -p seizurecheck-core --lib rule_set::"
-          - SEIZURECHECK_SEEDS=801000..801700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_pulsing_stripes
-          - SEIZURECHECK_SEEDS=803000..803700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_stripes
-          - "cargo test --locked -p seizurecheck-core --test pattern -- motion:: oscillation:: tile_edges:: other_content:: warnings::"
-          - "cargo test --locked -p seizurecheck-core --test pattern -- synthetic:: textured:: lenient_readings:: rule_sets:: shape:: time:: frame_rates:: photometry::"
-          - "cargo test --locked -p seizurecheck-core --test pattern -- coarse_stripes:: default_viewing:: diagonal:: distance_range:: fine_dots:: fine_gratings:: support::"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: ${{ matrix.run }}
+          for v in base new; do gh run download 51982152870 -R ${{ github.repository }} -n program-$v -D got-$v; mv got-$v/seizurecheck lab/program-$v; chmod +x lab/program-$v; done
+          python3 lab/shapes.py list | awk 'NR % 15 == ${{ matrix.part }}' | xargs -P 2 -L 1 bash lab/shape.sh

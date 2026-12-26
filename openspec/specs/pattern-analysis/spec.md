@@ -1140,9 +1140,9 @@ way. This is an interpretation, recorded in ADR 0590.
 Without a match at two samples a stripe of seven or more MUST match the nearest of its polarity and
 direction in the frame before, below half a period, its width within a sample. The next alike on
 each side MUST differ in mean level by less than half the critical difference. Unless ADR 0455
-follows it, later steps back MUST NOT count while one within three per frame since the last step is
-a critical difference nearer the earlier level. Time on screen MUST stay apart from the pulse (ADR
-0509).
+follows it, a step back MUST NOT count while one in the pattern on its line is a critical difference
+nearer the earlier level, until it rests as ADR 0509 says. Time on screen MUST stay apart from the
+pulse.
 
 #### Scenario: A pan shows a pulse across three samples of movement
 
@@ -1213,6 +1213,18 @@ a critical difference nearer the earlier level. Time on screen MUST stay apart f
 - **WHEN** steady stripes with a period of 23.5 pixels move 24.6 pixels per frame at 60 frames per
   second and their levels differ by 5 code values from one to the next
 - **THEN** the pattern checks MUST pass
+
+#### Scenario: A pan over light that changes slowly along the stripes
+
+- **WHEN** steady stripes with a period of 40 pixels move 123 pixels per frame at 25 frames per
+  second and their light falls from 228 to 204 and rises again over 60 stripes
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: A short dip between two larger moves beside steady stripes
+
+- **WHEN** stripes slide by 2.2 pixels per frame, get darker for one or two frames between two moves
+  of three pixels, and steady stripes beside them have about the darker level
+- **THEN** the pattern MUST count as changing, as it did in ADR 0455
 
 #### Scenario: Bright stripes have the same neighbours under every rule set
 

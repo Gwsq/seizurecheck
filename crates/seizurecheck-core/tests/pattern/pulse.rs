@@ -562,6 +562,23 @@ fn issue_1077_a_pan_over_groups_that_differ_a_little_does_not_add_up_to_a_pulse(
 }
 
 #[test]
+fn issue_1077_a_pan_over_slowly_changing_light_does_not_add_up_to_a_pulse() {
+    // Light that falls and rises again over 60 steady stripes, at about three periods a frame. A
+    // path skips two of three stripes, so the earlier level lies up to 36 stripes away.
+    check_pan(25, false, |frame, x| {
+        let position = i64::from(x) - 123 * i64::from(frame);
+        if !(100..1_820).contains(&x) {
+            128
+        } else if position.rem_euclid(40) < 28 {
+            let into = position.div_euclid(40).rem_euclid(60);
+            228 - u16::try_from(24 * into.min(60 - into) / 30).expect("a code value")
+        } else {
+            20
+        }
+    });
+}
+
+#[test]
 fn issue_1077_a_short_dip_between_two_larger_moves_counts_beside_steady_stripes() {
     // The stripes slide by 2.2 pixels a frame, three in every fifth frame, and get darker for one
     // or two frames in between. Steady stripes beside them have about the darker level.

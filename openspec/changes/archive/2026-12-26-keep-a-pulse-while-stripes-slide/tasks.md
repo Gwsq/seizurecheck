@@ -8,7 +8,7 @@
 ## 2. Follow the stripes
 
 - [x] 2.1 Find the neighbours by their edges and compare their mean levels.
-- [x] 2.2 Drop a pulse while a stripe nearby shows the earlier level.
+- [x] 2.2 Drop a pulse while a stripe of the same line shows the earlier level.
 - [x] 2.3 Update the pattern model, the limits page and the decision records.
 
 ## 3. Check
