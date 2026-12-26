@@ -1135,7 +1135,7 @@ impl AsyncPatternBounds {
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
-                .min((threads / 3).max(2))
+                .min((threads / 3).clamp(2, 4))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
