@@ -384,7 +384,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict; superseded by ADR 0465
 - [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
-- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166, ADR 0355, ADR 0449 and ADR 0453
+- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166, ADR 0355, ADR 0449, ADR 0453 and ADR 0509
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
 - [ADR 0453](adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md): a fail whose every failure rests on the stricter side seizurecheck takes where the text is silent names that reading next to the verdict, in the summary and the HTML report; a choice of how to measure, or a reading that leaves out a rule the text states, is no stricter side
 - [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause, narrowed by ADR 0355 and ADR 0362
@@ -538,7 +538,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0237](adr/0237-follow-the-rows-of-a-turned-dot-lattice.md): follow the rows of a turned square lattice of separated dots, narrowed by ADR 0285
 - [ADR 0239](adr/0239-follow-pulsing-stripes-two-samples.md): follow a pulse two samples along its stripe, narrowed by ADR 0244 and ADR 0455
 - [ADR 0244](adr/0244-count-single-sample-pulses.md): count single-sample pulses with agreeing neighbours
-- [ADR 0455](adr/0455-count-a-displayed-pulse-during-a-pan.md) counts a displayed pulse during a pan
+- [ADR 0455](adr/0455-count-a-displayed-pulse-during-a-pan.md) counts a displayed pulse during a pan, narrowed by ADR 0509
+- [ADR 0509](adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md) compares the levels of sliding stripes with a tolerance, so narrow, uneven and encoded stripes keep their pulse
 - [ADR 0273](adr/0273-scan-retained-pattern-support-on-bands.md): scan retained pattern support on independent bands
 - [ADR 0274](adr/0274-read-motion-evidence-in-its-observation-frame.md): read completed motion evidence in its observation frame and date expiry from that observation
 - [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) counts observed turns of bounded flat stripes on both axes, read on the bands since ADR 0315

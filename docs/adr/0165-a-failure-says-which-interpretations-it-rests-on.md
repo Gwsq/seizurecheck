@@ -23,6 +23,10 @@ Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-re
 fail whose every failure rests on the stricter side of a point the text is silent on names that
 reading next to the verdict, in the summary and in the HTML report.
 
+Narrowed by [ADR 0509](0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md): the pulse
+track of a pixel takes one more bit, so the highest frame number is 2^29 - 1, more than 51 days at
+120 frames per second.
+
 ## Context and Problem Statement
 
 Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a
