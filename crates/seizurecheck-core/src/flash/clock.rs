@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn the_last_frame_number_is_the_highest_a_run_stores() {
-        // 2^30 - 1.
+        // 2^29 - 1.
         assert_eq!(LAST_FRAME_NUMBER, 536_870_911);
         let mut clock = clock_at(LAST_FRAME_NUMBER - 1, 100);
         assert_eq!(clock.advance(at(101)), Ok(LAST_FRAME_NUMBER));

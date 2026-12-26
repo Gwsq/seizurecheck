@@ -4,7 +4,7 @@
 //! See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 
 use super::frame_map::MapPixel;
-use super::motion::Moved;
+use super::motion::{EarlierLevels, Moved};
 use super::scan::{DIRECTIONS, OUT_OF_REACH, steps};
 use crate::rule_set::CriticalDifference;
 
@@ -81,7 +81,7 @@ impl<T: Copy> StripeMemo<T> {
 
     /// Forgets the stripes of the band before. The places are made at the first use, because
     /// most bands need none.
-    fn reset(&mut self, lines: usize) {
+    pub(super) fn reset(&mut self, lines: usize) {
         self.found.clear();
         self.lines = lines;
     }
@@ -132,9 +132,8 @@ pub(crate) struct Levels {
     any_peer_diverge: bool,
     /// Where the stripes came from that moved too far for a match at two samples.
     pub(super) moved: StripeMemo<Option<Moved>>,
-    /// How many stripes from one of the band the nearest one is that keeps a darker level, or a
-    /// brighter one.
-    pub(super) kept: [StripeMemo<Option<u32>>; 2],
+    /// Which levels that stripes of the band had before are still in view.
+    pub(super) earlier: EarlierLevels,
 }
 
 impl Levels {
@@ -157,7 +156,7 @@ impl Levels {
             peer_critical: None,
             any_peer_diverge: false,
             moved: StripeMemo::new(width),
-            kept: [StripeMemo::new(width), StripeMemo::new(width)],
+            earlier: EarlierLevels::new(width),
         }
     }
 
@@ -183,9 +182,7 @@ impl Levels {
         self.peer_critical = None;
         self.any_peer_diverge = false;
         self.moved.reset(width);
-        for kept in &mut self.kept {
-            kept.reset(width);
-        }
+        self.earlier.reset(width);
     }
 
     /// Configures an optional peer critical difference to watch for any level disagreement
