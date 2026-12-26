@@ -82,6 +82,10 @@ Open fault: `Counter::materialize_from_bs_in` keeps the flash areas remembered p
 frames fill them, and frames analysed alone after the groups read old areas. Clear them there, with
 a test that fails without it, before this change is merged.
 
+Second open fault: where a band is no whole number of 64 pixel blocks, groups of several rule sets
+miss or shift failures of NHK/JBA for strong flashes. Seeds and the suspected place are in
+[issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100).
+
 ## Pros and Cons of the Options
 
 ### Let the blocks of 64 pixels run on from one row into the next
