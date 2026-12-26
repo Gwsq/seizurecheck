@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 1071, what: program-parts, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
-          - {issue: fps30join, what: program-parts, ref: 01c262458ef5c28ec632c20fdbd009e3d3b0d6c1}
-          - {issue: again1084, what: program-parts, ref: 3a7f7b4e55f46a4fcee02c62d86f51342d2b0608}
+          - {issue: reach, what: program-reachclips, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
+          - {issue: reach, what: program-reachtos, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
+          - {issue: reach, what: program-reachdrawn, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -45,6 +45,8 @@ jobs:
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
         if: startsWith(matrix.what, 'program-')
+        env:
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: bash tools/zz/flicker.sh ${WHAT#program-} work/target/zz/out/seizurecheck
       - name: Keep the program
         if: startsWith(matrix.what, 'program')

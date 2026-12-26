@@ -2,9 +2,23 @@
 # flicker.sh times|cg PROGRAM : the clip of #1071 in the single and the parallel pass, on the runner itself.
 P=$(realpath $2); O=$(realpath $(dirname $2)); cd $O; sudo apt-get update >/dev/null; sudo apt-get install -y ffmpeg valgrind time linux-tools-generic linux-tools-common >/dev/null 2>&1; nproc; free -m | sed -n 2p
 clip() { ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=30:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $1 red$1.mkv; }
-clip 12; clip 45; clip 90; $P --version
+[[ $1 = reach* ]] || { clip 12; clip 45; clip 90; }; $P --version
 run() { local n=$1 f=$2 t=$3 m=$4; shift 4; env ZZ=1 "$@" /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads $t --memory $m --no-html --json $n.json red$f.mkv > $n.out 2> $n.err; echo "RUN $n exit $? $(tail -1 $n.err) json $(sha256sum < $n.json | cut -c1-12)"; }
-if [ $1 = times ]; then
+tell() { grep -E '^ZZ (red|span red|mark (first|replay|end)|span (one|group|frames))' $1.err | sort -u; }
+if [ $1 = reachclips ] || [ $1 = reachtos ]; then
+  for f in $SEIZURECHECK_FOOTAGE/*; do b=$(basename $f); case $1-$b in reachclips-tears_of_steel*) continue;; reachtos-tears*) ;; reachtos-*) continue;; esac
+    ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,nb_frames -of csv=p=0 "$f" > /dev/null 2>&1 || continue
+    env ZZ=1 /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads 4 --memory 14000MB --no-html --json "$b.json" "$f" > "$b.out" 2> "$b.err"; echo "CLIP $b exit $? $(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,nb_frames -of csv=p=0 "$f" | tr '\n' ' ') $(tail -1 "$b.err")"; tell "$b"; done
+elif [ $1 = reachdrawn ]; then
+  draw() { ffmpeg -v error -y -f lavfi -i "color=0x606060:s=1920x1080:r=30:d=20,drawbox=x=0:y=0:w=1920:h=$3:c=red:t=fill:enable='$4',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $2 red$1.mkv; }
+  for h in 216 260 285 540; do draw h$h 90 $h 'mod(n,2)'; run h$h h$h 4 14000MB; tell h$h; done
+  for p in 4 10 15 30; do draw p$p 90 1080 "lt(mod(n,$p),$p/2)"; run p$p p$p 4 14000MB; tell p$p; done
+  T=$SEIZURECHECK_FOOTAGE/tears_of_steel_720p.mov
+  calm() { ffmpeg -v error -y -ss 60 -i $T -vf "scale=1920:1080,setsar=1,fps=24,drawbox=c=red:t=fill:enable='$2',format=yuv420p" -an -c:v libx264 -preset veryfast -crf 16 -frames:v 720 red$1.mkv; }
+  calm calm '0'; calm early 'lt(n,24)*mod(n,2)'; calm late 'gte(n,696)*mod(n,2)'
+  for r in 1 2; do for n in calm early late; do run $n-single-$r $n 4 3300MB; run $n-parallel-$r $n 4 14000MB; run $n-eager-$r $n 4 14000MB ZZ_EAGER=1; done; done
+  for n in calm early late; do for v in single parallel eager; do echo "== $n $v"; tell $n-$v-1; done; done
+elif [ $1 = times ]; then
   for r in 1 2; do for t in 4 24; do run single-$t-$r 45 $t 3300MB; run parallel-$t-$r 45 $t 14000MB; run nogroups-$t-$r 45 $t 14000MB ZZ_NOGROUPS=1; run nowindow-$t-$r 45 $t 14000MB ZZ_NOWINDOW=1; done; done
   run single-90 90 4 3300MB; run parallel-90 90 4 14000MB; run parallel-17-45 45 4 17000MB
   for n in single-4-1 parallel-4-1 nogroups-4-1 nowindow-4-1 parallel-24-1 single-90 parallel-90; do echo "== $n"; grep '^ZZ' $n.err; done
