@@ -60,6 +60,11 @@ The rules that follow:
 - Groups of all six rule sets used bit slices at every frame rate before, and go on to do so.
 - Groups of the Ofcom rule set alone keep the packed runs up to 26 frames and change to bit slices
   with the first longer window. So nothing changes for them at 24 and 25 frames per second.
+- They stay in bit slices when the frame rate falls again. A failure reads the runs of single
+  pixels, which bit slices don't give, so in bit slices such a group ends before a frame that can
+  break an area limit, whatever the frame rate. That frame is analysed alone, which unpacks the
+  runs. They are not packed again, so from then on every frame of the video is analysed alone, even
+  if that frame passes. Groups of all six rule sets take the areas along and never read single runs.
 - Bit slices need a width that is a multiple of 64. Other widths, such as the 1,080 of upright phone
   video, keep the limit of 26 frames.
 - Groups look back at most 2 frames for the 66 ms of a transition. Above about 30 frames per second
@@ -88,7 +93,9 @@ The rules that follow:
 of groups and of single frames on random clips. They do not notice when long windows are no longer
 counted in groups.
 `runs_of_a_burst_of_frames_leave_the_count_when_a_batch_starts_a_second_later` has a window of 48
-frames that ends in one step. Two other tests notice when groups are missing at 30 frames per second:
+frames that ends in one step.
+`a_failure_after_the_frame_rate_has_fallen_gives_the_result_of_single_frames` goes from 30 to 25
+frames per second before the video fails. Two other tests notice when groups are missing at 30 frames per second:
 `a_flash_that_can_only_draw_a_warning_stays_in_its_batch` for the Ofcom rule set and
 `all6_batches_give_the_largest_flash_area_like_single_frames` for all six.
 
