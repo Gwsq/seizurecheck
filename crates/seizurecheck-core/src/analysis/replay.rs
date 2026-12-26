@@ -3938,7 +3938,28 @@ impl Analyzer {
             return;
         }
 
-        let mut eviction_guard_oldest = oldest.saturating_add((buffered * 7 / 8).max(64));
+        let (slice_oldest, slice_last) = if !needs_roll
+            && let Some(s) = &stretch0
+        {
+            let first = s.from.saturating_sub(1).max(1);
+            let start = ledger.run.as_ref().map_or(first, |r| r.expected);
+            let lo = first.min(start).saturating_sub(16).max(oldest);
+            let hi = s.snap_last.min(frames).max(lo);
+            (lo, hi)
+        } else {
+            (oldest, frames)
+        };
+        let slice_start = (slice_oldest - oldest) as usize;
+        let slice_end = ((slice_last - oldest) as usize + 1).min(w.pictures.len());
+        let snap_pictures: Vec<Arc<Frame>> = w
+            .pictures
+            .iter()
+            .skip(slice_start)
+            .take(slice_end.saturating_sub(slice_start))
+            .map(Arc::clone)
+            .collect();
+
+        let mut eviction_guard_oldest = slice_oldest.saturating_add(64);
         if let Some(s) = &stretch0
             && !s.was_closed
         {
@@ -3986,8 +4007,8 @@ impl Analyzer {
                 .iter()
                 .map(|p| Arc::clone(&p.photometer))
                 .collect(),
-            pictures: w.pictures.iter().map(Arc::clone).collect(),
-            snap_oldest: oldest,
+            pictures: snap_pictures,
+            snap_oldest: slice_oldest,
             near_eviction: needs_roll,
             roll_from,
             roll_trial_cap,
