@@ -1,0 +1,26 @@
+# Experiment: do the clips with a rest notice starts that are missing from the packed runs. Never merged.
+name: Rests
+on:
+  push:
+    branches: [tmp/1084-rests]
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  rests:
+    name: ${{ matrix.w }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        w: [none, nospill, spill]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          set +e; python3 zz/mut.py ${{ matrix.w }}; git diff --stat
+          ci/run bash zz/shard.sh rests 1..1201 > many.log 2>&1; grep -E "clips fail|^error|^RES|test result" -A3 many.log | head -40; echo "DIFFER $(grep -c '^DIFFERS' many.log)"; grep -A4 "^DIFFERS" many.log | cut -c1-900 | head -40
+          ci/run bash zz/shard.sh unit > unit.log 2>&1; grep -E "^RES|panicked|test result|^error" -A2 unit.log | head -20
+        shell: bash

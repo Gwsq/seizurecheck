@@ -8,6 +8,8 @@ mod stripes;
 mod varied;
 #[path = "agreement/ways.rs"]
 mod ways;
+#[path = "agreement/widths.rs"]
+mod widths;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +22,18 @@ use stripes::{Rest, Rested};
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
 /// set fails.
 fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
+    check_by(seeds, workers, clip, |_, clip| {
+        ways::compare(&clip.frames, &clip.ranges)
+    });
+}
+
+/// As [`check`], with what `compare` says about the clip of a seed.
+fn check_by(
+    seeds: std::ops::Range<u64>,
+    workers: usize,
+    clip: impl Fn(u64) -> Clip + Sync,
+    compare: impl Fn(u64, &Clip) -> ways::Compared + Sync,
+) {
     let next = AtomicU64::new(seeds.start);
     let fails = Mutex::new([0_u32; RULE_SETS.len()]);
     let wrong = Mutex::new(Vec::new());
@@ -32,7 +46,7 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                         break;
                     }
                     let clip = clip(seed);
-                    let compared = ways::compare(&clip.frames, &clip.ranges);
+                    let compared = compare(seed, &clip);
                     for (sum, &fail) in fails.lock().expect("fails").iter_mut().zip(&compared.fails)
                     {
                         *sum += u32::from(fail);
@@ -106,6 +120,29 @@ fn every_way_gives_the_same_results_on_flashes_around_a_limit() {
 }
 
 #[test]
+fn every_way_gives_the_same_results_on_cycles_of_colours() {
+    check(1..61, 4, |seed| varied::turning(seed, 150));
+}
+
+/// The red counts where the flash is and within the second, also where only the unbroken reading of the
+/// red share dates it that late. The first second in which the flash is over the limit begins between
+/// the date of that reading and those of the others. The column stays red, so the count per pixel has
+/// no flash there and the one over the whole frame decides.
+#[test]
+fn a_red_that_turns_through_four_colours_refuses_a_moving_flash_the_relaxed_tier_in_every_way() {
+    for (turns_at, column, refused) in [(14, 80, true), (14, 304, false), (8, 80, false)] {
+        let clip = varied::gentle_over_a_turning_red(turns_at, column);
+        let compared = ways::compare(&clip.frames, &clip.ranges);
+        assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+        for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+            if rule_set.id == NHK_JBA_2020.id {
+                assert_eq!(fails, refused, "{}", clip.name);
+            }
+        }
+    }
+}
+
+#[test]
 fn every_way_gives_the_same_results_on_stripes() {
     check(1..61, 4, stripes::random);
 }
@@ -141,6 +178,27 @@ fn stripes_that_move_back_after_a_plain_rest_fail_in_every_way() {
 #[test]
 fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
     check_rested(false, Rest::Plain);
+}
+
+/// Groups of frames and single frames agree at widths where a row of the picture is no whole number
+/// of 64 pixels, for all rule sets, each of them and some of them, on 1, 4 and 24 threads.
+#[test]
+fn groups_give_the_results_of_single_frames_at_random_widths() {
+    check_widths(1..41, 4, widths::clip);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the random widths on many more clips, for a change to how a band holds its pixels"]
+fn groups_give_the_results_of_single_frames_at_many_random_widths() {
+    check_widths(many_seeds(), 6, widths::bursts);
+}
+
+fn check_widths(seeds: std::ops::Range<u64>, workers: usize, clip: fn(u64) -> Clip) {
+    check_by(seeds, workers, clip, |seed, clip| {
+        let selections = widths::some_rule_sets(seed);
+        ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
+    });
 }
 
 /// Every way of analysis: each rule set alone and all six, on one thread and on several.
@@ -207,6 +265,13 @@ fn every_way_gives_the_same_results_on_many_flashes_around_a_limit() {
 
 /// Reads `SEIZURECHECK_SEEDS` too.
 #[test]
+#[ignore = "cycles of colours on many more clips, for a change to how the red share is followed"]
+fn every_way_gives_the_same_results_on_many_cycles_of_colours() {
+    check(many_seeds(), 6, |seed| varied::turning(seed, 360));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
 #[ignore = "the pulsing stripes on many more clips, for a change to how patterns are measured"]
 fn every_way_gives_the_same_results_on_many_pulsing_stripes() {
     check(many_seeds(), 6, stripes::pulsing);
@@ -228,4 +293,76 @@ fn every_way_gives_the_same_results_on_many_rested_stripes() {
 
 fn many_seeds() -> std::ops::Range<u64> {
     scenes::seeds(1_000..3_000)
+}
+
+/// Throwaway: writes the clips of `SEIZURECHECK_SEEDS` as raw files to `SEIZURECHECK_CLIPS`.
+#[test]
+#[ignore = "throwaway"]
+fn dump_random_widths() {
+    use seizurecheck_core::frame::{ChromaSubsampling, Pixels};
+    use std::io::Write as _;
+    let directory = std::env::var("SEIZURECHECK_CLIPS").unwrap();
+    let mut list = String::new();
+    for seed in many_seeds() {
+        let clip = widths::bursts(seed);
+        let mut file =
+            std::io::BufWriter::new(std::fs::File::create(format!("{directory}/{seed}.yuv")).unwrap());
+        let mut kind = "";
+        for frame in &clip.frames {
+            let Pixels::PlanarYCbCr8 { subsampling, y, cb, cr } = frame.pixels() else {
+                unreachable!()
+            };
+            kind = if *subsampling == ChromaSubsampling::Cs420 { "yuv420p" } else { "yuv444p" };
+            for plane in [y, cb, cr] {
+                file.write_all(plane).unwrap();
+            }
+        }
+        let format = clip.frames[0].format();
+        let base = clip.frames[0].timestamp().time_base;
+        let rate = format!("{base:?}");
+        let rate: Vec<&str> = rate.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).collect();
+        let rate = rate[1].parse::<u32>().unwrap() / 12;
+        list += &format!("{seed} {} {} {kind} {rate}", format.width, format.height);
+        for frame in &clip.frames {
+            list += &format!(" {}", frame.timestamp().pts);
+        }
+        list += "\n";
+    }
+    std::fs::write(format!("{directory}/list"), list).unwrap();
+}
+
+/// Throwaway: clips whose frame rate changes.
+#[test]
+#[ignore = "throwaway"]
+fn many_changing_rates() {
+    check_widths(many_seeds(), std::env::var("ZZ_WORKERS").map_or(6, |w| w.parse().unwrap()), widths::paces);
+}
+
+/// Throwaway: the clip of seed `ZZ_SEED`, once for each number of `SEIZURECHECK_SEEDS`.
+#[test]
+#[ignore = "throwaway"]
+fn one_clip_many_times() {
+    let seed: u64 = std::env::var("ZZ_SEED").unwrap().parse().unwrap();
+    let clip = |_| widths::paces(seed);
+    check_by(many_seeds(), 4, clip, |_, clip| {
+        let selections = widths::some_rule_sets(seed);
+        ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
+    });
+}
+
+/// Throwaway: clips aimed at the warning for an uncounted pattern.
+#[test]
+#[ignore = "throwaway"]
+fn many_uncounted() {
+    check_widths(many_seeds(), std::env::var("ZZ_WORKERS").map_or(6, |w| w.parse().unwrap()), widths::uncounted);
+}
+
+/// Throwaway: a rest, then flashes up to the limit.
+#[test]
+#[ignore = "throwaway"]
+fn many_rests() {
+    check_by(many_seeds(), 6, widths::resting, |seed, clip| {
+        let selections = widths::some_rule_sets(seed);
+        ways::compare_groups(&clip.frames, &clip.ranges, &selections, &[1, 4, 24])
+    });
 }
