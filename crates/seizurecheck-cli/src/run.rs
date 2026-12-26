@@ -58,7 +58,8 @@ pub struct CheckOptions {
     pub memory: Option<u64>,
     /// Whether the still frames and the marked pictures of an HTML report are kept. Without them
     /// the check is faster where failures would need a second pass over the file, and
-    /// [`Checked::html`] gives a report without pictures.
+    /// [`Checked::html`] gives a report without pictures. While the check runs, they wait in an
+    /// unnamed temporary file where one can be made, and in memory otherwise.
     pub pictures: bool,
     /// Whether the report shows where in the picture each rule set found flashing. Without the maps
     /// the check needs a little less time and memory. They change no verdict.

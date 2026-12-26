@@ -44,7 +44,8 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
   the results of a stretch only once every earlier stretch is measured. A long stretch waits for the
   end of the first pass, and by then the frames of the later stretches have left the memory.
 * The second reading stays for a frame that is still missing:
-  * on 4 to 7 threads, where the replay hands out only the first frame of a failure;
+  * on 4 to 7 threads, and on more where the parallel replay does not finish, because the replay
+    then hands out only the first frame of a failure;
   * where no replay runs, such as on fewer than 4 threads, in HDR and interlaced video, in a time
     range, and in a check with too little memory for the first pass over bounds;
   * for a failure found only in the fields of an interlaced video;
