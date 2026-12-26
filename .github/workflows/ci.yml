@@ -15,8 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: program-pairmem, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
-          - {issue: head, what: program-pairfps, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: lint, ref: 89661bf4cfb244b1b1b1a85caca747fa3546fe4d}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
