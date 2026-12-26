@@ -9820,6 +9820,7 @@ impl Counter {
         let blocks_per_row = width / RING_BLOCK;
         let has_hist = band_hist.len() >= num_bands * self.ring;
         if !self.bs.is_empty() {
+            debug_assert!(width.is_multiple_of(RING_BLOCK));
             let thresh = place + 1;
             let scan_bs = |band: usize| -> Vec<u32> {
                 let mut out = vec![0_u32; tw];

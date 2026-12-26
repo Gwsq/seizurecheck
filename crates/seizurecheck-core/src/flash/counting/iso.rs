@@ -191,7 +191,8 @@ impl Counter {
                     paused &= !band.starts_at(date, block);
                 }
             }
-            offset += band.num_blocks * 64;
+            // The last block of a band can be partly empty.
+            offset += band.pixels;
         }
         self.iso = Some(Box::new(plain));
     }
