@@ -15,16 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: round5, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round5, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: round5, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-early, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-guard, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-pixels, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-rule, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-again, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-again-one, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: f-again-many, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: head, what: lint, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: core-lib, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: agreement, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
+          - {issue: head, what: flash, ref: b8c552f61fdfc850d206324f4894ac64a55149b2}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
