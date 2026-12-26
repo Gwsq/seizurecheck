@@ -464,9 +464,6 @@ impl ParallelAnalyzer {
             );
             analysis.release_window();
             self.window = ReplayWindow::default();
-            if let Some(pool) = self.plane_pool.as_ref() {
-                pool.clear();
-            }
         }
     }
 
@@ -490,9 +487,6 @@ impl ParallelAnalyzer {
             analysis.use_window(pictures_ref, WindowEnd::Finished(end), &mut adapter);
             analysis.release_window();
             self.window = ReplayWindow::default();
-            if let Some(pool) = self.plane_pool.as_ref() {
-                pool.clear();
-            }
         }
     }
 
@@ -1096,9 +1090,6 @@ impl ParallelAnalyzer {
     /// offered. `end` is the end of the last frame, as for [`Self::finish`].
     pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
         self.window = ReplayWindow::default();
-        if let Some(pool) = self.plane_pool.as_ref() {
-            pool.clear();
-        }
         self.analyzers
             .iter_mut()
             .flat_map(|analyzer| analyzer.replay_stretches(end))
@@ -1134,9 +1125,6 @@ impl ParallelAnalyzer {
             || ((total_pending == 0 || analyzer.timeline.is_none()) && lazy_pending == 0)
         {
             return false;
-        }
-        if let Some(pool) = self.plane_pool.as_ref() {
-            pool.clear();
         }
         if let Some(ledger) = analyzer.ledger.as_deref_mut() {
             ledger.bound_scratches = Vec::new();
@@ -1222,9 +1210,6 @@ impl ParallelAnalyzer {
             return false;
         }
         self.window = ReplayWindow::default();
-        if let Some(pool) = self.plane_pool.as_ref() {
-            pool.clear();
-        }
         let fingerprints = &self.fingerprints;
         let replay_key = self.replay_key;
         let verify = |position: u64, frame: &Frame| {

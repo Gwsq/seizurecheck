@@ -3617,6 +3617,15 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
         });
     }
 
+    if let Some(run) = job.run.as_mut() {
+        run.analyzer.trim_replay_spares(2);
+        run.analyzer.pattern_staging.trim_cold();
+        run.analyzer.map_pool.trim(2);
+    }
+    if let Some(phase) = job.phase.as_mut() {
+        phase.scratch.trim_cold();
+    }
+
     WindowOut {
         phase: job.phase,
         run: job.run,
@@ -5874,7 +5883,7 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = (self.photometries.len().max(1) * 8).min(total_threads);
+        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
         let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::default());
@@ -7007,11 +7016,7 @@ impl Analyzer {
                     }
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
-                    if frame_px <= 2_100_000 {
-                        threads.clamp(4, 8)
-                    } else {
-                        threads.clamp(4, 6)
-                    }
+                    threads.clamp(4, 6)
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();

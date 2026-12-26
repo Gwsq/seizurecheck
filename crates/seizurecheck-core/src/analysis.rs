@@ -2522,8 +2522,8 @@ impl Analyzer {
         })
     }
 
-    /// Target frame count per parallel replay batch, sized to saturate worker cores while
-    /// keeping returned batch luminance buffers bounded at 1080p.
+    /// Target frame count per in-window parallel replay batch, bounded to keep Pass-1
+    /// concurrent `AsyncWindowReplay` memory overhead low at 1080p.
     fn batch_replay_chunk_size(&self) -> usize {
         let mut num_photos = 0_usize;
         for pi in 0..self.photometries.len() {
@@ -2532,20 +2532,18 @@ impl Analyzer {
             }
         }
         let threads = self.bands.thread_count();
-        (threads / num_photos.max(1)).clamp(2, 8)
+        (threads / num_photos.max(1)).clamp(2, 4)
     }
 
     /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
     /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
     /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
     /// intact for in-window pattern replay.
+    ///
+    /// Flash, counting, detection, tier, and batch pools are freed *before*
+    /// `flush_async_pattern_bounds` so end-of-stream pattern draining does not peak on top of
+    /// dead Pass-1 flash state.
     pub(super) fn release_pass1_flash_buffers(&mut self) {
-        self.flush_async_pattern_bounds();
-        self.async_window = None;
-        if let Some(ledger) = self.ledger.as_deref_mut() {
-            ledger.bound_scratches = Vec::new();
-            let _ = ledger.flush_sampled_pending();
-        }
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2562,13 +2560,7 @@ impl Analyzer {
             }
         }
         let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
-        self.async_pattern = None;
         self.code_values.clear();
-        for photo in &mut self.photometries {
-            photo.release_pass1_buffers();
-        }
-        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
-        self.pattern_staging = Staging::default();
         self.all6_static = None;
         self.last_batch_frame = None;
         self.packed_u64_pool = Vec::new();
@@ -2594,12 +2586,24 @@ impl Analyzer {
         for cohort in &mut self.red_cohorts {
             cohort.release_pass1_buffers();
         }
+        crate::flash::admission::drain_sync_scratch_pool();
+        self.flush_async_pattern_bounds();
+        self.async_window = None;
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.bound_scratches = Vec::new();
+            let _ = ledger.flush_sampled_pending();
+        }
+        self.async_pattern = None;
+        for photo in &mut self.photometries {
+            photo.release_pass1_buffers();
+        }
+        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+        self.pattern_staging = Staging::default();
         for stage in &mut self.patterns {
             if let Some(det) = stage.detector.as_mut() {
                 det.release_pass1_buffers();
             }
         }
-        crate::flash::admission::drain_sync_scratch_pool();
     }
 
     /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
@@ -4066,7 +4070,7 @@ impl Analyzer {
             Some((pool, cap)) => (pool, cap),
             None => (
                 local_worker_pool.as_ref().expect("initialized above"),
-                self.bands.thread_count().clamp(1, 4),
+                self.bands.thread_count().clamp(1, 2),
             ),
         };
         let pre =
