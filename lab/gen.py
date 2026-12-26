@@ -11,7 +11,7 @@ rnd=random.Random(7); levels=[rnd.uniform(-1,1) for _ in range(4096)]
 for t in range(N):
     row=bytearray()
     for x in range(1920):
-        if not 100<=x<(1820 if kind=='tri' else 1000 if kind=='group' else 688): v=128
+        if not 100<=x<(760 if kind=='beside' else 1820 if kind=='tri' else 1000 if kind=='group' else 688): v=128
         elif kind=='pulse':    # shift light second depth pair
             shift,light,second,depth,pair=a; at=(x-shift*t)%(2*pair)
             v=255-depth*tri(t)/5 if at%pair<(light if at<pair else second) else 20
@@ -26,6 +26,14 @@ for t in range(N):
         elif kind=='tri':      # steady groups of equal stripes along a triangle: speed light pair group cycle high depth
             speed,light,pair,group,cycle,high,depth=a; u=x-math.floor(speed*t+1e-9); j=(u//pair)//group%cycle
             v=high-depth*min(j,cycle-j)/(cycle/2) if u%pair<light else 20
+        elif kind=='beside':   # a pulse beside steady stripes: speed light pair low cycle dip shape steady width every
+            # low: code at the bottom of the pulse; cycle and dip in frames; shape 0 square, 1 triangle; steady: code of the steady stripes
+            # width: steady stripes on each side (every 0) or in each group of `every` stripes
+            speed,light,pair,low,cycle,dip,shape,steady,width,every,phase=(a+[0])[:11]; u=x-math.floor(speed*t+1e-9); k=u//pair
+            i=(t-phase)%cycle; d=(1 if i<dip else 0) if shape==0 else (min(i,2*dip-i)/dip if i<2*dip else 0)
+            first,last=-(-(100-math.floor(speed*t+1e-9))//pair),(760-math.floor(speed*t+1e-9))//pair-1
+            still=(k%every<width) if every else (k<first+width or k>last-width)
+            v=(steady if still else 255-(255-low)*d) if u%pair<light else 20
         elif kind=='random':   # steady stripes of random levels: speed light pair depth
             speed,light,pair,depth=a; u=x-speed*t; k=int(u//pair)
             v=255-depth*(levels[k%4096]+1)/2 if u%pair<light else 20

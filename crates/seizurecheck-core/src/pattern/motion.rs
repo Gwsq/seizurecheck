@@ -124,7 +124,7 @@ const PULSING: usize = AGREED + 1;
 // A direction always has sign -1, 0 or 1. The spare value stands for an
 // unknown vote from before a bounded pass. Its first successor can be a turn.
 const UNKNOWN_WAY: i8 = 2;
-// A normal track stores at most LAST_FRAME_NUMBER (2^30 - 1).
+// A normal track stores at most LAST_FRAME_NUMBER (2^29 - 1).
 const UNKNOWN_STEP: u32 = 1 << 30;
 // stripe_move always resets a pair of nonzero pending steps before returning.
 const UNKNOWN_PENDING: Pending = [i8::MIN; 2];
@@ -376,10 +376,9 @@ impl Default for SpareTracks {
 /// pixel began to follow it, and that step's frame and way, frame 0 for none.
 ///
 /// The way is the top bit of the step's frame, so that a track costs 8 bytes per pixel, not 12:
-/// the analysis ends before frame 2^30 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
-/// The next bit says that another stripe may have given the level, see [`Track::may_be_another`].
-/// Alone, without a frame, that bit is [`UNKNOWN_STEP`], so a track without a step says it with
-/// the bit of the way.
+/// the analysis ends before frame 2^29 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
+/// The next two bits hold the [`Note`]. The upper one alone, without a frame, is
+/// [`UNKNOWN_STEP`], so a track without a step uses the bit of the way in its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     level: u32,
@@ -390,45 +389,86 @@ struct Track {
 // docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md.
 const _: () = assert!(size_of::<Track>() == 8);
 
+/// Whether another stripe may have given the level of a [`Track`], since the last [`Source`] that
+/// may be another one.
+///
+/// Such a source is where a path that asks for more would start again, in the frame after. If the
+/// stripe then has the level the track holds, both know the same after the next step, and the
+/// note ends there. A path whose level moved on in between keeps the note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    None,
+    /// The last source may be another stripe.
+    Fresh,
+    /// In the frame after it the stripe had the level the track holds.
+    Rested,
+    /// In the frame after it the stripe had another level.
+    Lasting,
+}
+
 impl Track {
     /// The bit of [`Self::step_and_way`] that is set when the step went up.
     const UP: u32 = 1 << 31;
 
-    /// The bit of [`Self::step_and_way`] of a track with a step that [`Self::may_be_another`].
-    const FROM_ANOTHER: u32 = UNKNOWN_STEP;
+    /// The bits of [`Self::step_and_way`] with the [`Note`] of a track with a step.
+    const NOTE: [u32; 2] = [1 << 30, 1 << 29];
+
+    /// The same for a track without a step, as the first of the others alone is [`UNKNOWN_STEP`].
+    const FIRST_NOTE: [u32; 2] = [Self::UP, 1 << 29];
 
     /// The track a pixel takes over from `source` in the frame before.
     fn taken(carried: &[Self], source: Source) -> Self {
         let mut track = carried[source.pixel];
         if source.may_be_another {
-            track.mark_another();
+            track.set_note(Note::Fresh);
         }
         track
     }
 
-    /// Notes that another stripe may have given the level. An unknown track needs no note.
-    fn mark_another(&mut self) {
-        match self.step() {
-            UNKNOWN_STEP => {}
-            0 => self.step_and_way = Self::UP,
-            _ => self.step_and_way |= Self::FROM_ANOTHER,
+    const fn note_bits(self) -> [u32; 2] {
+        if self.step_and_way & Self::LAST_STEP == 0 {
+            Self::FIRST_NOTE
+        } else {
+            Self::NOTE
         }
     }
 
-    /// Whether a [`Source`] that may be another stripe gave the track. A step keeps this, unless
-    /// both ends of the stripe stay where they were in that frame: the levels before and after a
-    /// step back can both come from stripes that move past, however little the path moved in the
-    /// last frames before it.
-    fn may_be_another(self) -> bool {
-        match self.step() {
-            UNKNOWN_STEP => false,
-            0 => self.up(),
-            _ => self.step_and_way & Self::FROM_ANOTHER != 0,
+    /// An unknown track has and takes no note.
+    fn set_note(&mut self, note: Note) {
+        if self.step() == UNKNOWN_STEP {
+            return;
+        }
+        let [lasting, rested] = self.note_bits();
+        let bits = match note {
+            Note::None => 0,
+            Note::Fresh => lasting | rested,
+            Note::Rested => rested,
+            Note::Lasting => lasting,
+        };
+        self.step_and_way = (self.step_and_way & !(lasting | rested)) | bits;
+    }
+
+    fn note(self) -> Note {
+        if self.step() == UNKNOWN_STEP {
+            return Note::None;
+        }
+        let [lasting, rested] = self.note_bits().map(|bit| self.step_and_way & bit != 0);
+        match (lasting, rested) {
+            (false, false) => Note::None,
+            (true, true) => Note::Fresh,
+            (false, true) => Note::Rested,
+            (true, false) => Note::Lasting,
         }
     }
+
+    /// The bits of the frame of a step.
+    const LAST_STEP: u32 = (1 << 29) - 1;
 
     fn stepped(level: u32, step: u32, up: bool) -> Self {
-        debug_assert!(step < Self::UP, "a frame number below 2^31");
+        debug_assert!(
+            step <= Self::LAST_STEP || step == UNKNOWN_STEP,
+            "a frame number below 2^29"
+        );
         Self {
             level,
             step_and_way: step | if up { Self::UP } else { 0 },
@@ -439,7 +479,7 @@ impl Track {
     fn step(self) -> u32 {
         match self.step_and_way & !Self::UP {
             UNKNOWN_STEP => UNKNOWN_STEP,
-            step => step & !Self::FROM_ANOTHER,
+            step => step & Self::LAST_STEP,
         }
     }
 
@@ -790,12 +830,12 @@ pub(crate) enum MotionPeerDiverge {
     SettleRepeat(Vec<usize>),
 }
 
-/// `in_place` says that both ends of the pixel's stripe stayed where they were since the frame
-/// before.
+/// `moved` says that the track comes from a [`Source`] that may be another stripe, and `in_place`
+/// that both ends of the pixel's stripe stayed where they were since the frame before.
 fn follow(
     track: &mut Track,
     level: Option<u32>,
-    in_place: bool,
+    (moved, in_place): (bool, bool),
     critical: CriticalDifference,
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
@@ -807,16 +847,22 @@ fn follow(
         }
         return false;
     };
+    let note = track.note();
+    if note == Note::Fresh && !moved {
+        let apart = 8 * u64::from(level.abs_diff(track.level));
+        track.set_note(if apart <= critical.step_from(level.min(track.level)) {
+            Note::Rested
+        } else {
+            Note::Lasting
+        });
+    }
     if level == track.level {
         return false;
     }
     if track.level == NO_LEVEL {
         // A path that starts while the stripe moves past others starts with the note.
-        let may_be_another = track.may_be_another();
         *track = Track::stepped(level, 0, false);
-        if may_be_another {
-            track.mark_another();
-        }
+        track.set_note(note);
         return false;
     }
     let up = level > track.level;
@@ -836,11 +882,15 @@ fn follow(
         return false;
     }
     let back = track.step() >= oldest.max(1) && track.up() != up;
-    let may_be_another = track.may_be_another() && !in_place;
+    let note = match note {
+        _ if in_place => Note::None,
+        // This step gives the track the level of now, as a path would have that starts here.
+        Note::Fresh if !moved => Note::Rested,
+        Note::Rested => Note::None,
+        note => note,
+    };
     *track = Track::stepped(level, number, up);
-    if may_be_another {
-        track.mark_another();
-    }
+    track.set_note(note);
     back
 }
 
@@ -857,18 +907,18 @@ fn follow_from(
     place: (usize, usize),
     track: &mut Track,
     level: Option<u32>,
-    in_place: bool,
+    moves: (bool, bool),
     kept: &mut [StripeMemo<Option<u32>>; 2],
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
     frames: (u32, u32),
 ) -> bool {
     let (earlier, stepped) = (track.level, track.step());
-    let may_be_another = track.may_be_another();
+    let may_be_another = track.note() != Note::None;
     let back = follow(
         track,
         level,
-        in_place,
+        moves,
         planes.critical,
         peer_watch,
         any_peer_diverge,
@@ -1076,7 +1126,7 @@ fn count_band(
                             *track = Track::taken(carried, source);
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
                             // This tile had no pattern in the frame before.
-                            let in_place = false;
+                            let moves = (source.may_be_another, false);
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
                             let pulsed = unknown_step
@@ -1086,7 +1136,7 @@ fn count_band(
                                     (column, row),
                                     track,
                                     level,
-                                    in_place,
+                                    moves,
                                     &mut levels.kept,
                                     peer_watch,
                                     &mut follow_diverged,
@@ -1157,14 +1207,17 @@ fn count_band(
                             levels.skip_in_row(column);
                             None
                         };
-                        let in_place = kept.is_some_and(|before| ends_stay(before, map));
+                        let moves = (
+                            source.is_some_and(|source| source.may_be_another),
+                            kept.is_some_and(|before| ends_stay(before, map)),
+                        );
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         if !unknown_step {
                             let _ = follow(
                                 track,
                                 level,
-                                in_place,
+                                moves,
                                 critical,
                                 peer_watch,
                                 &mut follow_diverged,
@@ -1238,7 +1291,10 @@ fn count_band(
                         levels.skip_in_row(column);
                         None
                     };
-                    let in_place = kept.is_some_and(|before| ends_stay(before, map));
+                    let moves = (
+                        source.is_some_and(|source| source.may_be_another),
+                        kept.is_some_and(|before| ends_stay(before, map)),
+                    );
                     let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                     has_unknown |= unknown_step;
                     let pulsed = unknown_step
@@ -1248,7 +1304,7 @@ fn count_band(
                             (column, row),
                             track,
                             level,
-                            in_place,
+                            moves,
                             &mut levels.kept,
                             peer_watch,
                             &mut follow_diverged,
@@ -1388,7 +1444,10 @@ fn count_band(
             };
             // A missing correspondence resets the level. Until then, an
             // unknown track can pulse on every observation.
-            let in_place = kept.is_some_and(|before| ends_stay(before, map));
+            let moves = (
+                source.is_some_and(|source| source.may_be_another),
+                kept.is_some_and(|before| ends_stay(before, map)),
+            );
             let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
             has_unknown |= unknown_step;
             let pulsed = unknown_step
@@ -1398,7 +1457,7 @@ fn count_band(
                     (column, row),
                     track,
                     level,
-                    in_place,
+                    moves,
                     &mut levels.kept,
                     peer_watch,
                     &mut follow_diverged,
@@ -2683,7 +2742,10 @@ impl MotionWindow {
                             levels.skip(column, row);
                             None
                         };
-                        let in_place = kept.is_some_and(|before| ends_stay(before, map));
+                        let moves = (
+                            source.is_some_and(|source| source.may_be_another),
+                            kept.is_some_and(|before| ends_stay(before, map)),
+                        );
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         let pulsed = unknown_step
@@ -2693,7 +2755,7 @@ impl MotionWindow {
                                 (column, row),
                                 track,
                                 level,
-                                in_place,
+                                moves,
                                 &mut levels.kept,
                                 None,
                                 &mut dummy_div,
@@ -3631,7 +3693,7 @@ mod tests {
 
     use super::{
         AGREED, BACK, BOTH_ENDS, Class, Counters, DEEP, EDGE_MOVES, ENDLESS, FLIP, FORWARD, MARKS,
-        MOVED_BACK, MOVED_FORWARD, MotionWindow, PULSING, Planes, RESIZED, RETURNED,
+        MOVED_BACK, MOVED_FORWARD, MotionWindow, Note, PULSING, Planes, RESIZED, RETURNED,
         RowEndpointMarks, StripeMove, TURNED, TileOf, Track, agreed_way, classify, edge_move, flip,
         flow_of, follow, stripe_move,
     };
@@ -3707,43 +3769,82 @@ mod tests {
             pixel: 0,
             may_be_another,
         };
-        let step_to = |track: &mut Track, level, in_place, number| {
+        let step_to = |track: &mut Track, level, moves, number| {
             follow(
                 track,
                 Some(level),
-                in_place,
+                moves,
                 CRITICAL,
                 None,
                 &mut false,
                 (number, 1),
             )
         };
+        const STAYS: (bool, bool) = (false, true);
+        const SLIDES: (bool, bool) = (false, false);
+        const MOVED: (bool, bool) = (true, false);
         // The note has its place before the first step too, and does not change the step.
-        for (step, up) in [(0, false), (1, true), (7, false), ((1 << 30) - 1, true)] {
+        for (step, up) in [(0, false), (1, true), (7, false), ((1 << 29) - 1, true)] {
             let track = Track::stepped(cd(100), step, up);
-            assert!(!track.may_be_another());
+            assert_eq!(track.note(), Note::None);
             assert_eq!(Track::taken(&[track], from(false)), track);
-            let noted = Track::taken(&[track], from(true));
-            assert!(noted.may_be_another(), "step {step}");
-            assert_eq!((noted.step(), noted.level), (step, cd(100)));
-            assert!(step == 0 || noted.up() == up);
-            assert_eq!(Track::taken(&[noted], from(false)), noted);
+            for note in [Note::Fresh, Note::Rested, Note::Lasting] {
+                let mut noted = track;
+                noted.set_note(note);
+                assert_eq!(noted.note(), note, "step {step}");
+                assert_eq!((noted.step(), noted.level), (step, cd(100)));
+                assert!(step == 0 || noted.up() == up);
+                assert_eq!(Track::taken(&[noted], from(false)), noted);
+                assert_eq!(Track::taken(&[noted], from(true)).note(), Note::Fresh);
+                noted.set_note(Note::None);
+                assert_eq!(noted, track);
+            }
         }
-        // Steps of a stripe that moves keep it, and a step in place ends it.
-        let mut track = Track::taken(&[Track::stepped(cd(100), 0, false)], from(true));
-        assert!(!step_to(&mut track, cd(80), false, 3));
-        assert!(track.may_be_another() && track.step() == 3 && !track.up());
-        assert!(step_to(&mut track, cd(100), false, 5));
-        assert!(track.may_be_another() && track.step() == 5 && track.up());
-        assert!(step_to(&mut track, cd(80), true, 7));
-        assert!(!track.may_be_another() && track.step() == 7 && !track.up());
+        // A stripe that has about the level of the track in the frame after such a source loses the
+        // note at the next step, whose own count still asks for it.
+        let start = Track::taken(&[Track::stepped(cd(100), 2, true)], from(true));
+        for (level, note) in [
+            (cd(100), Note::Rested),
+            (cd(98), Note::Rested),
+            (cd(97), Note::Lasting),
+        ] {
+            let mut track = start;
+            assert!(!step_to(&mut track, cd(100), MOVED, 3));
+            assert_eq!(track.note(), Note::Fresh);
+            assert!(!step_to(&mut track, level, SLIDES, 4));
+            assert_eq!(track.note(), note);
+            assert!(step_to(&mut track, cd(70), SLIDES, 5));
+            let after = if note == Note::Rested {
+                Note::None
+            } else {
+                Note::Lasting
+            };
+            assert_eq!((track.note(), track.step(), track.up()), (after, 5, false));
+        }
+        // A step in the frame after it gives the level of that frame.
+        let mut track = start;
+        assert!(step_to(&mut track, cd(70), SLIDES, 3));
+        assert_eq!(track.note(), Note::Rested);
+        // A step in the frame of such a source keeps the note, and one in place ends any.
+        let mut track = start;
+        assert!(step_to(&mut track, cd(70), MOVED, 3));
+        assert_eq!(track.note(), Note::Fresh);
+        track.set_note(Note::Lasting);
+        assert!(step_to(&mut track, cd(100), STAYS, 5));
+        assert_eq!(
+            (track.note(), track.step(), track.up()),
+            (Note::None, 5, true)
+        );
         // A path that starts with such a stripe has the note from its first level on, and one that
         // gets no level has none.
         let mut track = Track::taken(&[Track::default()], from(true));
-        assert!(!step_to(&mut track, cd(100), false, 3));
-        assert!(track.may_be_another() && track.level == cd(100) && track.step() == 0);
+        assert!(!step_to(&mut track, cd(100), MOVED, 3));
+        assert_eq!(
+            (track.note(), track.level, track.step()),
+            (Note::Fresh, cd(100), 0)
+        );
         let mut track = Track::taken(&[Track::default()], from(true));
-        assert!(!step_to(&mut track, NO_LEVEL, false, 3));
+        assert!(!step_to(&mut track, NO_LEVEL, MOVED, 3));
         assert_eq!(track, Track::default());
         // A track with an unknown step takes no note.
         let unknown = Track::stepped(cd(100), super::UNKNOWN_STEP, false);

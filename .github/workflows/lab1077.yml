@@ -1,7 +1,7 @@
 name: Trial 1077
 on:
   push:
-    branches: [trial/1077-lab]
+    branches: [trial/1077-way2t]
 permissions:
   contents: read
 jobs:
@@ -36,7 +36,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        include:
+          - {sets: pulses, part: 0, of: 6}
+          - {sets: pulses, part: 1, of: 6}
+          - {sets: pulses, part: 2, of: 6}
+          - {sets: pulses, part: 3, of: 6}
+          - {sets: pulses, part: 4, of: 6}
+          - {sets: pulses, part: 5, of: 6}
+          - {sets: pans, part: 0, of: 14}
+          - {sets: pans, part: 1, of: 14}
+          - {sets: pans, part: 2, of: 14}
+          - {sets: pans, part: 3, of: 14}
+          - {sets: pans, part: 4, of: 14}
+          - {sets: pans, part: 5, of: 14}
+          - {sets: pans, part: 6, of: 14}
+          - {sets: pans, part: 7, of: 14}
+          - {sets: pans, part: 8, of: 14}
+          - {sets: pans, part: 9, of: 14}
+          - {sets: pans, part: 10, of: 14}
+          - {sets: pans, part: 11, of: 14}
+          - {sets: pans, part: 12, of: 14}
+          - {sets: pans, part: 13, of: 14}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -50,7 +70,7 @@ jobs:
       - run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; } >/dev/null
           cp got/base/base got/new/new lab/; chmod +x lab/base lab/new
-          { bash lab/cases.sh; python3 lab/pans.py; python3 lab/pans2.py; python3 lab/pans3.py; python3 lab/pans4.py; } | awk 'NR % 16 == ${{ matrix.part }}' | FRAMES=40 xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
+          if [ ${{ matrix.sets }} = pulses ]; then bash lab/cases.sh; python3 lab/beside.py; python3 lab/dips.py; else python3 lab/pans4.py; python3 lab/pans3.py; python3 lab/pans.py; python3 lab/pans2.py; fi | awk 'NR % ${{ matrix.of }} == ${{ matrix.part }}' | FRAMES=40 xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
   program:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -80,7 +100,8 @@ jobs:
       matrix:
         run:
           - cargo fmt --all --check
-          - "git checkout d634bfa8 -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
+          - "git checkout a139368e -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077_a_short_dip"
+          - "git checkout 52afa526 -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
           - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
           - "cargo test --locked -p seizurecheck-core --test pattern pulse::"
           - "cargo test --locked -p seizurecheck-core --lib pattern::motion"

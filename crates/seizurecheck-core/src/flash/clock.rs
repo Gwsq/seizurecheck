@@ -20,11 +20,11 @@ pub(crate) type FrameNumber = u32;
 pub(crate) const FIRST_FRAME_NUMBER: FrameNumber = 1;
 
 /// The highest frame number a run can store next to its direction and the
-/// mark of a run that started after a pause, 2^30 - 1: more than 99 days at
+/// mark of a run that started after a pause, 2^29 - 1: more than 51 days at
 /// 120 frames per second. A later frame ends the analysis with
 /// [`ClockError::TooManyFrames`], see
 /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
-pub(crate) const LAST_FRAME_NUMBER: FrameNumber = u32::MAX >> 2;
+pub(crate) const LAST_FRAME_NUMBER: FrameNumber = u32::MAX >> 3;
 
 /// Whether a frame exactly as old as a span is inside the span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn the_last_frame_number_is_the_highest_a_run_stores() {
         // 2^30 - 1.
-        assert_eq!(LAST_FRAME_NUMBER, 1_073_741_823);
+        assert_eq!(LAST_FRAME_NUMBER, 536_870_911);
         let mut clock = clock_at(LAST_FRAME_NUMBER - 1, 100);
         assert_eq!(clock.advance(at(101)), Ok(LAST_FRAME_NUMBER));
     }

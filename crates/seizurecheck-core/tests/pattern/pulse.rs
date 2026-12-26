@@ -545,34 +545,78 @@ fn issue_1077_a_pan_over_groups_of_equal_stripes_does_not_add_up_to_a_pulse() {
 }
 
 #[test]
-fn issue_1077_a_pan_of_two_or_three_periods_a_frame_does_not_add_up_to_a_pulse() {
-    // Steady stripes with a period of 40 pixels. In the first pan groups of three equal ones differ
-    // a little from the next group, so a path can step between groups and come back in a frame
-    // whose neighbours are equal. In the second the light falls and rises again over 60 stripes,
-    // and the path skips two of three, so the earlier level lies up to 36 stripes away.
-    let grouped = |stripe: i64| [203, 197, 191, 184, 191, 197][index(stripe.div_euclid(3), 6)];
-    let shaded = |stripe: i64| {
-        let into = index(stripe, 60);
-        228 - u16::try_from(24 * into.min(60 - into) / 30).expect("a code value")
+fn issue_1077_a_pan_over_groups_that_differ_a_little_does_not_add_up_to_a_pulse() {
+    // Groups of three equal stripes differ a little from the next group, at about two periods a
+    // frame. A path can step between groups and come back in a frame whose neighbours are equal.
+    check_pan(25, false, |frame, x| {
+        let position = i64::from(x) - 83 * i64::from(frame);
+        if !(100..1_820).contains(&x) {
+            128
+        } else if position.rem_euclid(40) < 20 {
+            let group = position.div_euclid(3 * 40).rem_euclid(6);
+            [203, 197, 191, 184, 191, 197][usize::try_from(group).expect("a group")]
+        } else {
+            20
+        }
+    });
+}
+
+#[test]
+fn issue_1077_a_short_dip_between_two_larger_moves_counts_beside_steady_stripes() {
+    // The stripes slide by 2.2 pixels a frame, three in every fifth frame, and get darker for one
+    // or two frames in between. Steady stripes beside them have about the darker level.
+    struct Dip {
+        fps: u32,
+        light: i64,
+        period: i64,
+        dark: u16,
+        cycle: u32,
+        frames: u32,
+        steady: u16,
+        groups: Option<i64>,
+    }
+    let dip = |fps, (light, period), dark, (cycle, frames), steady, groups| Dip {
+        fps,
+        light,
+        period,
+        dark,
+        cycle,
+        frames,
+        steady,
+        groups,
     };
-    let pans: [(i64, i64, &dyn Fn(i64) -> u16); 2] = [(83, 20, &grouped), (123, 28, &shaded)];
-    for (pan, light, level) in pans {
-        check_pan(25, false, |frame, x| {
-            let position = i64::from(x) - pan * i64::from(frame);
-            if !(100..1_820).contains(&x) {
-                128
-            } else if position.rem_euclid(40) < light {
-                level(position.div_euclid(40))
-            } else {
+    for dip in [
+        dip(15, (14, 20), 195, (12, 2), 195, None),
+        dip(15, (10, 20), 195, (12, 2), 195, None),
+        dip(25, (9, 21), 195, (11, 2), 225, Some(1)),
+        dip(30, (12, 25), 210, (7, 1), 232, Some(3)),
+    ] {
+        check_pan(dip.fps, true, |frame, x| {
+            if !(100..760).contains(&x) {
+                return 128;
+            }
+            let slide = 22 * i64::from(frame) / 10;
+            let position = i64::from(x) - slide;
+            let stripe = position.div_euclid(dip.period);
+            // Steady are the first ones of every eight, or two whole ones at each side.
+            let steady = match dip.groups {
+                Some(first) => stripe.rem_euclid(8) < first,
+                None => {
+                    let whole = |edge: i64| (edge - slide).div_euclid(dip.period);
+                    stripe <= whole(99) + 2 || stripe >= whole(760) - 2
+                }
+            };
+            if position.rem_euclid(dip.period) >= dip.light {
                 20
+            } else if steady {
+                dip.steady
+            } else if frame % dip.cycle < dip.frames {
+                dip.dark
+            } else {
+                255
             }
         });
     }
-}
-
-/// Which of `count` stripes that repeat `stripe` is.
-fn index(stripe: i64, count: i64) -> usize {
-    usize::try_from(stripe.rem_euclid(count)).expect("a stripe")
 }
 
 #[test]
