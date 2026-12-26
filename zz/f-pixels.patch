@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
-index 68a47982a..ca732a2c3 100644
+index 68a47982a..77b11e42b 100644
 --- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 +++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
 @@ -806,6 +806,25 @@ const RECENT_EVICTED_CAP: usize = 64;
@@ -28,12 +28,11 @@ index 68a47982a..ca732a2c3 100644
  #[derive(Debug)]
  struct DeferredCohort {
      cohort_idx: usize,
-@@ -3718,8 +3737,20 @@ impl LazyRedShare {
+@@ -3718,7 +3737,19 @@ impl LazyRedShare {
          checks_by_frame
              .retain(|&(num, _)| num <= new_checked_up_to && num > self.online_max_uncertified);
          if !checks_by_frame.is_empty() {
 -            let stretches = self.coalesce(checks_by_frame);
--            let use_bg = bands.thread_count() >= 4 && oldest_num > 1 && self.in_memory_l2.is_none();
 +            let mut stretches = self.coalesce(checks_by_frame);
 +            let needed_anyway = self.online_max_uncertified;
 +            if let Some(last) = stretches.last()
@@ -47,10 +46,9 @@ index 68a47982a..ca732a2c3 100644
 +                self.online_max_uncertified = last.last;
 +                stretches.clear();
 +            }
-+            let use_bg = bands.thread_count() >= 4 && !self.exact_can_go_on_in_memory(oldest_num);
+             let use_bg = bands.thread_count() >= 4 && oldest_num > 1 && self.in_memory_l2.is_none();
              if !use_bg && self.bg_worker.is_some() {
                  self.join_bg_worker();
-             }
 @@ -3855,7 +3886,7 @@ impl LazyRedShare {
                      );
                      if !cert.failed_checks.is_empty() {
@@ -60,24 +58,61 @@ index 68a47982a..ca732a2c3 100644
                          for chk in failed {
                              // Level 2 follows every pixel through each frame up to
                              // `online_max_uncertified` once. Following on to a frame whose window
-@@ -3965,9 +3996,44 @@ impl LazyRedShare {
+@@ -3943,7 +3974,7 @@ impl LazyRedShare {
+             if let Some(runner) = self.in_memory_l2.as_mut()
+                 && runner.next_expected <= target
+             {
+-                if runner.next_expected < oldest_num {
++                if !runner.can_follow_from(oldest_num) {
+                     // Required prefix evicted before catch-up; fall back cleanly to Level 2.
+                     self.in_memory_l2 = None;
+                 } else {
+@@ -3965,9 +3996,72 @@ impl LazyRedShare {
                      }
                  }
              }
 +            if let Some(runner) = self.in_memory_l2.as_mut()
-+                && runner.next_expected < oldest_num && oldest_num == 0
++                && !runner.can_follow_from(oldest_num) && oldest_num == 0
 +            {
 +                runner.release_pixels();
 +            }
 +        }
 +    }
 +
-+    /// Whether the exact measurement can start or go on with the frames in memory. If it can't, its
-+    /// results stay, and it is no reason to hold up the analysis with a later proof.
++    /// Whether the exact measurement can start or go on with the frames in memory. If it can't, a
++    /// later frame that the proof leaves open has to be settled without it.
 +    fn exact_can_go_on_in_memory(&self, oldest: FrameNumber) -> bool {
 +        match &self.in_memory_l2 {
-+            Some(runner) => runner.next_expected >= oldest,
++            Some(runner) => runner.can_follow_from(oldest),
 +            None => oldest == 1,
++        }
++    }
++
++    /// Settles the check with the exact measurement in memory, if that has read every frame up to
++    /// `last`, the last one that needs it. Otherwise that measurement is of no use any more: a
++    /// replay starts again at the first frame.
++    fn settled_in_memory(
++        &mut self,
++        last: FrameNumber,
++        rules: &mut [RuleState],
++        red_cohorts: &mut [Cohorts],
++        gate: Gate,
++    ) -> bool {
++        let Some(runner) = self.in_memory_l2.take() else {
++            return false;
++        };
++        if runner.next_expected != last + 1 {
++            return false;
++        }
++        self.apply_level2_results(&runner, rules, red_cohorts, gate);
++        self.phase = LazyPhase::Settled;
++        true
++    }
++
++    /// Gives back what the exact measurement in memory keeps for each pixel, before a replay.
++    fn end_exact_in_memory(&mut self) {
++        if let Some(runner) = self.in_memory_l2.as_mut() {
++            runner.release_pixels();
          }
      }
  
@@ -105,7 +140,7 @@ index 68a47982a..ca732a2c3 100644
      /// Checks the cohorts of one frame against Theorem 1 and the 1-bit pairwise XOR DAG, without
      /// reading a pixel. `oldest` is the oldest frame still at hand, `None` if a replay delivers all
      /// of them again.
-@@ -4074,13 +4140,26 @@ impl LazyRedShare {
+@@ -4074,13 +4168,26 @@ impl LazyRedShare {
          longest.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES
      }
  
@@ -134,7 +169,7 @@ index 68a47982a..ca732a2c3 100644
      ) {
          self.join_bg_worker();
          if !matches!(self.phase, LazyPhase::Collecting) {
-@@ -4131,6 +4210,18 @@ impl LazyRedShare {
+@@ -4131,6 +4238,18 @@ impl LazyRedShare {
          }
          kept_stretches.retain(|st| !st.checks.is_empty());
  
@@ -153,7 +188,7 @@ index 68a47982a..ca732a2c3 100644
          if kept_stretches.is_empty() {
              if max_uncertified == 0 {
                  self.apply_local_exact_results(rules, red_cohorts, gate);
-@@ -4194,7 +4285,14 @@ impl LazyRedShare {
+@@ -4194,7 +4313,14 @@ impl LazyRedShare {
          bands: &Bands,
      ) {
          self.join_bg_worker();
@@ -169,7 +204,7 @@ index 68a47982a..ca732a2c3 100644
          if matches!(self.phase, LazyPhase::Settled | LazyPhase::Failed) {
              self.in_memory_l2 = None;
              return;
-@@ -4211,12 +4309,10 @@ impl LazyRedShare {
+@@ -4211,12 +4337,10 @@ impl LazyRedShare {
          if pictures.is_empty() {
              return;
          }
@@ -183,10 +218,61 @@ index 68a47982a..ca732a2c3 100644
          if let LazyPhase::Level1 {
              stretches,
              max_uncertified,
-@@ -11520,6 +11616,11 @@ impl Level2Runner {
+@@ -4332,7 +4456,7 @@ impl LazyRedShare {
+                     return;
+                 }
+                 if runner.next_expected <= max_f
+-                    && runner.next_expected >= oldest_num
++                    && runner.can_follow_from(oldest_num)
+                     && max_f <= newest_num
+                 {
+                     let start = runner.next_expected;
+@@ -4417,7 +4541,7 @@ impl LazyRedShare {
+     {
+         self.join_bg_worker();
+         self.ensure_planned(rules, red_cohorts, gate);
+-        self.in_memory_l2 = None;
++        self.end_exact_in_memory();
+         if matches!(self.phase, LazyPhase::Settled) {
+             return true;
+         }
+@@ -4505,6 +4629,9 @@ impl LazyRedShare {
+ 
+         if let LazyPhase::Level2 { max_frame, .. } = &self.phase {
+             let max_f = *max_frame;
++            if self.settled_in_memory(max_f, rules, red_cohorts, gate) {
++                return true;
++            }
+             let mut runner = Level2Runner::new(
+                 max_f,
+                 self.frame_size,
+@@ -4624,6 +4751,7 @@ impl LazyRedShare {
+         gate: Gate,
+         bands: &Bands,
+     ) {
++        self.end_exact_in_memory();
+         match &mut self.phase {
+             LazyPhase::Level1 {
+                 stretches,
+@@ -4693,6 +4821,9 @@ impl LazyRedShare {
+                             max_frame: max_u,
+                             seq_runner: None,
+                         };
++                        if self.settled_in_memory(max_u, rules, red_cohorts, gate) {
++                            return;
++                        }
+                     }
+                 }
+                 if matches!(self.phase, LazyPhase::Settled) {
+@@ -11520,6 +11651,16 @@ impl Level2Runner {
          }
      }
  
++    /// Whether the next frame can follow, with `oldest` the oldest frame in memory.
++    fn can_follow_from(&self, oldest: FrameNumber) -> bool {
++        self.next_expected >= oldest && !self.band_states.is_empty()
++    }
++
 +    /// Gives back what is kept for each pixel. Only the results are left, and no frame can follow.
 +    fn release_pixels(&mut self) {
 +        self.band_states = Vec::new();
@@ -195,7 +281,18 @@ index 68a47982a..ca732a2c3 100644
      #[expect(
          clippy::too_many_lines,
          reason = "runs band-parallel OfcomTable RedShare8 detection and advances deferred Cohorts"
-@@ -11824,6 +11925,7 @@ fn build_changed_mask_band(
+@@ -11534,6 +11675,10 @@ impl Level2Runner {
+         bands: &Bands,
+     ) {
+         debug_assert_eq!(number, self.next_expected);
++        debug_assert!(
++            !self.band_states.is_empty(),
++            "no frame can follow a release"
++        );
+         self.next_expected += 1;
+         let table_256 = &self.table_256;
+         let max_gb = red::compute_max_gb_for_red(table_256);
+@@ -11824,6 +11969,7 @@ fn build_changed_mask_band(
  mod tests {
      use super::super::parallel::ParallelAnalyzer;
      use super::super::{Analysis, Analyzer, Offered, Verdict};
@@ -203,7 +300,7 @@ index 68a47982a..ca732a2c3 100644
      use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
      use crate::flash::red::ShareStates;
      use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
-@@ -12235,13 +12337,13 @@ mod tests {
+@@ -12235,13 +12381,13 @@ mod tests {
          // - SampledRed emits 0 (66 ms step is < 1/5 chromaticity distance!),
          // - ONLY OfcomTable RedShare8 detects the gradual transitions!
          //
@@ -222,7 +319,7 @@ index 68a47982a..ca732a2c3 100644
              } else {
                  200
              };
-@@ -12274,9 +12376,9 @@ mod tests {
+@@ -12274,9 +12420,9 @@ mod tests {
          // OfcomTable RedShare8 emits count = 7 -> synchronized_red = true FAILURE!).
          let fast_ramp: &[u8] = &[200, 160, 120, 10, 120, 160];
          let mut frames_fail = Vec::new();
@@ -235,7 +332,7 @@ index 68a47982a..ca732a2c3 100644
              } else {
                  200
              };
-@@ -13160,22 +13262,25 @@ mod tests {
+@@ -13160,22 +13306,25 @@ mod tests {
  
      #[test]
      fn persistent_online_level1_certifier_matches_eager_across_multiple_batches() {
@@ -267,7 +364,7 @@ index 68a47982a..ca732a2c3 100644
                      if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
                      } else {
-@@ -13234,8 +13339,8 @@ mod tests {
+@@ -13234,8 +13383,8 @@ mod tests {
                  lazy.stats.l1_stretches
              );
              assert!(
@@ -278,7 +375,7 @@ index 68a47982a..ca732a2c3 100644
                  lazy.stats.l1_push_f,
                  lazy.stats.l1_stretches
              );
-@@ -16163,9 +16268,11 @@ mod tests {
+@@ -16163,9 +16312,11 @@ mod tests {
              [245, 130, 130], // hold pink
              [10, 10, 240],   // blue
          ];
@@ -292,7 +389,7 @@ index 68a47982a..ca732a2c3 100644
                      // Multi-batch continuous alternating pink/red on top 40% (>25% whole-frame).
                      let color = if (pts / 2) % 2 == 0 {
                          [245, 5, 5]
-@@ -16181,13 +16288,13 @@ mod tests {
+@@ -16181,13 +16332,13 @@ mod tests {
                              if r < 160 { color } else { [60, 80, 100] }
                          },
                      )
@@ -309,7 +406,7 @@ index 68a47982a..ca732a2c3 100644
                      make_rgb_frame(w, h, pts, 25, |r, c| {
                          if (80..280).contains(&r) && (120..320).contains(&c) {
                              color
-@@ -16336,6 +16443,189 @@ mod tests {
+@@ -16336,6 +16487,240 @@ mod tests {
          assert_eq!(got_bg, expected);
      }
  
@@ -337,21 +434,24 @@ index 68a47982a..ca732a2c3 100644
 +        proved: u64,
 +        /// Whether the proof has more to read from the file.
 +        proof_needs_the_file: bool,
-+        /// Whether anything has to be read from the file again.
-+        needs_the_file: bool,
-+        /// How many stretches were proved in the background.
-+        in_background: u64,
++        /// The first and last position of every part that was read from the file again, in order.
++        read_again: Vec<(u64, u64)>,
++        /// The frames that the exact measurement read in memory.
++        measured: u64,
 +        /// Whether the exact measurement still kept something for each pixel after the last frame.
 +        kept_pixels: bool,
 +    }
 +
-+    /// Analyses `frames` with `keep` of them kept in memory.
++    /// Analyses `frames` with `keep` of them kept in memory. Where frames have to be read again,
++    /// `readers` do that at once.
 +    fn check_red(
 +        rules: &[RuleSet],
 +        frames: &[Frame],
 +        keep: usize,
 +        threads: usize,
++        readers: usize,
 +    ) -> (RedCheck, Analysis) {
++        let frame_at = |position: u64| &frames[usize::try_from(position).expect("position")];
 +        let mut par = ParallelAnalyzer::new(
 +            rules,
 +            ViewingCondition::Default,
@@ -380,23 +480,40 @@ index 68a47982a..ca732a2c3 100644
 +        };
 +        par.replay_recent(None, |_, _| {});
 +        let mut stretches = par.replay_stretches(None);
-+        let check = {
++        let mut check = {
 +            let lazy = par.primary_mut().lazy_red_share.as_deref();
 +            let lazy = lazy.expect("the red check is deferred");
 +            RedCheck {
 +                proved: lazy.stats.l1_push_f,
 +                proof_needs_the_file: matches!(lazy.phase, LazyPhase::Level1 { .. }),
-+                needs_the_file: !stretches.is_empty(),
-+                in_background: lazy.stats.bg_stretches,
++                read_again: Vec::new(),
++                measured: lazy.stats.sl2_f,
 +                kept_pixels,
 +            }
 +        };
-+        while !stretches.is_empty() {
-+            for (first, last) in stretches {
-+                for pos in first..=last {
-+                    par.replay(pos, &frames[usize::try_from(pos).expect("position")]);
++        let by_the_readers = std::sync::Mutex::new(Vec::new());
++        let read_at_once = par.replay_parallel(
++            None,
++            readers,
++            || (),
++            |(), first, last, _, need, emit| {
++                by_the_readers.lock().expect("reads").push((first, last));
++                for position in first..=last {
++                    let frame = need(position).then(|| frame_at(position).clone());
++                    if !emit(position, frame) {
++                        break;
++                    }
++                }
++            },
++        );
++        check.read_again = by_the_readers.into_inner().expect("reads");
++        while !read_at_once && !stretches.is_empty() {
++            for &(first, last) in &stretches {
++                for position in first..=last {
++                    par.replay(position, frame_at(position));
 +                }
 +            }
++            check.read_again.append(&mut stretches);
 +            stretches = par.retry_stretches();
 +        }
 +        let got = par.finish(None).expect("finish").expect("resolved");
@@ -415,7 +532,7 @@ index 68a47982a..ca732a2c3 100644
 +            let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
 +            for (keep, threads) in [(0, 4), (0, 8), (120, 4), (120, 8), (256, 4)] {
 +                let (check, got) =
-+                    check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads);
++                    check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads, 1);
 +                let case = format!("{name}, {keep} frames kept, {threads} threads");
 +                assert_eq!(check.proved, 0, "{case}");
 +                assert!(!check.proof_needs_the_file, "{case}");
@@ -450,7 +567,7 @@ index 68a47982a..ca732a2c3 100644
 +        let frames = red_flicker(420, 396, 420);
 +        let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
 +        for (keep, threads) in [(0, 4), (120, 4), (120, 8)] {
-+            let (check, got) = check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads);
++            let (check, got) = check_red(&[OFCOM_ANNEX_1, ISO_9241_391], &frames, keep, threads, 1);
 +            let case = format!("{keep} frames kept, {threads} threads");
 +            assert!(check.proved > 0 || check.proof_needs_the_file, "{case}");
 +            assert_eq!(got, expected, "{case}");
@@ -458,8 +575,8 @@ index 68a47982a..ca732a2c3 100644
 +    }
 +
 +    /// The exact measurement of the first second has ended long before the red and pink begins, and
-+    /// can't go on from memory. The proof can still settle that part in the background, without the
-+    /// file, and nothing more is kept for the first second than its results.
++    /// can't go on from memory. The proof can still settle that part without the file, and nothing
++    /// more is kept for the first second than its results.
 +    #[test]
 +    fn red_after_an_early_flicker_is_proved_in_memory() {
 +        let calm = [60, 80, 100];
@@ -483,15 +600,46 @@ index 68a47982a..ca732a2c3 100644
 +        let rules = [OFCOM_ANNEX_1, ISO_9241_391];
 +        let expected = run_eager(&rules, &frames);
 +        for (keep, threads) in [(60, 4), (90, 4), (60, 8), (90, 8)] {
-+            let (check, got) = check_red(&rules, &frames, keep, threads);
++            let (check, got) = check_red(&rules, &frames, keep, threads, 1);
 +            let case = format!("{keep} frames kept, {threads} threads");
 +            assert!(check.proved > 0, "{case}");
-+            assert!(!check.needs_the_file, "{case}: the file is read again");
-+            assert!(
-+                check.in_background > 0,
-+                "{case}: the proof held up the analysis"
-+            );
++            assert_eq!(check.read_again, [], "{case}");
 +            assert!(!check.kept_pixels, "{case}: memory kept for nothing");
++            assert_eq!(got, expected, "{case}");
++        }
++    }
++
++    /// The red and pink at the start is measured in memory. Too few frames are kept to prove the
++    /// red and pink near the end there, so that part is read again. Once it is proved, the
++    /// measurement of the start still stands, and the start isn't read again.
++    #[test]
++    fn a_later_proof_from_the_file_does_not_read_the_start_again() {
++        let calm = [60, 80, 100];
++        let frames: Vec<Frame> = (0..840_i64)
++            .map(|t| {
++                let colour = match t {
++                    0..14 | 800..814 if t / 2 % 2 == 0 => [245, 5, 5],
++                    0..14 | 800..814 => [245, 130, 130],
++                    _ => calm,
++                };
++                make_rgb_frame(
++                    128,
++                    64,
++                    t,
++                    30,
++                    |row, _| if row < 26 { colour } else { calm },
++                )
++            })
++            .collect();
++        let rules = [OFCOM_ANNEX_1, ISO_9241_391];
++        let expected = run_eager(&rules, &frames);
++        for (threads, readers) in [(4, 1), (8, 1), (8, 2)] {
++            let (check, got) = check_red(&rules, &frames, 20, threads, readers);
++            let case = format!("{threads} threads, {readers} readers");
++            assert!(check.measured > 0, "{case}");
++            assert!(check.proof_needs_the_file, "{case}");
++            let first = check.read_again.iter().map(|&(first, _)| first).min();
++            assert!(first > Some(700), "{case}: {:?}", check.read_again);
 +            assert_eq!(got, expected, "{case}");
 +        }
 +    }
