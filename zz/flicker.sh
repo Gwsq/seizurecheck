@@ -2,10 +2,14 @@
 # flicker.sh times|cg PROGRAM : the clip of #1071 in the single and the parallel pass, on the runner itself.
 P=$(realpath $2); O=$(realpath $(dirname $2)); cd $O; sudo apt-get update >/dev/null; sudo apt-get install -y ffmpeg valgrind time linux-tools-generic linux-tools-common >/dev/null 2>&1; nproc; free -m | sed -n 2p
 clip() { ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=30:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $1 red$1.mkv; }
-[[ $1 = reach* ]] || { clip 12; clip 45; clip 90; }; $P --version
+[[ $1 = reach* || $1 = again ]] || { clip 12; clip 45; clip 90; }; $P --version
 run() { local n=$1 f=$2 t=$3 m=$4; shift 4; env ZZ=1 "$@" /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads $t --memory $m --no-html --json $n.json red$f.mkv > $n.out 2> $n.err; echo "RUN $n exit $? $(tail -1 $n.err) json $(sha256sum < $n.json | cut -c1-12)"; }
 tell() { grep -E '^ZZ (red|span red|mark (first|replay|end)|span (one|group|frames))' $1.err | sort -u; }
-if [ $1 = reachclips ] || [ $1 = reachtos ]; then
+if [ $1 = again ]; then
+  for fps in 24 30; do ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=$fps:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v 45 redat$fps.mkv; done
+  for r in 1 2; do for f in 24 30; do run single-$f-$r at$f 4 3300MB; run parallel-$f-$r at$f 4 14000MB; run nogroups-$f-$r at$f 4 14000MB ZZ_NOGROUPS=1; run eager-$f-$r at$f 4 14000MB ZZ_EAGER=1; done; done
+  for f in 24 30; do for v in single parallel nogroups eager; do echo "== $v $f"; grep -E '^ZZ (mark|span)' $v-$f-1.err; done; echo "== course $f"; grep -E '^ZZ (frame|group)' parallel-$f-1.err; done
+elif [ $1 = reachclips ] || [ $1 = reachtos ]; then
   for f in $SEIZURECHECK_FOOTAGE/*; do b=$(basename $f); case $1-$b in reachclips-tears_of_steel*) continue;; reachtos-tears*) ;; reachtos-*) continue;; esac
     ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,nb_frames -of csv=p=0 "$f" > /dev/null 2>&1 || continue
     env ZZ=1 /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads 4 --memory 14000MB --no-html --json "$b.json" "$f" > "$b.out" 2> "$b.err"; echo "CLIP $b exit $? $(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,nb_frames -of csv=p=0 "$f" | tr '\n' ' ') $(tail -1 "$b.err")"; tell "$b"; done

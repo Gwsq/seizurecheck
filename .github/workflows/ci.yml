@@ -15,9 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: reach, what: program-reachclips, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
-          - {issue: reach, what: program-reachtos, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
-          - {issue: reach, what: program-reachdrawn, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
+          - {issue: base1084, what: program-again, ref: edff087438303ebff0bc07899795141e0825e05d}
+          - {issue: new1084, what: program-again, ref: 3044cd8bb0d318142d5756b03e33580d6655043e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
