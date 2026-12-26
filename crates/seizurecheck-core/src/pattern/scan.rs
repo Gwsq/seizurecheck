@@ -12663,14 +12663,6 @@ impl Staging {
         }
         self.witness_scratch = None;
     }
-
-    /// Releases cold fallback buffers plus motion-track and witness luminance scratch that Pass-1
-    /// bounds evaluation only touches on rare fallback frames.
-    pub(crate) fn trim_pass1_cold(&mut self) {
-        self.trim_cold();
-        self.tracks = super::motion::SpareTracks::default();
-        self.witness_lum = Vec::new();
-    }
 }
 
 /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
@@ -18453,16 +18445,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn staging_trim_pass1_cold_releases_fallback_and_witness_buffers() {
+    fn staging_trim_cold_releases_fallback_buffers() {
         let mut staging = super::Staging::default();
         staging.samples = vec![super::ChainSample::default(); 256];
         staging.dot_rows = vec![0_u32; 100_000];
-        staging.witness_lum = vec![0_u32; 4_096];
 
-        staging.trim_pass1_cold();
+        staging.trim_cold();
         assert_eq!(staging.samples.capacity(), 0);
         assert_eq!(staging.dot_rows.capacity(), 0);
-        assert_eq!(staging.witness_lum.capacity(), 0);
         assert!(staging.chains.is_none());
         assert!(staging.witness_scratch.is_none());
     }

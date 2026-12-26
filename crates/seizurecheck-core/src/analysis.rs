@@ -842,8 +842,6 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
-        self.pattern_staging.trim_pass1_cold();
-        staging_aux.trim_pass1_cold();
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {
@@ -1585,8 +1583,6 @@ fn apply_prescanned_pattern_parts(
         });
         ledger.hold(number, reported, result);
     }
-    pattern_staging.trim_pass1_cold();
-    staging_aux.trim_pass1_cold();
     if let Some(idx) = aux_owner
         && let Some(det) = patterns[idx].detector.as_mut()
     {

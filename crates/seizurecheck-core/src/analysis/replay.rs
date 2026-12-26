@@ -5912,7 +5912,7 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = (self.photometries.len().max(1) * 8).min(total_threads);
+        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
@@ -7045,7 +7045,7 @@ impl Analyzer {
                     }
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
-                    threads.clamp(4, 8)
+                    threads.clamp(4, 6)
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();

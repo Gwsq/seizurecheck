@@ -2682,19 +2682,32 @@ impl PatternDetector {
                             }
                         }
                     }
+                    let n_chunks = to_scan.len().min(MAX_BOUND_SCRATCHES);
+                    let mut chunks: Vec<Vec<_>> = (0..n_chunks).map(|_| Vec::new()).collect();
+                    for (idx, item) in to_scan.into_iter().enumerate() {
+                        chunks[idx % n_chunks].push(item);
+                    }
                     let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
-                    let out = par_bands.run(to_scan, |item| {
-                        let checked_out = pool_mtx
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .pop()
-                            .unwrap_or_default();
-                        let mut guard = ScratchGuard {
-                            pool: &pool_mtx,
-                            scratch: Some(checked_out),
-                        };
-                        scan_one(guard.scratch.as_mut().expect("checked out"), item)
-                    });
+                    let out: Vec<ScannedPresence> = par_bands
+                        .run(chunks, |chunk| {
+                            let checked_out = pool_mtx
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .pop()
+                                .unwrap_or_default();
+                            let mut guard = ScratchGuard {
+                                pool: &pool_mtx,
+                                scratch: Some(checked_out),
+                            };
+                            let scratch = guard.scratch.as_mut().expect("checked out");
+                            chunk
+                                .into_iter()
+                                .map(|item| scan_one(scratch, item))
+                                .collect::<Vec<_>>()
+                        })
+                        .into_iter()
+                        .flatten()
+                        .collect();
                     *scratch_pool = pool_mtx
                         .into_inner()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
