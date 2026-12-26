@@ -15,6 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {issue: diag-parent, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: diag-first, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: diag-new, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
           - {issue: diag-half, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
