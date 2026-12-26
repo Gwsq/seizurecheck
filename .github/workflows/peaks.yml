@@ -1,28 +1,44 @@
-# Experiment: the peak memory of film_speed at the steps of a branch. Never merged.
-name: Peaks of film_speed
+# Experiment: what film_speed holds at its peak, and the peak of the program on a real clip. Never merged.
+name: Where the peak comes from
 on:
   push:
-    branches: [exp/film-speed-peaks]
+    branches: [exp/film-speed-where]
 permissions:
   contents: read
+  actions: read
 jobs:
-  peaks:
-    name: ${{ matrix.part.name }}
+  where:
+    name: heap ${{ matrix.commit }}
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - { name: A, commits: 1e982d897 8154e494 3f66dbf91 a885c055d b73cbb0de }
-          - { name: B, commits: 2a8024566 2fc7fddb1 24f83d4ae 439af02c4 5f4d939a8 }
-          - { name: C, commits: 3b429c22b 6075d8f34 591102bbe ce18e9f2c 66809b4e5 }
-          - { name: D, commits: 7d77155f0 4d4df705 ab5ba763b b870b9ce4 50b3f8de }
-          - { name: E, commits: e5c10c806 1f4c8122c edff08743 e01c7ff4a 4da033500 }
-          - { name: F, commits: 4ad9ab02 49816403b 71da8690e ba27a79d4 9e96adfe }
-          - { name: G, commits: b804bf4fc 8b1f6a63a fca747eb 1e982d897 }
+        commit: [1e982d897, 24f83d4ae, 439af02c4, fca747eb]
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: gate/peaks.sh ${{ matrix.part.commits }}
+      - run: gate/where.sh ${{ matrix.commit }}
+  clip:
+    name: clip ${{ matrix.clip.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        clip:
+          - { name: flash, start: 44 }
+          - { name: busy, start: 650 }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p dl/a-070 && cd dl/a-070
+          gh release download v0.7.0 -R martinfrancois/seizurecheck -p '*x86_64-unknown-linux-musl.tar.gz'
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: film-program-musl, run-id: '51957255675', github-token: '${{ github.token }}', path: dl/d-r11 }
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time jq
+      - run: gate/clip.sh ${{ matrix.clip.start }} ${{ matrix.clip.name }}
