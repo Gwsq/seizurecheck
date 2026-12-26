@@ -58,9 +58,11 @@ pub struct CheckOptions {
     pub memory: Option<u64>,
     /// Whether the still frames and the marked pictures of an HTML report are kept. Without them
     /// the check is faster where failures would need a second pass over the file, and
-    /// [`Checked::html`] gives a report without pictures. The pictures wait in an unnamed
-    /// temporary file until the [`Checked`] and its [`HtmlWriter`]s are dropped. They wait in memory
-    /// when there are few of them, no folder takes the file, or the disk has no room.
+    /// [`Checked::html`] gives a report without pictures. The still frames wait in an
+    /// unnamed temporary file until the [`Checked`] and its [`HtmlWriter`]s are dropped. They wait in
+    /// memory when there are few of them, no folder takes the file, or the disk has no room. When the
+    /// memory has no room either, the report has no still frames. The marked pictures always wait in
+    /// memory.
     pub pictures: bool,
     /// Whether the report shows where in the picture each rule set found flashing. Without the maps
     /// the check needs a little less time and memory. They change no verdict.
