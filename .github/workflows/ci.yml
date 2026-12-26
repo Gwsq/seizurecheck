@@ -15,10 +15,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: diag-parent, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: diag-first, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: diag-new, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
-          - {issue: diag-half, what: diag, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: f-early, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: f-guard, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: f-pixels, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: f-front, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: f-rule, what: red-share, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: lint, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: core-lib, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: agreement, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: flash, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: program-pairsmall, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: program-pairtos, ref: fca747eb38944c0b5a4960127200b830795dcb77}
+          - {issue: round3, what: program-pairlarge, ref: fca747eb38944c0b5a4960127200b830795dcb77}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
