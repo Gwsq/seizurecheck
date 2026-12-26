@@ -54,7 +54,10 @@ jobs:
       fail-fast: false
       matrix:
         what: [trace, time, count]
-        clip: [plain, flash, cuts24, red24, red30]
+        clip: [plain, flash, cuts24, red24, red30, bbb30, bbb30flash]
+        exclude:
+          - {what: count, clip: bbb30}
+          - {what: count, clip: bbb30flash}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
