@@ -1316,7 +1316,7 @@ What the code has of this today, and where it differs:
   pairs of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)),
   and one of ITU-R or Ofcom 4 bytes per pixel once a pixel goes over the limit
   ([ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)).
-  The totals and the measured figures below come from builds before ADR 0449, before ADR 0680 and before
+  The totals and the measured figures below come from builds before ADR 0165, ADR 0449 and ADR 0680, and before
   [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md),
   which keeps one frame more: 6 bytes per pixel for the code values and 5 per photometric model.
 - While a count is one below its cap or at it, a tally counts on past the rings, for the bands of rows
