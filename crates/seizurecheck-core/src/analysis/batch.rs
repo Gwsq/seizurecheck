@@ -4342,8 +4342,11 @@ mod tests {
                     .collect();
                 let expected = one_at_a_time(&OFCOM_ANNEX_1, &frames);
                 assert_eq!(expected.results[0].verdict, Verdict::Fail);
-                let analyzed = replayed(ofcom_batches(&frames), &frames);
-                assert_eq!(analyzed, Some(expected), "flashes from frame {from} on");
+                let mut analyzer = ofcom_batches(&frames);
+                let batched = analyzer.primary_mut().frames_in_batches;
+                assert!(batched >= 70, "{batched} frames in batches");
+                let found = replayed(analyzer, &frames);
+                assert_eq!(found, Some(expected), "flashes from frame {from} on");
             }
         }
     }
