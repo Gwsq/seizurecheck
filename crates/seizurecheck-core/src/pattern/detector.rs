@@ -184,14 +184,29 @@ impl ReplayBatchWorkerScratch {
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
 /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
 /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct MapBufferPool {
     full: std::sync::Mutex<Vec<(Vec<MapPixel>, [u64; 2])>>,
     compact: std::sync::Mutex<Vec<Vec<MapPixel>>>,
+    max_pooled: usize,
+}
+
+impl Default for MapBufferPool {
+    fn default() -> Self {
+        Self::with_cap(Self::MAX_POOLED)
+    }
 }
 
 impl MapBufferPool {
     const MAX_POOLED: usize = 8;
+
+    pub(crate) fn with_cap(max_pooled: usize) -> Self {
+        Self {
+            full: std::sync::Mutex::new(Vec::new()),
+            compact: std::sync::Mutex::new(Vec::new()),
+            max_pooled: max_pooled.min(Self::MAX_POOLED),
+        }
+    }
 
     pub(crate) fn take_full(&self, len: usize) -> (Vec<MapPixel>, [u64; 2]) {
         let maybe = self
@@ -215,7 +230,7 @@ impl MapBufferPool {
             .full
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_POOLED {
+        if guard.len() < self.max_pooled {
             guard.push((buf, dirty));
         }
     }
@@ -236,7 +251,7 @@ impl MapBufferPool {
             .compact
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_POOLED {
+        if guard.len() < self.max_pooled {
             guard.push(buf);
         }
     }

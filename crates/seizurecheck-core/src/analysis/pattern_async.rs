@@ -1135,7 +1135,7 @@ impl AsyncPatternBounds {
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
-                .min((threads / 3).clamp(2, 4))
+                .min((threads / 6).clamp(1, 2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
@@ -1143,9 +1143,9 @@ impl AsyncPatternBounds {
         // exceeding L3-friendly burst limits on large machines.
         let flush_max_burst = threads
             .saturating_sub(max_concurrent + 1)
-            .min(4)
+            .min(2)
             .max(max_burst);
-        let max_in_flight = (max_concurrent * 4).clamp(24, 32);
+        let max_in_flight = (max_concurrent * 3).clamp(16, 24);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1934,7 +1934,7 @@ mod tests {
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((24..=32).contains(&pool.max_in_flight));
+        assert!((16..=24).contains(&pool.max_in_flight));
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);

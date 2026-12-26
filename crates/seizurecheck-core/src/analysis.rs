@@ -579,6 +579,9 @@ impl Analyzer {
         if self.patterns.is_empty() {
             return;
         }
+        // Pass-1 bound application runs sequentially on the analyzer thread, so pooling 2
+        // full-frame maps suffices without retaining 8 x 16.6 MiB idle maps through Pass 1.
+        self.map_pool = Arc::new(MapBufferPool::with_cap(2));
         for stage in &mut self.patterns {
             if let Some(det) = stage.detector.as_mut() {
                 det.set_bound_map_pool(Arc::clone(&self.map_pool));

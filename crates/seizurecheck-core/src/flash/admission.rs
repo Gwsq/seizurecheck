@@ -48,10 +48,6 @@ static P1B_SYNC_SCRATCH_POOL: std::sync::Mutex<Vec<Scratch>> = std::sync::Mutex:
 
 const P1B_SYNC_SCRATCH_POOL_CAP: usize = 8;
 
-/// Maximum number of pooled `SynchronyGate` scratches that keep full-frame `Integral`/`Cover`
-/// fallback planes warm; remaining slots retain only lightweight `tile_counts_u16`/`tile_cover`.
-const P1B_SYNC_SCRATCH_FULL_CAP: usize = 2;
-
 /// Drains cached `SynchronyGate` worker [`Scratch`] buffers so Replay does not inherit
 /// dead Pass-1 RSS.
 pub(crate) fn drain_sync_scratch_pool() {
@@ -86,17 +82,12 @@ impl PooledSyncScratch {
 impl Drop for PooledSyncScratch {
     fn drop(&mut self) {
         if !std::thread::panicking()
-            && let Some(mut val) = self.0.take()
+            && let Some(val) = self.0.take()
         {
             let mut guard = P1B_SYNC_SCRATCH_POOL
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.len() < P1B_SYNC_SCRATCH_POOL_CAP {
-                if guard.len() >= P1B_SYNC_SCRATCH_FULL_CAP {
-                    val.set = Integral::default();
-                    val.other_set = Integral::default();
-                    val.cover = Cover::default();
-                }
                 guard.push(val);
             }
         }
