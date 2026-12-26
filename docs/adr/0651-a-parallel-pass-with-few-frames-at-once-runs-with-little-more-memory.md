@@ -82,7 +82,10 @@ after the other. On more than 7 threads, where stretches are read side by side, 
 * Bad, because one clip that was drawn for a test gets about twice as slow: red that flickers over the
   whole frame at 30 frames per second takes 33 seconds in place of 15 on four threads. The full parallel
   pass takes as long, so this isn't new, but it now also happens with less memory.
-  [Issue 1071](https://github.com/martinfrancois/seizurecheck/issues/1071) has it.
+  [ADR 0609](0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md) has since made both passes
+  faster there. What is left has another cause, see
+  [issue 1084](https://github.com/martinfrancois/seizurecheck/issues/1084) and
+  [issue 1106](https://github.com/martinfrancois/seizurecheck/issues/1106).
 * Bad, because the stripes under ISO 9241-391 alone take about a tenth longer at 1920 by 1080 on 8 threads
   and a little longer on 24.
 * Bad, because a ProRes file with enough memory for the small pass, but not for the pictures of several
