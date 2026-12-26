@@ -132,8 +132,9 @@ pub(crate) struct Levels {
     any_peer_diverge: bool,
     /// Where the stripes came from that moved too far for a match at two samples.
     pub(super) moved: StripeMemo<Option<Moved>>,
-    /// Whether a stripe near one of the band keeps a darker level, or a brighter one.
-    pub(super) kept: [StripeMemo<bool>; 2],
+    /// How many stripes from one of the band the nearest one is that keeps a darker level, or a
+    /// brighter one.
+    pub(super) kept: [StripeMemo<Option<u32>>; 2],
 }
 
 impl Levels {

@@ -469,21 +469,20 @@ const SHIFTED_SAMPLES: isize = 7;
 /// for a pixel does not grow with the width of its stripe.
 const COMPARED_SAMPLES: isize = 8;
 
-/// How many stripes of a pixel's polarity are looked at on each side for the level it had before.
-/// A steady pattern that moves about a period a frame shows a pixel's path another stripe in every
-/// frame, so a level that goes one way and back within 0.5 s at 60 frames a second has its two
-/// steps at most 15 stripes apart.
-const STRIPES_IN_VIEW: usize = 15;
+/// How many stripes of a pixel's polarity are looked at on each side, for each frame since the
+/// last step, to find the level the pixel had before. A steady pattern that moves about three
+/// periods a frame shows a pixel's path every third stripe, so the stripe that gave the last step
+/// lies that far away.
+const STRIPES_A_FRAME: u32 = 3;
 
 /// The pixel of the frame before whose track a pixel takes over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Source {
     pixel: usize,
-    /// The stripe is a [`Moved`] one, so stripes of steady levels that move past could have given
-    /// the levels followed.
+    /// The stripe is a [`Moved`] one that
+    /// `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md` would not follow, so stripes of
+    /// steady levels that move past could have given the levels followed.
     may_be_another: bool,
-    /// See [`Moved::equal_and_even`].
-    equal_and_even: bool,
 }
 
 impl Source {
@@ -492,7 +491,6 @@ impl Source {
         Self {
             pixel,
             may_be_another: false,
-            equal_and_even: false,
         }
     }
 }
@@ -504,12 +502,9 @@ pub(super) struct Moved {
     /// How far the first and the last sample lay before or after those of now, in samples.
     first: isize,
     last: isize,
-    /// The next stripe on each side has exactly the level of this one, and all of them are as wide
-    /// as the gaps between them and as in the frame before. A step in this very frame then counts,
-    /// as in `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`. With other widths it would
-    /// fail steady pans that pass, see
-    /// `docs/adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md`.
-    equal_and_even: bool,
+    /// The stripe moved by less than half its width, kept its width, and is as wide as the gaps
+    /// beside it and the next stripes, whose mean levels are exactly its own.
+    even: bool,
 }
 
 /// The first and the last sample of a stripe, in samples along the line from the pixel followed.
@@ -643,21 +638,22 @@ fn carried_from(
 
     let own = ends(map, 0)?;
     let key = stripe_key(map, at, own)?;
-    let Moved {
-        first,
-        last,
-        equal_and_even,
-    } = moved.of(key, place, || moved_from(planes, before, map, at, own))?;
+    let Moved { first, last, even } =
+        moved.of(key, place, || moved_from(planes, before, map, at, own))?;
     let distance = u64::try_from(first.unsigned_abs()).expect("a distance along a line");
     if 2 * distance * DIRECTIONS[map.primary()].step() >= period {
         return None;
     }
     // A stripe that was one sample narrower has its last one for the last pixel of now.
     let pixel = at(first.min(own.1 + last))?;
+    // What ADR 0455 asks of this sample: the exact luminance at both ends and one pair either way.
+    let pair = 2 * (own.1 - own.0 + 1);
+    let here = planes.luminance[at(0)?];
+    let same = |shift| at(shift).is_some_and(|other| planes.luminance[other] == here);
+    let known = even && [own.0, own.1, -pair, pair].into_iter().all(same);
     (comparable(before[pixel], map) && before[pixel].light() == map.light()).then_some(Source {
         pixel,
-        may_be_another: true,
-        equal_and_even,
+        may_be_another: !known,
     })
 }
 
@@ -687,19 +683,21 @@ fn moved_from(
     let then = shifted_from(before, map, at, own)?;
     let here = compared_level(planes.luminance, at, own)?;
     let width = own.1 - own.0 + 1;
-    let mut equal_and_even = then.1 - then.0 + 1 == width;
+    let shift = then.0 - own.0;
+    let mut even = shift == then.1 - own.1 && 2 * shift.abs() < width;
     for after in [false, true] {
         let next = next_alike(planes.now, map, at, own, after)?;
         let level = compared_level(planes.luminance, at, next)?;
         if !level_with(planes.critical, here, level) {
             return None;
         }
-        equal_and_even &= level == here && (next.0 - own.0).abs() == 2 * width;
+        let pair = if after { 2 * width } else { -2 * width };
+        even &= level == here && next == (own.0 + pair, own.1 + pair);
     }
     Some(Moved {
-        first: then.0 - own.0,
+        first: shift,
         last: then.1 - own.1,
-        equal_and_even,
+        even,
     })
 }
 
@@ -735,37 +733,37 @@ fn next_alike(
     (light != map.light() && next_light == map.light()).then_some(next)
 }
 
-/// Whether a stripe near the pixel's own still has the level that the pixel's track had before:
-/// one of the same polarity that is a whole step darker than the pixel's stripe `own`, or a whole
-/// step `brighter`. The levels of steady stripes that move past stay in view like that. When
-/// the stripes pulse, they all left the earlier level.
-fn earlier_level_in_view(
+/// How many stripes away the nearest one is that still has the level the pixel's track had before,
+/// at `most` that many: one of the same polarity that is a whole step darker than the pixel's
+/// stripe `own`, or a whole step `brighter`. The levels of steady stripes that move past stay in
+/// view like that. When the stripes pulse, they all left the earlier level.
+fn nearest_earlier_level(
     planes: Planes<'_>,
     map: MapPixel,
     at: impl Fn(isize) -> Option<usize> + Copy,
     own: Ends,
     brighter: bool,
-) -> bool {
-    let Some(here) = compared_level(planes.luminance, at, own) else {
-        return false;
-    };
-    for after in [false, true] {
-        let mut from = own;
-        for _ in 0..STRIPES_IN_VIEW {
-            let Some(next) = next_alike(planes.now, map, at, from, after) else {
-                break;
-            };
-            from = next;
-            let Some(other) = compared_level(planes.luminance, at, next) else {
-                break;
+    most: u32,
+) -> Option<u32> {
+    let here = compared_level(planes.luminance, at, own)?;
+    let mut sides = [(false, Some(own)), (true, Some(own))];
+    for stripes in 1..=most {
+        for (after, from) in &mut sides {
+            *from = from.and_then(|from| next_alike(planes.now, map, at, from, *after));
+            let Some(other) = from.and_then(|next| compared_level(planes.luminance, at, next))
+            else {
+                continue;
             };
             let step = planes.critical.step_from(here.min(other));
             if (other > here) == brighter && u64::from(other.abs_diff(here)) >= step {
-                return true;
+                return Some(stripes);
             }
         }
+        if sides.iter().all(|(_, from)| from.is_none()) {
+            break;
+        }
     }
-    false
+    None
 }
 
 /// Follows the level of a pixel's stripe to `level` at frame `number`, whose window starts at
@@ -847,8 +845,7 @@ fn follow(
 }
 
 /// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level, a
-/// step back counts only when no stripe in view keeps the earlier level, or for the case of
-/// [`Moved::equal_and_even`].
+/// step back counts only when no stripe nearby keeps the earlier level.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of follow and the pixel they belong to"
@@ -858,16 +855,15 @@ fn follow_from(
     planes: Planes<'_>,
     map: MapPixel,
     place: (usize, usize),
-    source: Option<Source>,
     track: &mut Track,
     level: Option<u32>,
     in_place: bool,
-    kept: &mut [StripeMemo<bool>; 2],
+    kept: &mut [StripeMemo<Option<u32>>; 2],
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
     frames: (u32, u32),
 ) -> bool {
-    let earlier = track.level;
+    let (earlier, stepped) = (track.level, track.step());
     let may_be_another = track.may_be_another();
     let back = follow(
         track,
@@ -878,7 +874,7 @@ fn follow_from(
         any_peer_diverge,
         frames,
     );
-    if !back || !may_be_another || source.is_some_and(|source| source.equal_and_even) {
+    if !back || !may_be_another {
         return back;
     }
     let at = |shift| along_line(planes, map, place, shift);
@@ -887,9 +883,13 @@ fn follow_from(
         return true;
     };
     let brighter = earlier > track.level;
-    !kept[usize::from(brighter)].of(key, place, || {
-        earlier_level_in_view(planes, map, at, own, brighter)
-    })
+    let (number, oldest) = frames;
+    let most = STRIPES_A_FRAME * (number - oldest);
+    kept[usize::from(brighter)]
+        .of(key, place, || {
+            nearest_earlier_level(planes, map, at, own, brighter, most)
+        })
+        .is_none_or(|stripes| stripes > STRIPES_A_FRAME * (number - stepped))
 }
 
 /// A single-sample pulse represents half its repeated pair, so a narrow line contributes
@@ -1084,7 +1084,6 @@ fn count_band(
                                     planes,
                                     map,
                                     (column, row),
-                                    Some(source),
                                     track,
                                     level,
                                     in_place,
@@ -1247,7 +1246,6 @@ fn count_band(
                             planes,
                             map,
                             (column, row),
-                            source,
                             track,
                             level,
                             in_place,
@@ -1398,7 +1396,6 @@ fn count_band(
                     planes,
                     map,
                     (column, row),
-                    source,
                     track,
                     level,
                     in_place,
@@ -2694,7 +2691,6 @@ impl MotionWindow {
                                 planes,
                                 map,
                                 (column, row),
-                                source,
                                 track,
                                 level,
                                 in_place,
@@ -3710,7 +3706,6 @@ mod tests {
         let from = |may_be_another| super::Source {
             pixel: 0,
             may_be_another,
-            equal_and_even: false,
         };
         let step_to = |track: &mut Track, level, in_place, number| {
             follow(
@@ -3757,24 +3752,8 @@ mod tests {
 
     #[test]
     fn a_larger_shift_stays_below_half_a_period_and_a_sample_of_width() {
-        // Light stripes start every 20 samples and are `light` wide in the frame looked at. The
-        // frame before has them `shift` samples to the left and `then` wide.
-        let row = |light: usize, shift: usize| {
-            (0..120_usize)
-                .map(|x| {
-                    let at = (x + shift) % 20;
-                    let (lit, into, samples) = if at < light {
-                        (true, at, light)
-                    } else {
-                        (false, at - light, 20 - light)
-                    };
-                    let short = |steps: usize| u8::try_from(steps).expect("a short stripe");
-                    MapPixel::on_stripe(lit, short(into), short(samples - into - 1))
-                        .with_period(20 * 16)
-                })
-                .collect::<Vec<_>>()
-        };
-        let now = row(8, 0);
+        // The frame before has the light stripes `shift` samples to the left and `then` wide.
+        let now = stripes(8, 0);
         let luminance = vec![0; now.len()];
         for (then, shift, expected) in [
             (8, 9, true),
@@ -3784,7 +3763,7 @@ mod tests {
             (10, 3, false),
             (6, 3, false),
         ] {
-            let before = row(then, shift);
+            let before = stripes(then, shift);
             let planes = Planes {
                 before: Some(&before),
                 now: &now,
@@ -3800,6 +3779,88 @@ mod tests {
                 "{then} samples wide, moved by {shift}"
             );
         }
+    }
+
+    /// Light stripes every 20 samples of a line of 400, `light` wide, `shift` samples to the left.
+    fn stripes(light: usize, shift: usize) -> Vec<MapPixel> {
+        let short = |steps: usize| u8::try_from(steps).expect("a short stripe");
+        (0..400_usize)
+            .map(|x| {
+                let at = (x + shift) % 20;
+                let (lit, into, samples) = if at < light {
+                    (true, at, light)
+                } else {
+                    (false, at - light, 20 - light)
+                };
+                MapPixel::on_stripe(lit, short(into), short(samples - into - 1))
+                    .with_period(20 * 16)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_a_larger_shift_that_adr_0455_follows_leaves_no_note() {
+        let level = 100 * LUMINANCE_UNITS_PER_CD_M2;
+        let noted = |light, then, shift, other: Option<usize>| {
+            let (now, before) = (stripes(light, 0), stripes(then, shift));
+            let mut luminance = vec![level; now.len()];
+            if let Some(other) = other {
+                luminance[other] += 1;
+            }
+            let planes = Planes {
+                before: Some(&before),
+                now: &now,
+                last_and_gap: None,
+                luminance: &luminance,
+                width: now.len(),
+                critical: CRITICAL,
+            };
+            // The light stripe at 200, its fourth sample.
+            super::carried_from(planes, now[203], (203, 0), &mut StripeMemo::new(400))
+                .expect("a stripe followed")
+                .may_be_another
+        };
+        assert!(!noted(10, 10, 4, None));
+        // Half the width, a gap of another width and a width that changed.
+        assert!(noted(10, 10, 5, None));
+        assert!(noted(9, 9, 4, None));
+        assert!(noted(10, 9, 4, None));
+        // One unit of luminance at an end or at the same place one pair away.
+        for other in [200, 209, 183, 223] {
+            assert!(noted(10, 10, 4, Some(other)), "sample {other}");
+        }
+    }
+
+    #[test]
+    fn the_nearest_stripe_of_the_earlier_level_is_found_on_both_sides() {
+        // The light stripes lie at 100 cd/m2, but for the one that starts at sample 280 at 130 and
+        // the one at 100 at 80.
+        let now = stripes(10, 0);
+        let luminance: Vec<_> = (0..now.len())
+            .map(|x| match x / 20 {
+                14 => 130,
+                5 => 80,
+                _ => 100,
+            })
+            .map(|level| level * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let planes = Planes {
+            before: None,
+            now: &now,
+            last_and_gap: None,
+            luminance: &luminance,
+            width: now.len(),
+            critical: CRITICAL,
+        };
+        let nearest = |brighter, most| {
+            let at = |shift| super::along_line(planes, now[203], (203, 0), shift);
+            super::nearest_earlier_level(planes, now[203], at, (-3, 6), brighter, most)
+        };
+        assert_eq!(nearest(true, 30), Some(4));
+        assert_eq!(nearest(true, 4), Some(4));
+        assert_eq!(nearest(true, 3), None);
+        assert_eq!(nearest(false, 30), Some(5));
+        assert_eq!(nearest(false, 4), None);
     }
 
     #[test]

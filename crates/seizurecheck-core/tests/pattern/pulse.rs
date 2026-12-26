@@ -545,6 +545,37 @@ fn issue_1077_a_pan_over_groups_of_equal_stripes_does_not_add_up_to_a_pulse() {
 }
 
 #[test]
+fn issue_1077_a_pan_of_two_or_three_periods_a_frame_does_not_add_up_to_a_pulse() {
+    // Steady stripes with a period of 40 pixels. In the first pan groups of three equal ones differ
+    // a little from the next group, so a path can step between groups and come back in a frame
+    // whose neighbours are equal. In the second the light falls and rises again over 60 stripes,
+    // and the path skips two of three, so the earlier level lies up to 36 stripes away.
+    let grouped = |stripe: i64| [203, 197, 191, 184, 191, 197][index(stripe.div_euclid(3), 6)];
+    let shaded = |stripe: i64| {
+        let into = index(stripe, 60);
+        228 - u16::try_from(24 * into.min(60 - into) / 30).expect("a code value")
+    };
+    let pans: [(i64, i64, &dyn Fn(i64) -> u16); 2] = [(83, 20, &grouped), (123, 28, &shaded)];
+    for (pan, light, level) in pans {
+        check_pan(25, false, |frame, x| {
+            let position = i64::from(x) - pan * i64::from(frame);
+            if !(100..1_820).contains(&x) {
+                128
+            } else if position.rem_euclid(40) < light {
+                level(position.div_euclid(40))
+            } else {
+                20
+            }
+        });
+    }
+}
+
+/// Which of `count` stripes that repeat `stripe` is.
+fn index(stripe: i64, count: i64) -> usize {
+    usize::try_from(stripe.rem_euclid(count)).expect("a stripe")
+}
+
+#[test]
 fn issue_1077_a_path_that_starts_beside_the_darkest_stripe_does_not_add_up_to_a_pulse() {
     // The next stripes agree with the darkest one of the cycle alone, so the path of a pixel can
     // start there in a frame whose stripes moved by one pixel at one end and two at the other.
