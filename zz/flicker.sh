@@ -2,11 +2,24 @@
 # flicker.sh times|cg PROGRAM : the clip of #1071 in the single and the parallel pass, on the runner itself.
 P=$(realpath $2); O=$(realpath $(dirname $2)); cd $O; sudo apt-get update >/dev/null; sudo apt-get install -y ffmpeg valgrind time linux-tools-generic linux-tools-common >/dev/null 2>&1; nproc; free -m | sed -n 2p
 clip() { ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=30:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $1 red$1.mkv; }
-[[ $1 = reach* || $1 = again || $1 = direct* ]] || { clip 12; clip 45; clip 90; }; $P --version
+[[ $1 = reach* || $1 = again || $1 = direct* || $1 = pair* ]] || { clip 12; clip 45; clip 90; }; $P --version
 run() { local n=$1 f=$2 t=$3 m=$4; shift 4; env ZZ=1 "$@" /usr/bin/time -f 'wall %e user %U sys %S peak %M KiB' $P --threads $t --memory $m --no-html --json $n.json red$f.mkv > $n.out 2> $n.err; echo "RUN $n exit $? $(tail -1 $n.err) json $(sha256sum < $n.json | cut -c1-12)"; }
 tell() { grep -E '^ZZ (red|span red|mark (first|replay|end)|span (one|group|frames))' $1.err | sort -u; }
 four() { local n=$1 f=$2; for r in 1 2; do for t in "4 14000MB" "24 40GB"; do set -- $t; run $n-single-$1-$r $f $1 3300MB; run $n-now-$1-$r $f $1 $2; run $n-direct-$1-$r $f $1 $2 ZZ_DIRECT=4; run $n-eager-$1-$r $f $1 $2 ZZ_EAGER=1; done; done; for v in now-4 direct-4 now-24 direct-24; do echo "== $n $v"; tell $n-$v-1; done; }
-if [ $1 = directdrawn ]; then
+two() { local n=$1 f=$2 k; shift 2; for r in $(seq $R); do for t in "4 14000MB" "24 40GB"; do set -- $t; for k in before after; do /usr/bin/time -f '%U %S %e %M' ./$k --threads $1 --memory $2 --html $n-$k.html --json $n-$k.json "$f" >/dev/null 2> $n.err; x=$?; echo "PAIR $n $1 $r $k exit $x $(tail -1 $n.err) json $(sha256sum < $n-$k.json | cut -c1-12) html $(sha256sum < $n-$k.html | cut -c1-12)"; done; done; done; }
+if [[ $1 = pair* ]]; then
+  R=2; T=$SEIZURECHECK_FOOTAGE/tears_of_steel_720p.mov; sha256sum before after green new1084code both 2>/dev/null
+  draw() { ffmpeg -v error -y -f lavfi -i "color=0x606060:s=1920x1080:r=30:d=20,drawbox=x=0:y=0:w=1920:h=$3:c=red:t=fill:enable='$4',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $2 red$1.mkv; }
+  calm() { ffmpeg -v error -y -ss 60 -i $T -vf "scale=1920:1080,setsar=1,fps=24,drawbox=c=red:t=fill:enable='$2',format=yuv420p" -an -c:v libx264 -preset veryfast -crf 16 -frames:v 720 red$1.mkv; }
+  case $1 in
+   pairdrawn) clip 45; two flicker red45.mkv; draw h285 90 285 'mod(n,2)'; two h285 redh285.mkv; draw p4 90 1080 'lt(mod(n,4),2)'; two p4 redp4.mkv; draw h260 90 260 'mod(n,2)'; two h260 redh260.mkv; for t in "4 3300MB"; do set -- $t; for f in 45 h285 p4; do /usr/bin/time -f '%U %S %e %M' ./after --threads $1 --memory $2 --no-html --json s.json red$f.mkv >/dev/null 2>s.err; echo "SINGLE $f $(tail -1 s.err)"; done; done;;
+   pairreach) calm none 0; two none rednone.mkv; calm early 'lt(n,24)*mod(n,2)'; two early redearly.mkv; calm middle 'between(n,120,144)*mod(n,2)'; two middle redmiddle.mkv; calm late 'gte(n,696)*mod(n,2)'; two late redlate.mkv;;
+   paircombo) for f in 30 24; do ffmpeg -v error -y -f lavfi -i "color=black:s=1920x1080:r=$f:d=6,drawbox=c=red:t=fill:enable='mod(n,2)',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v 45 redat$f.mkv; for t in 4 8 24; do for r in 1 2 3; do for k in single before green new1084code both; do m=40GB; p=$k; [ $k = single ] && { m=3300MB; p=before; }; [ $t = 4 ] && [ $k != single ] && m=14000MB; /usr/bin/time -f '%U %S %e %M' ./$p --threads $t --memory $m --no-html --json c.json redat$f.mkv >/dev/null 2>c.err; echo "COMBO $f $t $r $k exit $? $(tail -1 c.err) json $(sha256sum < c.json | cut -c1-12)"; done; done; done; done;;
+   pairtos) R=1; two tos $T;;
+   pairlarge) R=1; for b in Arm-Stroboscope_RaumZeitPiraten.mp4 DOD_100849516-720x406-800k.mp4 Lightningstorm01.webm big-buck-bunny-forest-2160p60.mp4 cosmos-laundromat-4k-10bit.mp4; do two $b $SEIZURECHECK_FOOTAGE/$b; done;;
+   pairsmall) for f in $SEIZURECHECK_FOOTAGE/*; do b=$(basename $f); case $b in *.json|tears_of_steel_*|Arm-*|DOD_*|Lightningstorm*|*2160p60*|cosmos*) continue;; esac; two $b $f; done;;
+  esac
+elif [ $1 = directdrawn ]; then
   draw() { ffmpeg -v error -y -f lavfi -i "color=0x606060:s=1920x1080:r=30:d=20,drawbox=x=0:y=0:w=1920:h=$3:c=red:t=fill:enable='$4',format=yuv420p" -c:v libx264 -preset ultrafast -qp 4 -frames:v $2 red$1.mkv; }
   clip 45; four flicker 45; draw h285 90 285 'mod(n,2)'; four h285 h285; draw p4 90 1080 'lt(mod(n,4),2)'; four p4 p4
 elif [ $1 = directreach ]; then

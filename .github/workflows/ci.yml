@@ -15,10 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: red-only, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: red-share, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: lint, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
-          - {issue: green, what: core-lib, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-pairdrawn, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-pairreach, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-pairtos, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-pairlarge, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-pairsmall, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
+          - {issue: green, what: program-paircombo, ref: 9e96adfe842ed82f1c99b490353fea2a53a461a4}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -39,9 +41,9 @@ jobs:
         run: |
           cd work
           mkdir -p target/zz/out target/zz/before
-          cp ../tools/zz/do.sh ../tools/zz/samemap.py target/zz/
+          cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          case "$WHAT" in count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
+          case "$WHAT" in program-pair*) git archive 9e96adfe8 | tar -x -C target/zz/before;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
