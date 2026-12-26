@@ -1,0 +1,13 @@
+import sys
+r='crates/seizurecheck-core/src/'
+def m(f,a,b):
+    s=open(r+f).read(); assert s.count(a)==1,(s.count(a),a); open(r+f,'w').write(s.replace(a,b))
+k=sys.argv[1]; P='flash/counting/pack.rs'
+if k=='twins': m('analysis/counting.rs','                self.copy_shared_blocks(ci, pi, &detached);\n                self.countings','                let _ = pi;\n                self.countings')
+if k=='age': m(P,'starts >> starts.trailing_zeros();','(starts >> starts.trailing_zeros()) & !2;')
+if k=='pause': m(P,'(low & (u32::MAX >> (31 - age))) | PAUSE','(low & (u32::MAX >> (31 - age))) | (PAUSE & 0)')
+if k=='last': m(P,'let last = dated(extract_u6(&core.last_tr_off, pixel));','let last: Option<FrameNumber> = None;')
+if k=='oldest': m(P,'starts & u64::from(STARTS)','starts & u64::from(STARTS >> 2)')
+if k=='window': m(P,'< STARTS.count_ones()\n            })','< 40\n            })')
+if k=='hist': m(P,'if frame >= from {','if frame > from {')
+if k=='uniform': m(P,'                && alike(core.last_dir)\n','')
