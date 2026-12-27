@@ -619,7 +619,9 @@ in memory. Two runs of each in turn, and the mean of the elapsed time in seconds
 | ProRes 422, 80 MB, 5 s | 24 | 1.51 | 1.30 | 16.4 | 16.6 |
 
 The JSON and HTML reports and the exit codes are the same, and the peak memory rises by about 1%. The
-whole film was not run for this change.
+whole film ran with this change only together with others, above all that of
+[issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097)
+([the steps](#full-dominion-before-version-100)).
 
 Where the time goes for the film, from when the program opens the file, seen with `strace`, which makes
 each run a little longer. In seconds, again the mean of two runs:
@@ -2625,7 +2627,8 @@ decoder and another analysis would raise the most memory held, and after it noth
 run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, with
 enough memory for the full parallel pass, the last frame of that failure normally needs no reading of its own
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
-missing still frames fell from 8.1 to 2.5 s, as some were still read again ([the steps](#full-dominion-before-version-100)).
+missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
+read again.
 
 ## Special ways that stay beside a general one
 
