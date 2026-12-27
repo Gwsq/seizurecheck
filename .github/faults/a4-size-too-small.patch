@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..586e9f744 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -82,7 +82,7 @@ impl OpenWindows {
+                 let steps = last - w + w_len;
+                 if steps <= steps_in(16) {
+                     self.look::<24, 16>(edges, w, w_len, longest);
+-                } else if steps <= steps_in(32) {
++                } else if steps <= 32 + 3 {
+                     self.look::<40, 32>(edges, w, w_len, longest);
+                 } else if steps <= steps_in(48) {
+                     self.look::<56, 48>(edges, w, w_len, longest);

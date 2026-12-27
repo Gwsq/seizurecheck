@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..e4eb385a0 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -122,7 +122,7 @@ impl OpenWindows {
+         };
+         // From the steps that are open to the windows of `w_len` open steps.
+         let mut held = 1;
+-        while held < w_len {
++        while held + 1 < w_len {
+             let more = held.min(w_len - held);
+             bits &= bits >> more;
+             held += more;

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..ac91b447e 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -93,7 +93,7 @@ impl OpenWindows {
+             let left = self.bits >> (w - self.from);
+             if left != 0 {
+                 let open = w + left.trailing_zeros() as usize;
+-                return (open <= last).then_some(open);
++                return Some(open);
+             }
+             w = self.to;
+         }

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..270415d5a 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -129,7 +129,7 @@ impl OpenWindows {
+         }
+         *self = Self {
+             from: w,
+-            to: w + steps_in(BRACKETS) + 1 - w_len,
++            to: w + steps_in(BRACKETS) + 3 - w_len,
+             bits,
+         };
+     }

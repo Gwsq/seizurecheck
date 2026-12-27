@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..715b718e3 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -333,7 +333,7 @@ fn periods_8([low, high]: [i16x8; 2], [next_low, next_high]: [i16x8; 2]) -> [i16
+ fn open_8([p_min, p_max]: [i16x8; 2], next: [i16x8; 2], longest: i16) -> u64 {
+     let k_min = from_lane::<1>(p_min, next[0]);
+     let k_max = from_lane::<1>(p_max, next[1]);
+-    let too_long = p_min.max(k_min).simd_gt(i16x8::splat(longest));
++    let too_long = p_min.max(k_min).simd_gt(i16x8::splat(longest - 1));
+     let too_short = i16x8::splat(SHORTEST).simd_gt(p_max.min(k_max));
+     // Five and eight times by shifts, which wrap as in the plain loop.
+     let apart = |least: i16x8, most: i16x8| {

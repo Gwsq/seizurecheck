@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..c83ea4c55 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -337,7 +337,7 @@ fn open_8([p_min, p_max]: [i16x8; 2], next: [i16x8; 2], longest: i16) -> u64 {
+     let too_short = i16x8::splat(SHORTEST).simd_gt(p_max.min(k_max));
+     // Five and eight times by shifts, which wrap as in the plain loop.
+     let apart = |least: i16x8, most: i16x8| {
+-        least.simd_gt(most + i16x8::splat(1)) & ((least << 2_u32) + least).simd_gt(most << 3_u32)
++        least.simd_gt(most + i16x8::splat(1)) & (least << 3_u32).simd_gt((most << 3_u32) + (most << 2_u32))
+     };
+     let closed = too_long | too_short | apart(k_min, p_max) | apart(p_min, k_max);
+     u64::from(!closed.to_bitmask() & 0xFF)

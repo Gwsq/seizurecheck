@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..556336a28 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -299,7 +299,7 @@ fn brackets_8(now: &[i16x8; 4], next: &[i16x8; 4]) -> [i16x8; 2] {
+     let cur_after = cur.simd_gt(up);
+     let cur_before = down.simd_gt(cur) & !refined;
+     let prev_before = down.simd_gt(prev);
+-    let prev_after = prev.simd_gt(up) & !refined;
++    let prev_after = prev.simd_gt(up);
+     let own = flags & places;
+     let last = now[0] & places;
+     let following = from_lane::<2>(now[0], next[0]) & places;

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..71e3c3aee 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -307,7 +307,7 @@ fn brackets_8(now: &[i16x8; 4], next: &[i16x8; 4]) -> [i16x8; 2] {
+         pick(
+             cur_before | prev_before | refined,
+             own - cur_before,
+-            last + one,
++            last + i16x8::splat(3),
+         ),
+         pick(cur_after | refined, own + prev_after, following - one),
+     ]

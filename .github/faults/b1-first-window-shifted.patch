@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+index f1b4515b1..5efde3c08 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q/open_windows.rs
+@@ -111,7 +111,7 @@ impl OpenWindows {
+     ) {
+         // The step at `w` reads the brackets from edge `w - 3` on, and that one the edge before it,
+         // which edge 0 doesn't have. It is refined and doesn't look there.
+-        let (skipped, first) = (usize::from(w == 3), w.saturating_sub(4));
++        let (skipped, first) = (0 * w, w.saturating_sub(4));
+         let near = &edges[first..edges.len().min(w + EDGES - 4)];
+         let mut bits = if let Ok(block) = near.try_into() {
+             open_steps::<EDGES, BRACKETS>(block, longest)

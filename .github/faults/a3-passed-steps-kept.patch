@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_q.rs b/crates/seizurecheck-core/src/pattern/scan_q.rs
+index 528ce0de9..e87617451 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -2987,7 +2987,7 @@ fn probe_runs_q(
+                 break;
+             };
+             let passed = next - w;
+-            ok_bits = if passed < 32 { ok_bits >> passed } else { 0 };
++            let _ = passed;
+             w = next;
+         }
+         let end_w = w + w_len - 1;
