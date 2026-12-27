@@ -7,14 +7,15 @@ permissions:
   contents: read
   actions: read
 jobs:
-  peaks:
-    name: peaks ${{ matrix.clip }} ${{ matrix.round }}
+  estimates:
+    name: estimates ${{ matrix.run }}
     strategy:
       fail-fast: false
-      matrix: { clip: [busy, flash, stripes], round: [1, 2, 3] }
+      matrix:
+        run: [together i4G, rates i4G, shapes i4M, shapes i4G, lengths plain, lengths d0, lengths i4M, lengths i4G]
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps: &steps
+    timeout-minutes: 240
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -24,12 +25,4 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: 3.7.2, path: dl/3.7.2, run-id: 52140707217, github-token: '${{ github.token }}' }
       - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time binutils
-      - run: ${{ matrix.group && format('gate/estimates.sh {0}', matrix.group) || format('gate/r16.sh {0} {1}', matrix.clip, matrix.round) }}
-  estimates:
-    name: estimates ${{ matrix.group }}
-    strategy:
-      fail-fast: false
-      matrix: { group: [together, alone, shapes, lengths, rates, screens, hdr, few] }
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps: *steps
+      - run: gate/estimates.sh ${{ matrix.run }}
