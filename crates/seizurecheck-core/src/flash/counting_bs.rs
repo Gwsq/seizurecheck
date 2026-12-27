@@ -567,21 +567,24 @@ impl CsaU64 {
     }
 }
 
+/// The levels from 0 on whose counts are put off to the end of a tile.
+const DEFERRED: usize = 8;
+
 /// Tile-scoped bit-sliced delta and paused-start accumulator using 3-level Harley-Seal
 /// carry-save adders for hot levels `0..4` and `paused_new`, eliminating per-block SWAR
 /// `imul` popcounts on baseline x86-64 SSE2.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BsDeltaAcc {
-    inc: [CsaU64; 4],
-    dec: [CsaU64; 4],
+    inc: [CsaU64; DEFERRED],
+    dec: [CsaU64; DEFERRED],
     paused: CsaU64,
     pub(crate) delta: [i32; 11],
 }
 
 impl BsDeltaAcc {
     pub(crate) const ZERO: Self = Self {
-        inc: [CsaU64::ZERO; 4],
-        dec: [CsaU64::ZERO; 4],
+        inc: [CsaU64::ZERO; DEFERRED],
+        dec: [CsaU64::ZERO; DEFERRED],
         paused: CsaU64::ZERO,
         delta: [0; 11],
     };
@@ -594,7 +597,7 @@ impl BsDeltaAcc {
     )]
     pub(crate) fn flush(&self) -> ([i32; 11], u64) {
         let mut out = self.delta;
-        for (dst, (inc, dec)) in out[..4].iter_mut().zip(self.inc.iter().zip(&self.dec)) {
+        for (dst, (inc, dec)) in out[..DEFERRED].iter_mut().zip(self.inc.iter().zip(&self.dec)) {
             let add = inc.finish() as i32;
             let sub = dec.finish() as i32;
             *dst += add - sub;
@@ -621,10 +624,10 @@ impl BsDeltaAcc {
         reason = "per-tile pixel count fits well within i32"
     )]
     pub(crate) fn flush_dec_into(&self, delta: &mut [i32; 11]) {
-        for ((dst, &base), dec) in delta[..4].iter_mut().zip(&self.delta[..4]).zip(&self.dec) {
+        for ((dst, &base), dec) in delta[..DEFERRED].iter_mut().zip(&self.delta[..DEFERRED]).zip(&self.dec) {
             *dst += base - dec.finish() as i32;
         }
-        for (dst, &base) in delta[4..].iter_mut().zip(&self.delta[4..]) {
+        for (dst, &base) in delta[DEFERRED..].iter_mut().zip(&self.delta[DEFERRED..]) {
             *dst += base;
         }
     }
@@ -642,15 +645,15 @@ impl Default for BsDeltaAcc {
 /// [`BsDeltaAcc`]), halving stack-frame zeroing in [`BitSlicedBand::expire_tile`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BsDecAcc {
-    dec: [CsaU64; 4],
+    dec: [CsaU64; DEFERRED],
     pub(crate) delta: [i32; 11],
 }
 
-const _: () = assert!(core::mem::size_of::<BsDecAcc>() == 176);
+const _: () = assert!(core::mem::size_of::<BsDecAcc>() == 48 + 32 * DEFERRED);
 
 impl BsDecAcc {
     pub(crate) const ZERO: Self = Self {
-        dec: [CsaU64::ZERO; 4],
+        dec: [CsaU64::ZERO; DEFERRED],
         delta: [0; 11],
     };
 
@@ -661,10 +664,10 @@ impl BsDecAcc {
         reason = "per-tile pixel count fits well within i32"
     )]
     pub(crate) fn flush_into(&self, delta: &mut [i32; 11]) {
-        for ((dst, &base), dec) in delta[..4].iter_mut().zip(&self.delta[..4]).zip(&self.dec) {
+        for ((dst, &base), dec) in delta[..DEFERRED].iter_mut().zip(&self.delta[..DEFERRED]).zip(&self.dec) {
             *dst += base - dec.finish() as i32;
         }
-        for (dst, &base) in delta[4..].iter_mut().zip(&self.delta[4..]) {
+        for (dst, &base) in delta[DEFERRED..].iter_mut().zip(&self.delta[DEFERRED..]) {
             *dst += base;
         }
     }
@@ -706,6 +709,15 @@ trait LevelChanges {
 
     /// `lanes`, never empty, have `REACHED` or left `level`.
     fn change<const REACHED: bool>(&mut self, level: usize, lanes: u64);
+
+    /// Like [`Self::change`], for `lanes` that may be empty.
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change_some<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        if lanes != 0 {
+            self.change::<REACHED>(level, lanes);
+        }
+    }
 }
 
 /// Defers the counts of the levels `0..4` to a carry-save adder.
@@ -734,6 +746,12 @@ impl LevelChanges for &mut BsDeltaAcc {
             None => add_lanes::<REACHED>(&mut self.delta[level], lanes),
         }
     }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change_some<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        self.change::<REACHED>(level, lanes);
+    }
 }
 
 impl LevelChanges for &mut BsDecAcc {
@@ -761,6 +779,12 @@ impl LevelChanges for &mut BsDecAcc {
             Some(deferred) => deferred.push_nz(lanes),
             None => add_lanes::<false>(&mut self.delta[level], lanes),
         }
+    }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change_some<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        self.change::<REACHED>(level, lanes);
     }
 }
 
@@ -845,35 +869,13 @@ fn change_levels_from_three<const REACHED: bool, L: LevelChanges>(
     if lo8 != 0 {
         // Since cnt >= 3 on `mask`, `lo8 & !c2` has `cnt == 3` identically!
         let m3 = lo8 & !c2;
-        if m3 != 0 {
-            levels.change::<REACHED>(3, m3);
-        }
+        levels.change_some::<REACHED>(3, m3);
         let i47 = lo8 & c2;
-        if i47 != 0 {
-            let a45 = i47 & !c1;
-            if a45 != 0 {
-                let m4 = a45 & !c0;
-                let m5 = a45 & c0;
-                if m4 != 0 {
-                    levels.change::<REACHED>(4, m4);
-                }
-                if m5 != 0 {
-                    levels.change::<REACHED>(5, m5);
-                }
-            }
-            let a67 = i47 & c1;
-            if a67 != 0 {
-                let m6 = a67 & !c0;
-                if m6 != 0 {
-                    levels.change::<REACHED>(6, m6);
-                }
-                if max_ring > 7 {
-                    let m7 = a67 & c0;
-                    if m7 != 0 {
-                        levels.change::<REACHED>(7, m7);
-                    }
-                }
-            }
+        levels.change_some::<REACHED>(4, i47 & !c1 & !c0);
+        levels.change_some::<REACHED>(5, i47 & !c1 & c0);
+        levels.change_some::<REACHED>(6, i47 & c1 & !c0);
+        if max_ring > 7 {
+            levels.change_some::<REACHED>(7, i47 & c1 & c0);
         }
     }
     if max_ring > 7 {
