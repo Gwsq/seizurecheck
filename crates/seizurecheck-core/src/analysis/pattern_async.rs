@@ -1223,26 +1223,20 @@ impl AsyncPatternBounds {
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
             1
-        } else if max_concurrent >= 6 {
-            threads.saturating_sub(max_concurrent + 2).min(1)
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
-                .min((threads / 6).clamp(1, 2))
+                .min((threads / 3).max(2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
         // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
         // workers already drain the <=18-frame tail without spawning extra 100+ MiB scratch sets.
-        let flush_max_burst = if max_concurrent >= 6 {
-            0
-        } else {
-            threads
-                .saturating_sub(max_concurrent + 1)
-                .min(2)
-                .max(max_burst)
-        };
-        let max_in_flight = (max_concurrent * 4).clamp(20, 24);
+        let flush_max_burst = threads
+            .saturating_sub(max_concurrent + 1)
+            .min(4)
+            .max(max_burst);
+        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1494,14 +1488,6 @@ impl AsyncPatternBounds {
                     self.caller_scratch.prescan.trim_cold();
                 }
                 return Some(ready);
-            }
-            if self.shared.max_concurrent >= 6 {
-                let Ok(done) = self.rx.recv() else {
-                    self.in_flight = 0;
-                    return None;
-                };
-                self.pending.insert(done.number, done);
-                continue;
             }
             let (queued, burst_scratches) = {
                 let mut work = self
