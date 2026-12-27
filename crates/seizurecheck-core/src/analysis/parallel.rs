@@ -3155,7 +3155,12 @@ mod tests {
         assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
         assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
         assert_eq!(
-            direct_reject.finish(None).unwrap().expect("resolved").results[0].verdict,
+            direct_reject
+                .finish(None)
+                .unwrap()
+                .expect("resolved")
+                .results[0]
+                .verdict,
             Verdict::Pass
         );
     }
