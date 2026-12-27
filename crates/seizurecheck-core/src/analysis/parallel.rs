@@ -1068,7 +1068,9 @@ impl ParallelAnalyzer {
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 merge_even_odd_fingerprints(&mut self.fingerprints, &even_fps, &odd_fps);
-                return Ok(result);
+                // The bounds worker sets `first.pass1_released` directly inside
+                // `release_pass1_flash_only` when an armed feed offers frames.
+                return Ok((result, false));
             }
             let mut senders = Vec::new();
             let mut workers = Vec::new();
