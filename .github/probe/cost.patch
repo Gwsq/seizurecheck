@@ -1,7 +1,16 @@
 diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
-index 61c7d72e4..5bfb4dd6f 100644
+index 61c7d72e4..a8a628bea 100644
 --- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
 +++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -7767,7 +7767,7 @@ impl Analyzer {
+                         },
+                     )
+                 };
+-                let track = || {
++                let mut track = || {
+                     track_moving_flashes_of_a_batch(
+                         samples_ref,
+                         lit_areas,
 @@ -7778,8 +7778,32 @@ impl Analyzer {
                      );
                  };
@@ -36,6 +45,15 @@ index 61c7d72e4..5bfb4dd6f 100644
                  self.last_batch_frame = next_last_frame;
                  (p1b_out, Some(next_raw), recycled, win_replayed, fused_out)
              } else {
+@@ -7963,7 +7987,7 @@ impl Analyzer {
+                         },
+                     )
+                 };
+-                let track = || {
++                let mut track = || {
+                     track_moving_flashes_of_a_batch(
+                         samples_ref,
+                         lit_areas,
 @@ -7975,8 +7999,32 @@ impl Analyzer {
                  };
                  let prepare_red =
