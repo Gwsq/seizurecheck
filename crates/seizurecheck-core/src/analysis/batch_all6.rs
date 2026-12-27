@@ -7427,7 +7427,8 @@ impl Analyzer {
 
     /// Executes Phase 1b (`RedCohorts`, `WCAG`, `Trace`) for batch `N`, optionally overlapped
     /// across all 24 cores via `bands.join` with Phase 1 (`run_all6_p1_parts`) for batch `N+1`
-    /// and in-memory pattern window replay (`use_window_parts`).
+    /// and in-memory pattern window replay (`use_window_parts`). The moving flashes of batch `N` are
+    /// followed beside all of that.
     #[expect(
         clippy::too_many_lines,
         reason = "overlaps Phase 1b of batch N, Phase 1 of batch N+1, and pattern window replay on disjoint Analyzer borrows"
@@ -7465,6 +7466,7 @@ impl Analyzer {
             Vec::new()
         };
         let frames_committed = self.frames;
+        // Taken out, because Phase 1 of the next batch borrows the rules.
         let mut moving_flashes: Vec<Option<MovingFlashState>> = self
             .rules
             .iter_mut()
@@ -10819,6 +10821,7 @@ fn track_moving_flashes_of_a_batch(
             .max()
             .unwrap_or_default(),
     );
+    debug_assert_eq!(frames.len(), reduced.len());
     for (planned, reduced) in frames.iter().zip(reduced) {
         let at = FrameTime {
             frame: planned.position,
@@ -12914,6 +12917,15 @@ mod tests {
         format: FrameFormat,
         frames: &[Frame],
     ) -> (Analyzer, super::All6PreparedP1b) {
+        prepared_batch_after(3, format, frames)
+    }
+
+    /// Does the same after `opening` single frames.
+    fn prepared_batch_after(
+        opening: usize,
+        format: FrameFormat,
+        frames: &[Frame],
+    ) -> (Analyzer, super::All6PreparedP1b) {
         let mut analyzer =
             Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
         let width = usize::try_from(format.width).expect("width fits usize");
@@ -12922,10 +12934,11 @@ mod tests {
         analyzer.measure_part(MeasurementPass::FlashAndBounds);
         analyzer.enable_async_pattern_bounds(2);
         analyzer.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
-        for frame in &frames[..3] {
+        for frame in &frames[..opening] {
             analyzer.push(frame).expect("opening frame");
         }
-        let batch = whole_batch(&frames[3..23], Some(frames[23].timestamp()));
+        let end = opening + 20;
+        let batch = whole_batch(&frames[opening..end], Some(frames[end].timestamp()));
         let plan = analyzer
             .plan_all6_batch(&batch)
             .expect("the first batch must plan on All-6");
@@ -12952,7 +12965,7 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let (actual, _) = run_parallel(format, frames, 4, |_| {});
+        let (actual, ..) = run_parallel(format, frames, 4, |_| {});
         (expected, actual)
     }
 
@@ -12963,13 +12976,14 @@ mod tests {
     }
 
     /// Analyses `frames` in batches on `threads` threads, after `prepare` has seen the analyzer.
-    /// Gives the result, and what was known of moving flashes after the last frame.
+    /// Gives the result, what was known of moving flashes after the last frame, and the frames of the
+    /// longest batch.
     fn run_parallel(
         format: FrameFormat,
         frames: &[Frame],
         threads: usize,
         prepare: impl FnOnce(&mut Analyzer),
-    ) -> (super::super::Analysis, String) {
+    ) -> (super::super::Analysis, String, usize) {
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
             ViewingCondition::Default,
@@ -12994,6 +13008,7 @@ mod tests {
             )
             .expect("feed");
         let known = known_of_moving_flashes(parallel.primary_mut());
+        let longest_batch = parallel.primary_mut().max_committed_all6_batch;
         parallel.replay_recent(None, |_, _| {});
         for (first, last) in parallel.replay_stretches(None) {
             for pos in first..=last {
@@ -13004,7 +13019,7 @@ mod tests {
             .finish(None)
             .expect("parallel finish")
             .expect("parallel resolved");
-        (analysis, known)
+        (analysis, known, longest_batch)
     }
 
     fn gentle_flashes_with_red(
@@ -16123,12 +16138,14 @@ mod tests {
     /// A batch takes its frames into the warnings beside the next batch, before it is committed.
     #[test]
     fn all6_batches_warn_of_a_flash_on_a_moving_object_like_single_frames() {
-        let (width, height) = (160_usize, 90_usize);
+        // At this width and rate, batches of 20 frames follow each other. At 30 frames a second most
+        // of these frames would be analysed one by one.
+        let (width, height) = (192_usize, 90_usize);
         let format = test_format(width, height);
-        let time_base = TimeBase::new(1, 30).expect("30 fps");
-        // An object over 30% of the frame flashes 7.5 times a second and jumps past its own width
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        // An object over 30% of the frame flashes 6 times a second and jumps past its own width
         // before each flash. It stands still, lit, while a second passes in the middle.
-        let object = 48;
+        let object = 58;
         let frames: Vec<Frame> = (0..150_usize)
             .map(|idx| {
                 let moment = if idx < 60 { idx } else { idx.max(90) - 30 };
@@ -16157,28 +16174,59 @@ mod tests {
         }
         assert_eq!(actual, expected);
 
-        // Work that starts late changes nothing, because the batch waits for it.
-        let mut direct =
-            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
-        hold_back_moving_flashes(&mut direct);
-        for frame in &frames {
-            direct.push(frame).expect("frames in order");
-        }
-        let known = known_of_moving_flashes(&direct);
+        let known_after = |frames: &[Frame]| {
+            let mut direct =
+                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
+            hold_back_moving_flashes(&mut direct);
+            for frame in frames {
+                direct.push(frame).expect("frames in order");
+            }
+            known_of_moving_flashes(&direct)
+        };
+        // Work that starts late changes nothing, because the batch waits for it. One thread takes no
+        // batches.
         for threads in [1, 4, 24] {
-            let late = run_parallel(format, &frames, threads, hold_back_moving_flashes);
-            assert!(
-                late == (expected.clone(), known.clone()),
-                "{threads} threads"
-            );
+            let (late, known, longest_batch) =
+                run_parallel(format, &frames, threads, hold_back_moving_flashes);
+            assert_eq!(longest_batch > 1, threads > 1, "{threads} threads");
+            assert_eq!(late, expected, "{threads} threads");
+            assert!(known == known_after(&frames), "{threads} threads");
         }
 
-        let (mut analyzer, mut prepared) = prepared_first_batch(format, &frames);
-        hold_back_moving_flashes(&mut analyzer);
-        let (counted, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prepared, None, None);
-        let before_the_commit = known_of_moving_flashes(&analyzer);
-        analyzer.commit_all6_p2(prepared, counted, 3, &mut |_, _| {});
-        assert_eq!(known_of_moving_flashes(&analyzer), before_the_commit);
+        // Each batch adds all of its frames before its commit, up to the last one, which changes the
+        // picture. From frame 33 on a second has passed, so each frame looks back to another one.
+        for (opening, with_next) in [(3, false), (3, true), (33, false), (33, true)] {
+            let (mut analyzer, mut prepared) = prepared_batch_after(opening, format, &frames);
+            hold_back_moving_flashes(&mut analyzer);
+            let end = opening + 20;
+            assert_eq!(prepared.plan.frames.len(), 20);
+            assert!(prepared.can_overlap_next, "batch from frame {opening} on");
+            let next = whole_batch(&frames[end..end + 5], Some(frames[end + 5].timestamp()));
+            let next = with_next.then(|| {
+                let plan = analyzer
+                    .plan_all6_batch_at(
+                        &next,
+                        &prepared.clock_after,
+                        prepared.frames_after,
+                        prepared.offered_end_after,
+                    )
+                    .expect("the next batch must plan on All-6");
+                (&next[..plan.frames.len()], plan)
+            });
+            let (counted, next_raw, _) =
+                analyzer.run_all6_p1b_and_next_p1(&mut prepared, next, None);
+            assert_eq!(next_raw.is_some(), with_next);
+            let known = known_after(&frames[..end]);
+            assert!(
+                known_of_moving_flashes(&analyzer) == known,
+                "before the commit of the batch from frame {opening} on, next batch: {with_next}"
+            );
+            analyzer.commit_all6_p2(prepared, counted, opening, &mut |_, _| {});
+            assert!(
+                known_of_moving_flashes(&analyzer) == known,
+                "after the commit of the batch from frame {opening} on, next batch: {with_next}"
+            );
+        }
     }
 
     /// The shared pattern scan serves two rule sets at once. The release check and the test of the
