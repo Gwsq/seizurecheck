@@ -2608,7 +2608,7 @@ twelve clips:
 | --- | ---: | ---: |
 | Entering the results, with the look at the samples | 425.6 ms | 399.7 ms |
 | Taking the buffers | 44.5 ms | 22.1 ms |
-| The parallel work, which mostly includes taking the buffers | 32,884.6 ms | 33,019.2 ms |
+| The parallel work, including taking the buffers except in the first batch of a series | 32,884.6 ms | 33,019.2 ms |
 
 The parallel work differs more from run to run than the two other steps gain together, so no gain shows
 there. Preparing the frames took 3.7% longer, between 8% less and 21% more on the four runners, which
