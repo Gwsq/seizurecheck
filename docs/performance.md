@@ -2606,6 +2606,21 @@ The time hardly shows a gain of this size: on 4 threads the six runs of one prog
 4 threads, -4.2% and -1.7% with one, and the same instructions. The reports with 1, 4 and 24 threads
 are the same byte for byte, and the peak memory differs by less than 2%.
 
+Film grain gives the search more edges to read. The same excerpts were measured with grain added
+by the `noise` filter of FFmpeg (`c0f=t+u`), at strength 10 on an Intel Xeon Platinum 8370C and at
+strength 25 on an Intel Xeon 6975P-C. Each program ran ten times with 4 threads, in the same order.
+The reports are again the same with 1, 4 and 24 threads:
+
+| Excerpt | Grain | Processor seconds before | After | Difference | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| from 2:00 | 10 | 31.37 | 30.98 | -1.2% | -3.3% |
+| from 7:00 | 10 | 37.75 | 36.69 | -2.8% | -3.2% |
+| from 2:00 | 25 | 32.76 | 32.71 | -0.1% | -3.4% |
+| from 7:00 | 25 | 53.73 | 53.29 | -0.8% | not counted |
+
+Only in the second row do the times of the two programs not overlap. The last count is missing because
+Valgrind stopped both programs when it could not enlarge its heap segment.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -3370,6 +3385,29 @@ future work does not repeat dead ends unless the listed assumptions change.
     speed of neighbouring lines they would save at most 3.7.
   * *Root cause:* The samples come from eight rows either way. The loads are a small part of the step.
   * *Revisit criteria:* If the lines of a strip ever lie next to each other in memory.
+
+* **A step of the window search past two edges when a period is out of the band.**
+  * *Tried:* A step of a run compares the period that ends at an edge with the one before it. When
+    that period is out of the band, the next step fails too, because it needs the same period, so the
+    window was started behind both.
+  * *Measured outcome:* Two excerpts of *Tears of Steel* took 0.02% and 0.03% fewer instructions, and
+    the same time.
+  * *Root cause:* On ten passages of a feature film the brackets put the period out of the band in
+    0.2% of the steps compared.
+  * *Revisit criteria:* If many more edges reach the search with a period out of the band.
+
+* **A comparison of the brackets of a whole line before the window search.**
+  * *Tried:* The search walks back from the end of a window and refines edges until a step breaks.
+    The brackets of up to 64 edges were compared in vectors first, so that the search went only to
+    windows that no bracket rules out.
+  * *Measured outcome:* On two excerpts of *Tears of Steel* the processor time with 4 threads changed
+    by +0.5% and +0.8%. With film grain added in two strengths it changed by +0.6%, +0.6%, -0.8% and
+    -0.8%, within the spread of the runs. The instructions stayed the same within 0.001%.
+  * *Root cause:* In the search for six pairs of stripes, a third to two thirds of the refined edges
+    lie in windows that the brackets rule out. In these excerpts that search is a small part of the
+    whole, and every line pays for the comparison.
+  * *Revisit criteria:* If this search takes a much larger share of the time, or if the brackets of a
+    line come at no cost.
 
 * **50% even-row sampling (`y % 2 == 0`, `mult = 2`) with lazy/deferred odd-row plateau checks.**
   * *Tried:* Four attempts to scan only even rows in the sampled pass of `scan_all4_q` and defer odd-row
