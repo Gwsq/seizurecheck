@@ -881,7 +881,16 @@ impl ParallelAnalyzer {
             .ok_or(AnalysisError::NoFrames)?;
         let window = &mut self.window;
         if others.is_empty() && !first.pass.uses_bounds() {
-            return Ok(source(&mut |frame, next| first.offer(&frame, next)));
+            let mut offered_any = false;
+            let value = source(&mut |frame, next| {
+                let offered = first.offer(&frame, next)?;
+                offered_any = true;
+                Ok(offered)
+            });
+            if release_flash_on_feed_end && offered_any {
+                first.pass1_released = true;
+            }
+            return Ok(value);
         }
         let incomplete = AtomicBool::new(false);
         let mut has_stripe_lines = false;
@@ -894,6 +903,7 @@ impl ParallelAnalyzer {
                         let bands = Arc::clone(&first.bands);
                         bands.install(move || {
                             let mut captures = Captures::default();
+                            let frames_before = first.frames;
                             let mut eof = false;
                             first.offer_stream(
                                 Some(window),
@@ -986,7 +996,7 @@ impl ParallelAnalyzer {
                                 },
                             )?;
                             captures.end(first, limit, &mut sink);
-                            if release_flash_on_feed_end && first.frames > 0 {
+                            if release_flash_on_feed_end && first.frames > frames_before {
                                 // An empty feed offers no frames, so keep Pass-1 flash state alive
                                 // if the caller feeds frames afterwards.
                                 first.release_pass1_flash_only();
@@ -1058,7 +1068,9 @@ impl ParallelAnalyzer {
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 merge_even_odd_fingerprints(&mut self.fingerprints, &even_fps, &odd_fps);
-                return Ok(result);
+                // The bounds worker sets `first.pass1_released` directly inside
+                // `release_pass1_flash_only` when an armed feed offers frames.
+                return Ok((result, false));
             }
             let mut senders = Vec::new();
             let mut workers = Vec::new();
@@ -1085,6 +1097,7 @@ impl ParallelAnalyzer {
                 );
             }
             let mut captures = Captures::default();
+            let mut offered_any = false;
             let result = source(&mut |frame, next| {
                 if incomplete.load(Ordering::Relaxed) {
                     return Ok(Offered::Ended);
@@ -1096,6 +1109,7 @@ impl ParallelAnalyzer {
                     }
                 }
                 let offered = first.offer(&frame, next)?;
+                offered_any = true;
                 if first.pattern_bounds_resolved() {
                     captures.observe(frame, first, limit, &mut None);
                 } else {
@@ -1115,12 +1129,17 @@ impl ParallelAnalyzer {
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
                 );
             }
-            Ok(result)
+            Ok((result, offered_any))
         });
         if has_stripe_lines {
             self.need_the_detailed_detector();
         }
-        fed
+        fed.map(|(result, offered_any)| {
+            if release_flash_on_feed_end && offered_any {
+                self.mark_first_pass_ended();
+            }
+            result
+        })
     }
 
     /// The stretches of frames, by position from 0 and inclusive, in order, whose patterns
@@ -3045,6 +3064,100 @@ mod tests {
         let got = parallel.finish(None).unwrap().expect("resolved");
         assert_eq!(got.results[0].verdict, Verdict::Fail);
         assert_eq!(got, expected);
+
+        // An armed empty feed between two non-empty feeds must not release buffers or block the
+        // following feed either.
+        let mut between = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        source(&mut between, &feed2);
+        between.release_flash_on_feed_end();
+        between.feed(|_| {}).unwrap();
+        assert!(!between.release_flash_on_feed_end);
+        source(&mut between, &feed3);
+        for (first, last) in between.replay_stretches(None) {
+            for pos in first..=last {
+                between.replay(pos, &all[usize::try_from(pos).unwrap()]);
+            }
+        }
+        assert_eq!(between.finish(None).unwrap().expect("resolved"), expected);
+    }
+
+    #[test]
+    fn release_flash_on_feed_end_direct_path_enforces_mark() {
+        use crate::analysis::Verdict;
+
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let make_frame = |pts: i64, bright: bool| {
+            Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(vec![if bright { 255 } else { 0 }; 128 * 64 * 3]),
+            )
+            .unwrap()
+        };
+        let feed2: Vec<Frame> = (0..5).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let feed3: Vec<Frame> = (5..10).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let all: Vec<Frame> = feed2.iter().chain(&feed3).cloned().collect();
+
+        let mut plain = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &all {
+            plain.push(frame).unwrap();
+        }
+        let expected = plain.finish().unwrap();
+
+        // Direct path (ParallelOptions::default(), single thread without pattern bounds): an armed
+        // empty feed between two non-empty feeds must succeed, while offering frames after an
+        // armed non-empty feed must return Pass1BuffersReleased.
+        let mut direct_between = ParallelAnalyzer::with_options(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            ParallelOptions::default(),
+        )
+        .unwrap();
+        source(&mut direct_between, &feed2);
+        direct_between.release_flash_on_feed_end();
+        direct_between.feed(|_| {}).unwrap();
+        source(&mut direct_between, &feed3);
+        assert_eq!(
+            direct_between.finish(None).unwrap().expect("resolved"),
+            expected
+        );
+
+        let mut direct_reject = ParallelAnalyzer::with_options(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            ParallelOptions::default(),
+        )
+        .unwrap();
+        direct_reject.release_flash_on_feed_end();
+        source(&mut direct_reject, &feed2);
+        direct_reject.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = direct_reject.feed(|offer| {
+            for (i, frame) in feed3.iter().enumerate() {
+                let next = feed3.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(
+            direct_reject.finish(None).unwrap().expect("resolved").results[0].verdict,
+            Verdict::Pass
+        );
     }
 
     #[test]
@@ -3283,7 +3396,7 @@ mod tests {
         }
         let expected_grey = plain_grey_only.finish().unwrap();
 
-        for post_feed in 0..3_u8 {
+        for post_feed in 0..6_u8 {
             let mut parallel = ParallelAnalyzer::new(
                 &[OFCOM_ANNEX_1],
                 ViewingCondition::Default,
@@ -3301,7 +3414,10 @@ mod tests {
             match post_feed {
                 0 => assert_eq!(parallel.replay_stretches(None), [] as [(u64, u64); 0]),
                 1 => assert!(!parallel.replay_parallel(None, 2, || (), |(), _, _, _, _, _| {})),
-                _ => assert!(!parallel.release_pass1_buffers_if_ready()),
+                2 => assert!(!parallel.release_pass1_buffers_if_ready()),
+                3 => parallel.replay_recent(None, |_, _| {}),
+                4 => parallel.replay_recent_arc(None, |_, _| {}),
+                _ => assert!(!parallel.release_pass1_flash_buffers()),
             }
             parallel.feed(|_| {}).unwrap();
             let mut offer_err = None;
@@ -3321,6 +3437,38 @@ mod tests {
                 expected_grey
             );
         }
+
+        // Multi-analyzer path (two rule-set groups without pattern bounds): armed non-empty feed
+        // must mark every analyzer so offering frames afterwards returns Pass1BuffersReleased.
+        let mut multi = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1, WCAG_2_3_1],
+            ViewingCondition::Default,
+            sdr_format,
+            NonZeroUsize::new(4).unwrap(),
+            false,
+            0,
+        )
+        .unwrap();
+        assert!(
+            multi.analyzers.len() > 1,
+            "two rule sets without pattern bounds must use multiple analyzers"
+        );
+        multi.release_flash_on_feed_end();
+        source(&mut multi, &grey_half);
+        multi.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = multi.feed(|offer| {
+            for (i, frame) in red_flash_half.iter().enumerate() {
+                let next = red_flash_half.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        assert!(multi.finish(None).unwrap().is_some());
     }
 
     #[test]

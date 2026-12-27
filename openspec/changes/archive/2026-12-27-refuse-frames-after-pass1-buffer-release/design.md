@@ -15,7 +15,7 @@ red-share state is no longer valid for new frames.
   error (`AnalysisError::Pass1BuffersReleased`).
 - Preserve empty `feed` calls, replay methods, and `finish` after release.
 - Keep `release_flash_on_feed_end` one-shot so an empty feed clears the armed flag without ending
-  the first pass.
+  the first reading of the video.
 - No change to single-stream verdicts, report formats, or memory peaks.
 
 ## Decisions
