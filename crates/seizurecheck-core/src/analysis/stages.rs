@@ -352,8 +352,8 @@ pub(super) struct PhotometryStage {
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path,
     /// shared with async pattern workers so proven-clean frames can return their planes early.
     pub(super) lum_q_spares: Arc<Mutex<Vec<Vec<i16>>>>,
-    /// Reusable per-16×16 block `(min, max)` luminance buffers for the All-6 SDR fast path.
-    /// Those of earlier frames, oldest first, which others may still read.
+    /// The per-16×16 block `(min, max)` luminance buffers of earlier frames in the All-6 SDR fast
+    /// path, oldest first. A new frame takes the oldest one again once nobody reads it any more.
     block_ranges_in_use: VecDeque<Arc<Vec<(u32, u32)>>>,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane for the newest frame during replay.
     pub(super) replay_lum_q: Vec<i16>,
