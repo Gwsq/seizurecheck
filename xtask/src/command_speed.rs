@@ -31,13 +31,13 @@ use crate::benchmark::{
 };
 use crate::{dist, ffmpeg};
 
-/// The clip of the footage list that is measured: eight seconds of a film by day, at 24 pictures a
-/// second. The command gets no time range, because it checks a part of a file in another way than a
-/// whole one.
+/// The clip of the footage list that is measured: eight seconds of a 1080p film at 24 pictures a
+/// second, with fine detail that moves in every one of them. The command gets no time range, because
+/// it checks a part of a file in another way than a whole one.
 ///
 /// The clip passes under all six rule sets. For a failure the HTML report counts frames once more,
 /// at most three times for a rule set. That is little for a film and much for a clip.
-pub const CLIP: &str = "tears-of-steel-bridge-daylight.mov";
+pub const CLIP: &str = "tears-of-steel-robots-bridge-1080p.mov";
 
 /// The threads each run gets, on any machine: the command picks its queues, workers and memory by
 /// this number, and a film is checked on a machine with about as many.
@@ -87,17 +87,17 @@ const QUANTITIES: [Quantity; 3] = [
     Quantity {
         name: "time",
         of: |cost| cost.time,
-        limit: (125, 100),
+        limit: (115, 100),
     },
     Quantity {
         name: "processor time",
         of: |cost| cost.processor,
-        limit: (110, 100),
+        limit: (105, 100),
     },
     Quantity {
         name: "processor time of the busiest thread",
         of: |cost| cost.busiest_thread,
-        limit: (115, 100),
+        limit: (110, 100),
     },
 ];
 
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn more_work_of_the_busiest_thread_alone_is_too_slow() {
         let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND);
-        let head = cost(12 * SECOND, 105 * SECOND, 10 * SECOND);
+        let head = cost(11 * SECOND, 105 * SECOND, 10 * SECOND);
         let mut runs = 0;
         let comparison = compare_runs(|side, _| {
             runs += 1;
@@ -476,13 +476,13 @@ mod tests {
         assert_eq!(
             reason,
             "the head's command costs more than its limit: processor time of the busiest thread \
-             under all six (125.0%, limit 115%); processor time of the busiest thread under Ofcom \
-             (125.0%, limit 115%)"
+             under all six (125.0%, limit 110%); processor time of the busiest thread under Ofcom \
+             (125.0%, limit 110%)"
         );
         assert!(
             comparison.table.contains(
                 "| Ofcom, 24 threads | processor time | 5 | 100.00 | 105.00 | 105.0% \
-                 | 105.0% to 105.0% | <= 110% |\n"
+                 | 105.0% to 105.0% | <= 105% |\n"
             ),
             "{}",
             comparison.table

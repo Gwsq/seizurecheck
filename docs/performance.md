@@ -169,7 +169,7 @@ cargo xtask benchmark --suite command <base program> <head program>
 It checks eight seconds of *Tears of Steel* with `--threads 24` and both reports, under all six rule
 sets and under Ofcom alone. It has a limit for the time, for the processor time and for the
 processor time of the busiest thread. The last one shows a loss that the other threads hide by
-waiting. The first run downloads the clip, 4 MB. `.github/workflows/command-speed.yml` runs it for
+waiting. The first run downloads the clip, 7 MB. `.github/workflows/command-speed.yml` runs it for
 every change to the program
 ([ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
 

@@ -46,10 +46,16 @@ Chosen option: "The time and processor time of the whole command on a public fil
 thread apart", because it is the only one that shows this loss on a hosted runner.
 
 `cargo xtask benchmark --suite command` builds the release archive's musl program in the checkout
-of each side, with that side's own `cargo xtask dist`. It checks `tears-of-steel-bridge-daylight.mov`
-from the [footage list](../reference-set/real-footage.md), eight seconds of a film at 24 pictures a
-second, with both reports, under all six rule sets and under Ofcom alone. The order of the runs, the
+of each side, with that side's own `cargo xtask dist`. It checks
+`tears-of-steel-robots-bridge-1080p.mov` from the [footage list](../reference-set/real-footage.md),
+eight seconds of a 1080p film at 24 pictures a second, with both reports, under all six rule sets and
+under Ofcom alone. The order of the runs, the
 blocks and the confirmation are those of ADR 0405.
+
+In the clip fine detail moves for eight seconds. Under Ofcom, 167 of its 192 pictures get the warning
+for a large flash within the area limit, and those are the pictures that end a group. A calm scene of
+the same film, two people talking on a bridge, showed the loss of 0.7.0 as 110.8% of the processor
+time at most, too close to a limit.
 
 The clip is a file of its own and passes under all six rule sets, for two reasons. With `--from` or
 `--to` the command takes another path than for a whole file, one that this loss doesn't touch. And for
@@ -62,11 +68,21 @@ Three costs have a limit, each against the baseline:
 
 | Cost | Limit | What it shows |
 | --- | ---: | --- |
-| Time | @TIME@ | Everything, but also other work on the runner |
-| Processor time of all threads | @CPU@ | Added work in any thread |
-| Processor time of the busiest thread | @BUSY@ | Work that the other threads wait for |
+| Time | at most 115% | Everything, but also other work on the runner |
+| Processor time of all threads | at most 105% | Added work in any thread |
+| Processor time of the busiest thread | at most 110% | Work that the other threads wait for |
 
-@SPREAD@
+The limits come from two hosted comparisons of a program with itself, on a fast and on a slow runner,
+and from the comparison of 0.7.0 with the baseline. Each cell gives the lowest and the highest block:
+
+| Cost | A program with itself | 0.7.0, all six rule sets | 0.7.0, Ofcom alone |
+| --- | ---: | ---: | ---: |
+| Time | 94.9% to 103.0% | 143.1% to 152.1% | 112.5% to 114.9% |
+| Processor time of all threads | 99.0% to 100.8% | 137.3% to 143.6% | 108.7% to 112.4% |
+| Processor time of the busiest thread | 96.6% to 102.5% | 193.5% to 201.3% | 176.0% to 195.7% |
+
+So each limit lies well above what chance gives. 0.7.0 breaks all three under all six rule sets, and
+both limits of processor time under Ofcom alone.
 
 The kernel counts processor time per thread in `/proc`. The comparison reads it every 5 ms, so it
 runs on Linux alone. Each run gets `--threads 24` and 20 GB on every machine, because the command
@@ -103,7 +119,7 @@ Both release programs check the same public clip in turn, and the three costs of
 
 * Good, because the clip has movement and small flashes as a film has them.
 * Good, because anybody with Linux can repeat it.
-* Bad, because the clip is a download, though one of 4 MB.
+* Bad, because the clip is a download, though one of 7 MB.
 
 ### More drawn pictures in `film_speed`
 
