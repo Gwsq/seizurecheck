@@ -76,9 +76,9 @@ more processors checks the same path as the runner.
 Neither demand depends on how fast the machine is. A scan knows of unchanged lines when the result
 of an earlier frame has been taken. In the full parallel pass on four threads at most 48 scans may
 wait for that, so a video with more frames has to take earlier results before it goes on. The
-generated clip has 120 frames and the two real ones 193 or more. Free memory does matter: with too little, the program doesn't
-start this scan. So the test of the generated clip states `--memory 1GB`, and the footage step runs
-alone on a runner with 16 GB.
+generated clip has 120 frames and the two real ones 193 or more. Free memory does matter: with too
+little, the program doesn't start this scan. So the test of the generated clip states `--memory 1GB`,
+and the footage step runs alone on a runner with 16 GB.
 
 The list names two harmless clips, `sintel-credits-slow-fade.mkv` and
 `tears-of-steel-credits-crawl.mov`. Both have light letters on black, where the two rule sets can

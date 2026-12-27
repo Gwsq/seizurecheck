@@ -55,8 +55,8 @@ The parallel path needs at least four threads, distinct rules and progressive
 SDR or sRGB input. The CLI checks the available memory first. The number
 of simultaneous scans starts within the two worker allowances per rule
 in the CLI's memory estimate. With memory to spare the CLI allows more,
-and further workers help while many scans wait. Flash work uses spare
-capacity on frames with little spatial work.
+and further workers help while many scans wait or the analysis waits for
+them. Flash work uses spare capacity on frames with little spatial work.
 
 The flash stages share measurements only while their inputs and histories
 agree. A different darker-state test can separate two pixels' histories
@@ -66,15 +66,14 @@ integer comparison whenever the error bound reaches the threshold.
 
 ### Memory for a single rule set
 
-The figures in this section are those of the time. The thresholds in megabytes changed with the
-estimates
+The figures in this section are those of the time. The thresholds in megabytes changed with the estimates
 ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) and
 [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)). The numbers of scans,
 waiting jobs and queued frames changed too, and a single rule set can now get a replay window from
 `keep_recent`. Today's scans and queues are in `plan_parallel_schedule` and `small_parallel_schedule`
-of `crates/seizurecheck-cli/src/run.rs`. The waiting jobs are in `AsyncPatternBounds::new` of
-`crates/seizurecheck-core/src/analysis/pattern_async.rs`, and for the small pass in
-`SMALL_PASS_PATTERN_QUEUE` of `run.rs`.
+of `crates/seizurecheck-cli/src/run.rs`. The waiting jobs and the further workers are in
+`AsyncPatternBounds::new` of `crates/seizurecheck-core/src/analysis/pattern_async.rs`. For the small pass
+`SMALL_PASS_PATTERN_QUEUE` of `run.rs` sets the waiting jobs.
 
 For a single rule set with a pattern check, four to seven threads allow
 one scan at a time. Eight or more allow two. A worker takes one of that
