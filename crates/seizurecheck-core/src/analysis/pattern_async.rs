@@ -2167,6 +2167,49 @@ mod tests {
             large_pool.caller_scratch.prescan.bound_lines.is_none(),
             "large pool must not allocate caller_scratch during flush"
         );
+
+        // Deterministic check with work guaranteed queued and no worker spawned: `take_next_blocking`
+        // must wait on `rx.recv()` instead of popping from `work.jobs` on the caller thread.
+        large_pool.in_flight = 1;
+        let next_num = large_pool.next_apply;
+        large_pool
+            .shared
+            .work
+            .lock()
+            .unwrap()
+            .jobs
+            .push_back(make_striped_job(next_num));
+        let tx_clone = large_pool.shared.tx.clone();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let _ = tx_clone.send(super::PreScanOut {
+                number: next_num,
+                timestamp: Timestamp {
+                    pts: i64::from(next_num),
+                    time_base: TimeBase::new(1, 30).unwrap(),
+                },
+                offered_end: None,
+                snapshots: Vec::new(),
+                prescanned: Vec::new(),
+                clean_groups: Vec::new(),
+                cancelled: false,
+                restart: None,
+                was_sampled: false,
+            });
+        });
+        let drained = large_pool.take_next_blocking().expect("received synthetic");
+        sender.join().unwrap();
+        assert_eq!(drained.number, next_num);
+        assert_eq!(
+            large_pool.caller_jobs_run, 0,
+            "large pool must not pop queued work onto the caller thread while waiting"
+        );
+        assert_eq!(
+            large_pool.shared.work.lock().unwrap().jobs.len(),
+            1,
+            "queued job must remain untouched when large pool waits on rx.recv()"
+        );
+        large_pool.shared.work.lock().unwrap().jobs.clear();
     }
 
     #[test]
