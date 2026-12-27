@@ -15,8 +15,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "pairs,tears-of-steel-bridge-daylight.mov", ref: b2c41c4f38620635e15c27a22f102d71afcaeb03}
-          - {issue: head, what: "pairs,tears-of-steel-street-pan.mov", ref: b2c41c4f38620635e15c27a22f102d71afcaeb03}
+          - {issue: e8, what: "lint", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "core-analysis", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "core-pattern", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "core-rest", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "agreement", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "cli-steps", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "scan-counts", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "real-steps", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "cross-faults,01,02,03,04,05", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "cross-faults,06,07,08,09,10", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "cross-faults,11,12,13,14,15", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e8, what: "cross-faults,16,17,18,19", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -37,7 +47,7 @@ jobs:
         run: |
           cd work
           mkdir -p target/zz/out target/zz/before
-          cp ../tools/zz/do.sh ../tools/zz/watch.c ../tools/zz/set.c ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
+          cp -r ../tools/zz/cf target/zz/; cp ../tools/zz/do.sh ../tools/zz/watch.c ../tools/zz/set.c ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           case "${{ matrix.issue }}" in cachegrind*) echo "--tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null" > target/zz/tool;; none*) echo "--tool=none" > target/zz/tool;; esac
           case "$WHAT" in refused,*) M="${{ matrix.issue }}"; case "$M" in fixed*) git archive HEAD | tar -x -C target/zz/before;; *) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; esac; echo "${M%%[0-9]*}" > target/zz/mode;; program-pair*|again,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; par,*|pairs,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac

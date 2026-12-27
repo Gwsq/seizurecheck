@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5441,7 +5441,7 @@
+             lo[k] = lo[k].max(begin).min(v);
+             hi[k] = hi[k].min(!begin).max(v);
+             can_rise[k] = (can_rise[k] & !rise) | fall;
+-            can_fall[k] = (can_fall[k] & !fall) | rise;
++            can_fall[k] = can_fall[k] & !fall;
+         }
+     }
+     for k in 0..8 {

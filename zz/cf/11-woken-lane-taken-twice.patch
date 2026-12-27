@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5502,7 +5502,6 @@
+     if PAIR {
+         for k in (0..8).filter(|k| wake_mask >> k & 1 != 0) {
+             alone(k, 0, lanes);
+-            left &= !(LANE_0 << k);
+         }
+     }
+     while left != 0 {

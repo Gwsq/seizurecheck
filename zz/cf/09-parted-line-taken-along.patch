@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5512,7 +5512,7 @@
+         let lane = &mut lanes[idx];
+         let (v, last) = (rows[t][k], found.last[t][k]);
+         if v.abs_diff(last) == limits.change_q
+-            || (PAIR && (lane.peer_idx != u32::MAX || v.min(last) > limits.peer_q))
++            || (PAIR && (v.min(last) > limits.peer_q))
+         {
+             alone(k, found.at & ((1 << place) - 1), lanes);
+             left &= !(LANE_0 << k);

@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5439,7 +5439,7 @@
+             // A crossing begins both bounds anew: the highest or lowest value gives way to `v`.
+             let begin = hit ^ i16::MIN;
+             lo[k] = lo[k].max(begin).min(v);
+-            hi[k] = hi[k].min(!begin).max(v);
++            hi[k] = hi[k].max(v);
+             can_rise[k] = (can_rise[k] & !rise) | fall;
+             can_fall[k] = (can_fall[k] & !fall) | rise;
+         }

@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5527,7 +5527,6 @@
+         } else {
+             v
+         };
+-        lane.edges.last_mut().expect("stripe").extreme = last;
+         lane.edges.push(EdgeQ::new(at0 + t, v > last, v, prev));
+     }
+ }

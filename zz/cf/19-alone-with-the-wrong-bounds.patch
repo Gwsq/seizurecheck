@@ -1,0 +1,13 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5294,8 +5294,8 @@
+     let from = (taken & (LANE_0 << k)).checked_ilog2().map_or(0, |last| {
+         let row = last as usize / 8;
+         let rising = lane.edges.last().expect("stripe").rising();
+-        lower = if rising { i16::MAX } else { vals[row] };
+-        upper = if rising { vals[row] } else { i16::MIN };
++        lower = vals[row];
++        upper = vals[row];
+         row + 1
+     });
+     handle_crossing_scalar_one_q::<PAIR>(

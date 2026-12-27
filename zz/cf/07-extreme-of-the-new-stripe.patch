@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5435,7 +5435,7 @@
+             let fall = mask(down) & can_fall[k];
+             let hit = rise | fall;
+             hits[t / 2][t % 2 * 8 + k] = hit != 0;
+-            last[t][k] = (lo[k] & rise) | (hi[k] & !rise);
++            last[t][k] = (hi[k] & rise) | (lo[k] & !rise);
+             // A crossing begins both bounds anew: the highest or lowest value gives way to `v`.
+             let begin = hit ^ i16::MIN;
+             lo[k] = lo[k].max(begin).min(v);

@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5522,8 +5522,6 @@
+         let at0 = ctx.at0(idx);
+         let prev = if t > 0 {
+             rows[t - 1][k]
+-        } else if at0 > 0 {
+-            ctx.view.get_q(ctx.plane_base + idx - ctx.plane_stride)
+         } else {
+             v
+         };

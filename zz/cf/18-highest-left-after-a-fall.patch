@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5446,7 +5446,7 @@
+     }
+     for k in 0..8 {
+         lo8[k] = (lo[k] & can_rise[k]) | (i16::MAX & !can_rise[k]);
+-        hi8[k] = (hi[k] & can_fall[k]) | (i16::MIN & !can_fall[k]);
++        hi8[k] = hi[k];
+     }
+     let [a, b, c, d] = hits.map(|two_rows| u64::from(pack_16_bools(two_rows)));
+     Crossings {
