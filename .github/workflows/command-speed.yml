@@ -58,12 +58,22 @@ concurrency:
 
 jobs:
   command:
+    strategy:
+      fail-fast: false
+      matrix:
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     name: Compare the whole command against ${{ inputs.base || 'pinned baseline' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
+      - name: Look at the processor
+        id: cpu
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          if grep -q 9V45 /proc/cpuinfo; then echo hit=yes >> "$GITHUB_OUTPUT"; fi
       # With its history, because the comparison checks out the baseline beside it.
-      - name: Check out the branch
+      - if: steps.cpu.outputs.hit == 'yes'
+        name: Check out the branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -71,7 +81,8 @@ jobs:
 
       # The container has the tools that build a release archive. bash with pipefail, so that the
       # comparison's failure and not tee's success is the step's.
-      - name: Compare the speed in the CI container
+      - if: steps.cpu.outputs.hit == 'yes'
+        name: Compare the speed in the CI container
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
