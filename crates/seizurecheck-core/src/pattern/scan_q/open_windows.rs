@@ -31,10 +31,11 @@
 //! **16 bits are enough.** A place takes 14 bits, so it is 0 to 16,383.
 //! - A bracket starts at 0 to 16,384 and ends at -1 to 16,383. The least and the most of a period lie
 //!   between -16,385 and 16,385.
-//! - Eight times the most: it is cut to 0 to 4,095 before, which gives up to 32,760. The cut changes
-//!   no answer. A step whose most is below 2 is closed anyway. In a step that isn't closed for its
-//!   length, the least of the other period is at most `longest`, so at most 4,095. Five times that is
-//!   20,475 and stays below 32,760, as it stays below eight times any longer period.
+//! - Eight times the most is up to 32,760, because the most is cut to 0 to 4,095 before. The cut
+//!   changes no answer. A step whose most is below 2 is closed anyway. In a step that isn't closed for
+//!   its length, the least of the other period is at most `longest`, so at most 4,095. The first
+//!   comparison, of the least with the most and one, holds for it with any most from 4,095 on, so
+//!   eight times the most isn't asked for there.
 //! - Five times the least can wrap in two cases. Above `longest` the step is closed already. Below 0
 //!   the comparison before it, with the most and one, holds already.
 //! - Half of the sum of two extremes is found without the sum, rounded down and up. A sample is above
@@ -352,7 +353,8 @@ fn brackets_8(now: &[i16x8; 4], next: &[i16x8; 4]) -> [i16x8; 2] {
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "vectors stay in registers")]
 fn periods_8([low, high]: [i16x8; 2], [next_low, next_high]: [i16x8; 2]) -> [i16x8; 2] {
-    // The cut keeps eight times the most within 16 bits, see the head of this file.
+    // The cut keeps eight times the most within 16 bits and changes no answer, see the head of this
+    // file.
     let most = from_lane::<2>(high, next_high) - low;
     [
         from_lane::<2>(low, next_low) - high,
