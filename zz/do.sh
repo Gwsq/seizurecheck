@@ -14,6 +14,9 @@ W=$1; case $W in
  red-share) $T --lib -- analysis::lazy_red_share; res red-share $?;;
  apart) $T --lib -- bands pattern_async; res apart $?;;
  core-lib) $T --lib; res core-lib $?;;
+ core-analysis) $T --lib -- analysis::; res core-analysis $?;;
+ core-pattern) $T --lib -- pattern::; res core-pattern $?;;
+ core-rest) $T --lib -- --skip analysis:: --skip pattern::; res core-rest $?;;
  flash) $T --test flash; res flash $?;;
  scans) $T --lib -- analysis:: pattern::detector pattern::scan > /tmp/s.txt 2>&1; r=$?; grep -E 'FAILED|panicked|^test result|random_patterns|every_line_at_once|error' /tmp/s.txt | head -40; res scans $r;;
  fault-scans) $T --lib -- whichever random_patterns lines_that_a_scan > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head; [ $r != 0 ]; res "fault found" $?;;

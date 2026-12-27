@@ -50,10 +50,10 @@ index 0a7802b21..4d2e453c0 100644
 +    scan_q::zz::print();
 +}
 diff --git a/crates/seizurecheck-core/src/pattern/scan_q.rs b/crates/seizurecheck-core/src/pattern/scan_q.rs
-index ba1d55085..75f92bc80 100644
+index ba1d55085..0bf3a5642 100644
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -2179,7 +2179,21 @@ fn refine_for_probe_q_walk(
+@@ -2179,7 +2179,22 @@ fn refine_for_probe_q_walk(
  ) -> (usize, usize) {
      if let Some(pq) = view.plane_q {
          let ramp = Ramp::in_q(edges, k);
@@ -67,6 +67,7 @@ index ba1d55085..75f92bc80 100644
 +        } else { 9 };
 +        let d = zz::dir(stride) * 100;
 +        zz::add(d + class, 1);
++        zz::addw(5 + class, 1);
 +        let (lo, hi) = refine_for_probe_on(edges, pq, ramp, base, stride, k, need_lo, need_hi);
 +        let steps = match class { 3 => lo - raw, 7 => raw - hi, _ => 0 };
 +        if class == 3 { zz::add(d + 20 + zz::bucket(steps), 1); }
@@ -76,25 +77,28 @@ index ba1d55085..75f92bc80 100644
      }
      let ExactLuminance::Plane(plane) = view.oracle else {
          unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
-@@ -2543,11 +2557,13 @@ fn probe_step_q_bracket(
+@@ -2543,11 +2558,15 @@ fn probe_step_q_bracket(
  ) -> bool {
      assert!(k >= 3 && k <= m && m < edges.len());
      let edges = &mut edges[..=m];
 +    zz::add(500, 1);
++        zz::addw(0, 1);
      let (lk, rk) = fast_edge_bracket_q(edges, k);
      let (lk2, rk2) = fast_edge_bracket_q(edges, k - 2);
      let pk_min = lk.saturating_sub(rk2);
      let pk_max = rk - lk2;
      if pk_max < SHORTEST_PERIOD_STEPS || pk_min > longest {
 +        zz::add(501, 1);
++        zz::addw(1, 1);
          return false;
      }
      let (lk1, rk1) = fast_edge_bracket_q(edges, k - 1);
-@@ -2560,14 +2576,29 @@ fn probe_step_q_bracket(
+@@ -2560,14 +2579,32 @@ fn probe_step_q_bracket(
          || (k == 3 && pp_min > pk_max)
          || (k == m && pk_min > pp_max)
      {
 +        zz::add(502, 1);
++        zz::addw(2, 1);
          return false;
      }
      let e4: &[EdgeQ; 4] = edges[k - 3..=k].try_into().expect("k >= 3");
@@ -102,9 +106,11 @@ index ba1d55085..75f92bc80 100644
      let unr_p = usize::from(!e4[2].is_refined()) + usize::from(!e4[0].is_refined());
      if (unr_k | unr_p) == 0 {
 +        zz::add(503, 1);
++        zz::addw(3, 1);
          return true;
      }
 +    zz::add(504, 1);
++        zz::addw(4, 1);
 +    zz::add(520 + unr_k + unr_p, 1);
 +    if let Some(pq) = view.plane_q {
 +        for two in [false, true] {
@@ -120,17 +126,19 @@ index ba1d55085..75f92bc80 100644
      probe_step_q_refine(
          edges, view, base, stride, k, m, longest, lk, rk, lk2, rk2, lk1, rk1, lk3, rk3, pk_min,
          pk_max, pp_min, pp_max, unr_k, unr_p,
-@@ -2954,6 +2985,9 @@ fn probe_runs_q(
+@@ -2954,6 +2991,11 @@ fn probe_runs_q(
      mut visit: impl FnMut(&[EdgeQ], usize, usize, [bool; 2]),
  ) -> Option<bool> {
      let m = edges.len().saturating_sub(usize::from(closed));
 +    zz::add(1200 + 100 * zz::dir(stride) + (m / 4).min(63), 1);
 +    zz::add(1264 + 100 * zz::dir(stride), m);
++    zz::who(false, least);
++    zz::addw(15, 1);
 +    zz::add(1265 + 100 * zz::dir(stride) + usize::from(least).min(9), 1);
      if m + 1 < 2 * usize::from(least) {
          return None;
      }
-@@ -3144,6 +3178,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
+@@ -3144,6 +3186,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
      peer_used: &mut usize,
  ) {
      let n = chunk.len();
@@ -138,7 +146,7 @@ index ba1d55085..75f92bc80 100644
      let mut prev_v = prev0;
      let change_q = limits.change_q;
      let change_u32 = limits.raw.change.cast_unsigned();
-@@ -3372,6 +3407,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
+@@ -3372,6 +3415,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
      }
      *lo = lower;
      *hi = upper;
@@ -146,7 +154,7 @@ index ba1d55085..75f92bc80 100644
  }
  
  /// SSE2-friendly 8-element `i16` `(min, max)` tree reduction (`movdqu` + `pminsw`/`pmaxsw`).
-@@ -3491,6 +3527,7 @@ fn scan_row_tile_q<const PAIR: bool>(
+@@ -3491,6 +3535,7 @@ fn scan_row_tile_q<const PAIR: bool>(
                      continue;
                  }
              }
@@ -154,7 +162,16 @@ index ba1d55085..75f92bc80 100644
              let (cmin, cmax) = minmax_i16_16(vals);
              let nl = lo.min(cmin);
              let nh = hi.max(cmax);
-@@ -5039,6 +5076,9 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
+@@ -4497,6 +4542,8 @@ fn probe_and_write_compact_chains_q_impl(
+         return None;
+     }
+     let mut emit_state = CompactEmitState::default();
++    zz::who(true, active_least);
++    zz::addw(15, 1);
+ 
+     if active_least < 2 || m >= 2048 {
+         if already_finalized {
+@@ -5039,6 +5086,9 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
              v
          }
      };
@@ -164,7 +181,7 @@ index ba1d55085..75f92bc80 100644
      let mut t = t_start;
      while t < 8 {
          if lower == i16::MAX {
-@@ -5261,6 +5301,8 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
+@@ -5261,6 +5311,8 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
              }
          }
      }
@@ -173,7 +190,7 @@ index ba1d55085..75f92bc80 100644
      (lower, upper)
  }
  
-@@ -5539,6 +5581,9 @@ fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
+@@ -5539,6 +5591,9 @@ fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
          }
      }
      let seen_mask = pack_i16_mask8(&seen) & raw_mask;
@@ -183,7 +200,7 @@ index ba1d55085..75f92bc80 100644
      let exact_mask = seen_mask | wake_mask;
      if exact_mask != 0 {
          let mut single_v = [0_i16; 8];
-@@ -5719,8 +5764,10 @@ fn scan_step8_q<const PAIR: bool, A: Lanes>(
+@@ -5719,8 +5774,10 @@ fn scan_step8_q<const PAIR: bool, A: Lanes>(
                      let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
                      *lo8 = out_lo;
                      *hi8 = out_hi;
@@ -194,7 +211,7 @@ index ba1d55085..75f92bc80 100644
                          let r1_m = raw_mask & raw_mask.wrapping_sub(1);
                          if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
                              handle_crossings_1or2_step8_q::<PAIR>(
-@@ -6324,7 +6371,12 @@ fn scan_odd_plat_slice_q(
+@@ -6324,7 +6381,12 @@ fn scan_odd_plat_slice_q(
  
      let (chunks, rem) = slice.as_chunks::<16>();
      for c in chunks {
@@ -207,7 +224,7 @@ index ba1d55085..75f92bc80 100644
              let lo0 = last.min(c[0]);
              let hi0 = last.max(c[0]);
              let mut any_jump = if (hi0.saturating_sub(c_m1) > lo0) & (lo0 <= dark_q) {
-@@ -6351,6 +6403,7 @@ fn scan_odd_plat_slice_q(
+@@ -6351,6 +6413,7 @@ fn scan_odd_plat_slice_q(
                  any_jump |= m;
              }
              if any_jump == 0 {
@@ -215,7 +232,7 @@ index ba1d55085..75f92bc80 100644
                  last = c[15];
                  continue;
              }
-@@ -6471,6 +6524,7 @@ pub(super) fn scan_odd_plat_row_q(
+@@ -6471,6 +6534,7 @@ pub(super) fn scan_odd_plat_row_q(
      dark_q: i16,
  ) -> bool {
      const MIN_PLAT_STREAK: u8 = 11;
@@ -223,7 +240,7 @@ index ba1d55085..75f92bc80 100644
      let width = row_q.len();
      if width <= usize::from(MIN_PLAT_STREAK) {
          return false;
-@@ -10787,3 +10841,36 @@ mod tests {
+@@ -10787,3 +10851,40 @@ mod tests {
          }
      }
  }
@@ -233,6 +250,10 @@ index ba1d55085..75f92bc80 100644
 +pub mod zz {
 +    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 +    pub static C: [AtomicU64; 2048] = [const { AtomicU64::new(0) }; 2048];
++    // The caller: 1 fills the planes, 0 any other search; and its least pairs.
++    std::thread_local! { static W: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
++    pub fn who(planes: bool, least: u8) { W.set(100 * usize::from(planes) + 20 * match least { 0..=2 => 0, 3..=4 => 1, 5 => 2, 6 => 3, _ => 4 }); }
++    pub fn addw(i: usize, n: usize) { add(1800 + W.get() + i, n); }
 +    pub fn add(i: usize, n: usize) { C[i].fetch_add(n as u64, Relaxed); }
 +    pub fn dir(stride: usize) -> usize { match stride { 1 => 0, 1920 => 1, 1921 => 2, _ => 3 } }
 +    pub fn bucket(n: usize) -> usize { match n { 0..=8 => n, 9..=12 => 9, 13..=16 => 10, 17..=32 => 11, 33..=64 => 12, _ => 13 } }

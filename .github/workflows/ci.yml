@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: head, what: scans, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: head, what: core-lib, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: head, what: agreement, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: fault1, what: fault-scans, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: fault2, what: fault-scans, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
+          - {issue: count900, what: program-stripecount, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
+          - {issue: head, what: program-pairstripes, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
