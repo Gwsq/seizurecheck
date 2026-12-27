@@ -409,12 +409,12 @@ known because other programs ran beside it. Parity checks are reported per workl
   differ only in `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports
   had the same byte size and were not compared byte by byte.
 * **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, base `fca747eb3`
-  vs an intermediate build not in this history; the CI gate runs on 4 threads where the old formula
-  already used 2 workers, while the 24-thread figures were measured before `film_speed` was updated
-  from 4 replay workers to 2 and before `release_flash_on_feed_end` was enabled there):** lowered
-  peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t
-  all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings in
-  `docs/performance-baseline.toml` remain unchanged.
+  vs an intermediate build not in this history; all four figures were measured before
+  `release_flash_on_feed_end` was enabled in `film_speed`, and the 24-thread figures were also
+  measured before `film_speed` was updated from 4 replay workers to 2, while the 4-thread CI gate
+  already used 2 workers under the old formula):** lowered peak RSS in all four cases (`-158` MiB
+  at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the
+  ADR 0642 `film_speed` CI ceilings in `docs/performance-baseline.toml` remain unchanged.
 
 The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
 15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
@@ -3752,7 +3752,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     currently caps replay at 2 workers with 6-frame batches to save memory; whether that earlier
     `+468 core-s` / `+14.0 s` penalty (measured with batches of up to 12 frames) still holds is
     open, as 2 workers with 6-frame batches took `2,731.6 s` user time against `2,739.9 s` for the
-    4-worker base on the 580-second passage. Direct 2 versus 3 versus 4 worker comparisons with
+    4-worker base with batches of up to 12 frames on the 580-second passage (so that comparison
+    changes more than the number of workers). Direct 2 versus 3 versus 4 worker comparisons with
     6-frame batches remain to be measured.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
