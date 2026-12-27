@@ -670,7 +670,8 @@ The program:
   read and encode the pictures of the HTML report shortly before the writer needs them; narrows
   ADR 0642, narrowed by ADR 0677
 - [ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md): the store of
-  the pictures lets these threads read at the same time, which helps on Unix; narrows ADR 0672
+  the pictures lets these threads, now up to eight, read at the same time, which helps on Unix;
+  narrows ADR 0672
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454, ADR 0671 and ADR 0674.
 - [ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md): the pictures for the HTML report

@@ -20,7 +20,7 @@ do the helpers get their pictures sooner?
 ## Decision Drivers
 
 * The report has the same bytes.
-* The check holds no more memory.
+* The memory of the check does not grow with the report.
 * The pictures can still leave a full disk when a report could not be written, before it is written again
   ([ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md)).
 
@@ -34,17 +34,25 @@ do the helpers get their pictures sooner?
 ## Decision Outcome
 
 Chosen option: "Every read names its place in the file, and reads share the store", because on Unix the
-helpers then no longer wait for each other's reads, and neither the memory nor the order of the work changes.
-How much time that saves is not measured yet.
+helpers then no longer wait for each other's reads. Writing a report of 5.8 GB took 4.4 to 9.5 s instead of
+11.8 to 22.9 s in [a test of the writing alone](../performance.md#writing-the-pictures-of-the-html-report)
+that read the pictures from the disk. For a whole check of a film it is not measured. Its pictures are probably
+mostly still in memory at the end, so it gains less.
 
 * The store of the pictures is behind a lock that many readers or one writer hold. A read of a picture holds it
   as a reader. Whatever adds, moves or drops pictures holds it alone, so no picture moves during a read.
+* Up to eight threads help instead of four, now that they can read at the same time. At most two encoded
+  pictures wait for each, and `--threads` still limits them. In the same test eight were faster than four
+  in each of the four rounds, 3.3 to 7.9 s.
 * On Windows a read that names its place also moves the place where the file is written next. Every write to
   the file therefore seeks first, as it did before.
 
 ### Consequences
 
-* Good, because on Unix the system gets up to five reads at once, from the four helpers and the writer.
+* Good, because on Unix the system gets up to nine reads at once, from the eight helpers and the writer.
+* Bad, because up to 16 pictures as text and 8 as PNG files are in memory while the report is written, up to
+  about 47 MB for 16:9 video full of noise instead of 24 MB, and more for upright video. As before,
+  `--memory` does not count it. With four threads three help, and it is less than before.
 * Neutral, because Windows runs the reads of one handle one after the other, so nothing is gained there.
 * Neutral, because a picture that is added waits for the reads that are under way. While the report is written
   none is added.
