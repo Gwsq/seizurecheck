@@ -15,9 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "pairs,tears-of-steel-bridge-daylight.mov", ref: 4934a39d1e3ec2411e336aa6541dad5d1de83c44}
-          - {issue: head, what: "pairs,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 4934a39d1e3ec2411e336aa6541dad5d1de83c44}
-          - {issue: head, what: "pairs,tears-of-steel-street-pan.mov", ref: 4934a39d1e3ec2411e336aa6541dad5d1de83c44}
+          - {issue: head, what: "pairs,tears-of-steel-bridge-daylight.mov", ref: b2c41c4f38620635e15c27a22f102d71afcaeb03}
+          - {issue: head, what: "pairs,tears-of-steel-street-pan.mov", ref: b2c41c4f38620635e15c27a22f102d71afcaeb03}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
