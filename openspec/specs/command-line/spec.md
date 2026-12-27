@@ -2079,10 +2079,11 @@ areas, that of the analysis first. The outline SHALL stay that of the analysis.
 
 ### Requirement: The second count must hold the parts of both readings
 
-Where two readings break the limit, each one of the second count SHALL be as close to another one of the analysis as
-the flash area must be, in either order. Or the smaller one SHALL have lost no pixels, while the marked pixels are
-within 2% of the largest reading. The rectangle of each of the two largest readings of the analysis SHALL hold as many
-marked pixels as that reading counted, less 2% of the flash area. Otherwise the command SHALL mark no pixels.
+Of the two largest readings, those of the second count SHALL be as close to those of the analysis as the flash area
+must be, in either order. A missing one has 0 pixels. Or the smaller one SHALL have at least as many pixels as in the
+analysis, while the marked pixels are within 2% of the largest reading. The rectangle of each of the two in the
+analysis SHALL hold as many marked pixels as that reading, less 2% of the flash area. Otherwise the command SHALL
+mark no pixels.
 
 #### Scenario: A part of the picture is missing
 
