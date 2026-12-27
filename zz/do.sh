@@ -50,6 +50,8 @@ W=$1; case $W in
   (cd target/zz/before && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/before; res build $?
   printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
   one() { mkdir -p /tmp/a$1; (cd /tmp/a$1; "${@:2}" /tmp/before --threads 4 --memory 14GB --no-html --json r.json $SEIZURECHECK_FOOTAGE/$CLIP > log 2>&1; echo $? > code); echo "RES run $1 exit $(cat /tmp/a$1/code) $(md5sum < /tmp/a$1/r.json 2>/dev/null | cut -c1-8) $(grep refs /tmp/a$1/log)"; [ -s /tmp/a$1/r.json ] || grep -v '^==' /tmp/a$1/log | tail -n 40 | cut -c1-400 | sed "s/^/LOG $1 /"; free -m | sed -n 2p; }
+  if [ -f target/zz/tool ]; then TOOL=$(cat target/zz/tool); E=$((SECONDS + 4200)); n=100
+    while [ $SECONDS -lt $E ]; do for j in 1 2; do n=$((n+1)); one $n valgrind --fair-sched=yes $TOOL & done; wait; done; exit 0; fi
   for i in $(seq 30); do one $i; done
   for i in 41 42; do one $i valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/$i.cg & done; wait;;
  par,*) CLIP=${W#par,}; (apt-get update && apt-get install -y valgrind python3) >/dev/null 2>&1
