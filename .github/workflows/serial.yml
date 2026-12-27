@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - { name: clippy, run: "cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && exit $f" }
-          - { name: fault falls left out, run: "sed -i 's/if rise.max(fall) >= least_change {/if rise.max(fall \& 0) >= least_change {/' crates/seizurecheck-core/src/flash/moving.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- flash::moving" }
+          - { name: fault falls left out, run: "sed -i 's/if rise.max(fall) >= least_change {/if rise.max(fall - fall) >= least_change {/' crates/seizurecheck-core/src/flash/moving.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- flash::moving" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
