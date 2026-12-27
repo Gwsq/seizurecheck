@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2655,7 +2655,6 @@
+         let in_window = self.window_frames.len() + frames.len();
+         let most_buffers = self
+             .ring_buffers_allocated
+-            .saturating_add(frames.len())
+             .saturating_add(self.union.or_buffers_allocated.max(in_window))
+             .saturating_add(self.union.and_buffers_allocated.max(in_window));
+         let starts = self.window_from.last().copied().into_iter();

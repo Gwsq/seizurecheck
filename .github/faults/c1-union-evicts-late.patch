@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -3363,7 +3363,7 @@
+             self.recycle_and_bits(old.and_bits);
+         }
+         let mut evicted_back = false;
+-        while let Some((frame, _)) = self.frames.pop_front_if(|&mut (f, _)| f < window_from) {
++        while let Some((frame, _)) = self.frames.pop_front_if(|&mut (f, _)| f + 1 < window_from) {
+             self.evicted_up_to = self.evicted_up_to.max(frame);
+             if self.back_start_idx > 0 {
+                 self.back_start_idx -= 1;

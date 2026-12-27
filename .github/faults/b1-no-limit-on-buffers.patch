@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2667,7 +2667,6 @@
+             || frames
+                 .first()
+                 .is_none_or(|red| red.number as usize != recorded + 1)
+-            || most_buffers > self.max_ring_buffers
+         {
+             return;
+         }
