@@ -1,54 +1,28 @@
-# Experiment: checks and programs of the end of a check. Never merged.
-name: End of a check trial
+# Experiment: the program that times the writing of a large report. Never merged.
+name: End of a check bench
 on:
   push:
-    branches: ['tmp/900-end-bench']
+    branches: ['tmp/900-end-bench-program']
 permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  SIDE: 463b0dd0166a834827c83959e60fbd947c75b653
-  E4: 78dc63d41e1b7f855486be70bb3fffb244f8ca6c
 jobs:
-  part:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: clippy side, ref: SIDE, run: "cargo fmt --all --check; f=$?; cargo xtask fetch-ffmpeg && cargo clippy --locked -p seizurecheck-cli --all-targets -- -D warnings && exit $f" }
-          - { name: tests side, ref: SIDE, run: "cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli" }
-          - { name: fault one read at a time, ref: SIDE, run: "sed -i 's/let state = self.pictures.state();/let state = self.pictures.state_to_change();/' crates/seizurecheck-cli/src/waiting.rs && git diff --stat && cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli --lib waiting" }
-          - { name: adr and wording, ref: SIDE, run: "cargo xtask check-adr && cargo xtask check-wording" }
-          - { name: clippy with E4, ref: E4, run: "cargo fmt --all --check; f=$?; cargo xtask fetch-ffmpeg && cargo clippy --locked --workspace --all-targets -- -D warnings && exit $f" }
-          - { name: tests with E4, ref: E4, run: "cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli" }
-    name: ${{ matrix.name }}
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - env:
-          PART: ${{ matrix.run }}
-          REF: ${{ matrix.ref }}
-        run: |
-          git checkout -q --detach "${!REF}"
-          ci/run bash -c "git config --global --add safe.directory /work; $PART"
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - shell: bash
-        run: |
-          git checkout -q --detach "$SIDE"
-          rustup toolchain install
-          export FFMPEG_DIR="$RUNNER_TEMP/ffmpeg"
-          cargo xtask fetch-ffmpeg
-          cargo clippy --locked -p seizurecheck-cli --lib --tests -- -D warnings
-          cargo test --locked -p seizurecheck-cli --lib waiting
+      - run: |
+          set -euo pipefail
+          mkdir -p programs && chmod 777 programs
+          ci/run bash -c 'set -euo pipefail; cargo test --locked --release -p seizurecheck-report --lib --no-run --message-format=json > /tmp/m.json; p=$(grep -o "\"executable\":\"[^\"]*\"" /tmp/m.json | tail -1 | cut -d\" -f4); echo "$p"; cp "$p" /work/programs/end-bench'
+          ls -l programs/end-bench
+          head -c 55000000 /dev/urandom > /tmp/store
+          for r in lock side; do STORE=/tmp/store OUT=/tmp/out-$r READ=$r programs/end-bench end_bench --ignored --nocapture | grep seconds; done
+          cmp /tmp/out-lock /tmp/out-side
+          sha256sum programs/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: bench, path: programs, retention-days: 7 }
