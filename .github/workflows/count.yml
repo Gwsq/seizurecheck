@@ -16,7 +16,7 @@ jobs:
           - name: clippy
             run: cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
           - name: tests
-            run: cargo test --locked -p seizurecheck-core --lib -- flash:: photometry
+            run: 'cargo test --locked -p seizurecheck-core --lib -- flash:: photometry'
           - name: base
             run: git checkout -q 7ba44d08a && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist && cp $CARGO_TARGET_DIR/release/seizurecheck dist/base
           - name: new
