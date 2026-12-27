@@ -2588,7 +2588,7 @@ each build, so the spread between runs isn't known.
 The published Linux programs use musl, which asks the system for each block of 128 KiB or more and
 returns it at once. Every new plane of a 1080p frame then costs page faults. Since
 [ADR 0660](adr/0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) a
-dropped frame returns its planes to a pool that all decoders of one check share. Each thread also keeps the
+dropped frame returns the planes that are its own to a pool that all decoders of one check share. Each thread also keeps the
 buffers in which the analysis in one pass splits the colours for the red check, before that about 530
 new ones per picture, and those for the directions of the changes, about 380 new pairs per picture.
 
@@ -2648,8 +2648,9 @@ of a single clip differed by up to about 2% in both directions between the same 
 FFmpeg decodes 1080p H.264 video into rows of 1920 and 960 bytes with nothing between them, the same
 bytes a frame has. Since
 [ADR 0629](adr/0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md) a frame then keeps
-FFmpeg's buffers, and no picture is copied. Rows with a gap behind them, video that can hold single
-fields, other codecs and more than 8 bits are still copied.
+FFmpeg's buffers instead of a copy. Rows with a gap behind them, video that can hold single fields, other
+codecs and more than 8 bits are still copied, and so is every picture after a seek, as in the detailed
+replay.
 
 A small program of its own decoded two passages of 60 s of *Dominion* (1,502 frames each) with four
 decoder threads and read every sample on two more, with up to 80 frames waiting in between. It ran 6 times

@@ -12,6 +12,8 @@ Narrowed by [ADR 0246](0246-read-additional-chroma-layouts-with-sample-repetitio
 
 Narrowed by [ADR 0396](0396-native-8-bit-planar-ycbcr-frame-storage.md), which stores 8-bit planar Y'CbCr frames natively in 8-bit vectors alongside the 16-bit layout.
 
+Narrowed by [ADR 0629](0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md), which lets a frame of 8-bit H.264 video share FFmpeg's buffers instead of a copy.
+
 
 ## Context and Problem Statement
 

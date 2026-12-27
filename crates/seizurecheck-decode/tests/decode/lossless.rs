@@ -1,6 +1,8 @@
 //! Every sample of the fixtures that lose nothing: the decoded frames must equal the frames
 //! `seizurecheck-testgen` renders from the definition the fixtures were encoded from.
 
+use std::collections::BTreeSet;
+
 use seizurecheck_core::frame::{Frame, Pixels};
 
 use crate::support::pattern;
@@ -388,6 +390,12 @@ fn frames_keep_their_samples_while_and_after_the_decoder_goes_on() {
                 .map(|frame| frame.unwrap())
                 .collect();
             assert!(copied.len() > 1, "{name}");
+            // No frame gets the memory of one that is still held.
+            let places: BTreeSet<usize> = kept
+                .iter()
+                .map(|frame| last_planes(frame.pixels()).0[0])
+                .collect();
+            assert_eq!(places.len(), kept.len(), "{name}");
             assert_eq!(kept.len(), copied.len(), "{name}");
             for (index, (kept, copied)) in kept.iter().zip(&copied).enumerate() {
                 assert!(planes_of_bytes(kept) == *copied, "frame {index} of {name}");

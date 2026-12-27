@@ -42,14 +42,19 @@ this holds:
 * The plane is 8 bits deep, its samples lie side by side, and the picture has no opacity.
 * A row takes exactly as many bytes as the plane is wide, so nothing lies between two rows. A picture
   that the stream crops on the left or on the right never fits.
-* The stream is H.264, and no slice so far belongs to a parameter set that allows field pictures.
+* The stream is H.264, and every sequence parameter set that FFmpeg can hold allows whole frames only.
 
-FFmpeg counts the references to a buffer and gives it to a new picture only when nobody holds it. The
-one H.264 picture that its decoder can still write to after it returned it is a field picture whose other
+FFmpeg counts the references to a buffer and gives it to a new picture only when nobody holds it. The one
+H.264 picture that its decoder can still write to after it returned it is a field picture whose other
 field comes later (`missing_fields` in `h264_field_start` in `libavcodec/h264_slice.c`). seizurecheck
-refuses a stream with a lone field ([ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md)),
-but the frames before the refusal would already be shared. The condition on the parameter sets shuts the
-case out. Other codecs keep the copy until somebody has looked at their decoders in the same way.
+refuses such a stream before FFmpeg returns the picture
+([ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md)). The
+condition on the parameter sets is a second safeguard, which does not depend on that refusal. It counts a
+set that no picture uses, and it takes for granted that a set allows fields where FFmpeg can read a unit in
+another way than seizurecheck.
+
+After a seek, as in the detailed replay, every picture is copied, because seizurecheck has not read every
+unit before it. Other codecs keep the copy until somebody has looked at their decoders in the same way.
 
 ### Consequences
 
@@ -60,16 +65,21 @@ case out. Other codecs keep the copy until somebody has looked at their decoders
 * Bad, because the memory of these frames belongs to one decoder. The next decoder of the same file
   starts with new buffers, where the pool of
   [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) kept them.
+* Bad, because FFmpeg frees the unused buffers of a closed decoder only when the last frame of that decoder
+  is dropped. The pool of ADR 0660 keeps at most 48 planes.
 * Bad, because programs that use the library and build 8-bit frames have to turn their `Vec<u8>` into a
   `BytePlane`.
 
 ### Confirmation
 
 `a_plane_stays_where_ffmpeg_wrote_it_only_when_nothing_can_change_it_or_lie_between_its_rows` in
-`crates/seizurecheck-decode/src/ffi/mod.rs` checks each condition.
+`crates/seizurecheck-decode/src/ffi/mod.rs` checks the length of the rows, their number and the fields.
+`pictures_are_whole_frames_only_while_every_set_that_ffmpeg_can_hold_says_so` in
+`crates/seizurecheck-decode/src/h264.rs` checks the condition on the parameter sets.
 `frames_keep_their_samples_while_and_after_the_decoder_goes_on` in
 `crates/seizurecheck-decode/tests/decode/lossless.rs` holds every frame of a video until the decoder is
-gone and compares it with a copy made at once, with one and with four decoder threads.
+gone and compares it with a copy made at once, with one and with four decoder threads. No two of them may
+share memory.
 
 ## Pros and Cons of the Options
 
