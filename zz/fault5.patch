@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index aec0aa3dd..24fc42e09 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1704,7 +1704,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+         let map_at_once = reading == Reading::Map;
+         let ended = |scratch: &mut PreScanScratch, found: &[&PreScanned]| {
+             let too_little = scratch.take_part_was_too_little();
+-            if part_first && place == 0 {
++            if part_first && place == 1 {
+                 shared.newest_part.record(job.number, too_little);
+             }
+             reading.needed(found, too_little)

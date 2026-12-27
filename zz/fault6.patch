@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index aec0aa3dd..f3f66aa49 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1807,7 +1807,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+                 ] {
+                     count.fetch_add(u64::from(step >= least), Ordering::Relaxed);
+                 }
+-                before = Some(ended(scratch, &[&res_a, &res_b]));
++                before = Some(ended(scratch, &[&res_a, &res_b])).filter(|_| false);
+                 clean_groups[first_idx] = clean_a;
+                 clean_groups[second_idx] = clean_b;
+                 if res_a.known_mapped() != Some(false) || res_b.known_mapped() != Some(false) {
