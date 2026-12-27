@@ -100,43 +100,58 @@ impl BandCells {
         falling: &[u64],
         nz_blocks: Option<u64>,
     ) {
-        if self.cells.side == CELL
-            && width.is_multiple_of(64)
-            && rising.len() <= 64
-            && let Some(mut nz) = nz_blocks
-        {
-            let words_per_row = width / 64;
-            while nz != 0 {
-                let blk = nz.trailing_zeros() as usize;
-                nz &= nz - 1;
-                let line = blk / words_per_row;
-                let w_col = blk % words_per_row;
-                let cell_row = (rows.start + line) / CELL;
-                let cell_off = cell_row * self.cells.columns + w_col * 8;
-                let rw = rising[blk];
-                if rw != 0 {
-                    let bytes = ones_of_each_byte(rw);
-                    self.rising += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
-                    let dst: &mut [u8; 8] = (&mut self.cells.rising[cell_off..cell_off + 8])
-                        .try_into()
-                        .expect("8 whole cells");
-                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
-                }
-                let fw = falling[blk];
-                if fw != 0 {
-                    let bytes = ones_of_each_byte(fw);
-                    self.falling += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
-                    let dst: &mut [u8; 8] = (&mut self.cells.falling[cell_off..cell_off + 8])
-                        .try_into()
-                        .expect("8 whole cells");
-                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
-                }
-            }
+        if let Some(nz) = self.blocks_of_whole_cells(width, rising.len(), nz_blocks) {
+            self.add_blocks(width, rows.start, nz, |block| {
+                [rising[block], falling[block]]
+            });
             return;
         }
         let (r_add, f_add) = self.cells.add_bits_counted(width, rows, rising, falling);
         self.rising += r_add;
         self.falling += f_add;
+    }
+
+    /// `nz_blocks` where [`Self::add_blocks`] can add a tile of `blocks` words of 64 pixels: each
+    /// word then fills eight whole cells of one row.
+    fn blocks_of_whole_cells(
+        &self,
+        width: usize,
+        blocks: usize,
+        nz_blocks: Option<u64>,
+    ) -> Option<u64> {
+        nz_blocks.filter(|_| self.cells.side == CELL && width.is_multiple_of(64) && blocks <= 64)
+    }
+
+    /// Adds the rising and falling bits that `bits_of` gives for each block of 64 pixels in `nz`.
+    /// The blocks are numbered from the row `first_row` of the band on.
+    fn add_blocks(
+        &mut self,
+        width: usize,
+        first_row: usize,
+        mut nz: u64,
+        bits_of: impl Fn(usize) -> [u64; 2],
+    ) {
+        let words_per_row = width / 64;
+        while nz != 0 {
+            let block = nz.trailing_zeros() as usize;
+            nz &= nz - 1;
+            let cell_row = (first_row + block / words_per_row) / CELL;
+            let cell = cell_row * self.cells.columns + block % words_per_row * 8;
+            let [rising, falling] = bits_of(block);
+            for (bits, counts, total) in [
+                (rising, &mut self.cells.rising, &mut self.rising),
+                (falling, &mut self.cells.falling, &mut self.falling),
+            ] {
+                if bits != 0 {
+                    let bytes = ones_of_each_byte(bits);
+                    *total += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                    let counts: &mut [u8; 8] = (&mut counts[cell..cell + 8])
+                        .try_into()
+                        .expect("8 whole cells");
+                    *counts = (u64::from_le_bytes(*counts) + bytes).to_le_bytes();
+                }
+            }
+        }
     }
 
     /// [`Self::add_bits_nz`] with the transitions of a tile that `strong` holds too.
@@ -148,13 +163,22 @@ impl BandCells {
         strong: &[u64],
         nz_blocks: Option<u64>,
     ) {
+        if let Some(nz) = self.blocks_of_whole_cells(width, rising.len(), nz_blocks) {
+            self.add_blocks(width, rows.start, nz, |block| {
+                [
+                    rising[block] & strong[block],
+                    falling[block] & strong[block],
+                ]
+            });
+            return;
+        }
         let both = |bits: &[u64]| -> Vec<u64> {
             bits.iter()
                 .zip(strong)
                 .map(|(own, strong)| own & strong)
                 .collect()
         };
-        self.add_bits_nz(width, rows, &both(rising), &both(falling), nz_blocks);
+        self.add_bits_nz(width, rows, &both(rising), &both(falling), None);
     }
 
     /// Adds row-strided packed bitsets (`words_per_row` words per row) for `rows` and updates
@@ -2050,8 +2074,8 @@ fn rounded(value: i64, by: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces, Reach,
-        Through, cell_of, cell_side,
+        BandCells, CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces,
+        Reach, Through, cell_of, cell_side, pixels_of,
     };
     use crate::flash::counting::Bounds;
     use crate::flash::detection::Direction;
@@ -2764,6 +2788,68 @@ mod tests {
                 cells.add_strong(width, rows.start, &transitions[part], light, limit);
             }
             assert_eq!(cells, expected, "{width} by {height}");
+        }
+    }
+
+    #[test]
+    fn strong_bits_of_a_tile_count_the_pixels_that_are_strong_and_change() {
+        let mut seed = 0x5eed_u64;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        // Whole words, a tile over 64 words, whose blocks are not named, rows that end inside a
+        // word, and cells of 4 pixels.
+        for (width, height, tile_rows) in [
+            (1920, 1080, 2),
+            (1920, 1080, 4),
+            (640, 1080, 2),
+            (1910, 1080, 2),
+            (128, 32, 2),
+        ] {
+            let side = cell_side(width, height);
+            let rows = 16;
+            let mut counted = BandCells::empty(width, rows, side);
+            let mut expected = CellCounts::empty(width, rows, side);
+            for first_row in (0..rows).step_by(tile_rows) {
+                let blocks = (width * tile_rows).div_ceil(64);
+                // About a third of the words are zero.
+                let mut word = || match random() % 3 {
+                    0 => 0,
+                    _ => random() & random(),
+                };
+                let mut words = || -> Vec<u64> { (0..blocks).map(|_| word()).collect() };
+                let (rising, mut falling, strong) = (words(), words(), words());
+                for (falling, rising) in falling.iter_mut().zip(&rising) {
+                    *falling &= !rising;
+                }
+                for pixel in 0..width * tile_rows {
+                    let bit = |words: &[u64]| words[pixel / 64] >> (pixel % 64) & 1 != 0;
+                    let cell = cell_of(first_row * width + pixel, width, side);
+                    if bit(&strong) {
+                        expected.rising[cell] += u8::from(bit(&rising));
+                        expected.falling[cell] += u8::from(bit(&falling));
+                    }
+                }
+                let changed = (blocks <= 64).then(|| {
+                    (0..blocks)
+                        .filter(|&block| rising[block] | falling[block] != 0)
+                        .fold(0_u64, |changed, block| changed | 1 << block)
+                });
+                counted.add_strong_bits(
+                    width,
+                    first_row..first_row + tile_rows,
+                    [&rising, &falling],
+                    &strong,
+                    changed,
+                );
+            }
+            assert_eq!(counted.cells, expected, "{width}, {tile_rows} rows a tile");
+            assert_eq!(counted.rising, pixels_of(&expected.rising));
+            assert_eq!(counted.falling, pixels_of(&expected.falling));
+            assert!(counted.rising > 0 && counted.falling > 0);
         }
     }
 

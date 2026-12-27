@@ -2374,6 +2374,36 @@ The time was measured earlier the same day on the idle machine, with a trial ver
 pool of its own. It is the median of three runs on the cut of 120 s: 29.0 s before and 28.3 s after
 under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed by 0.2% at most.
 
+### Strong changes of a tile without two lists
+
+For the flashes that move, each tile of two rows also adds up the changes that are too strong for a
+relaxed limit. It wrote the rising and the falling ones into two new lists of 480 bytes and then
+counted those. On the cut from 650 s below these lists were 16% of all allocations. Now the two
+words are combined while they are counted. This holds for frames whose width is a multiple of 64
+pixels and whose tiles have at most 64 words, such as 1080p. Other frames still take the lists.
+
+The release programs for Linux on x86-64, built from 7ba44d08 and from this change, checked three
+cuts of *Tears of Steel* on 2026-12-27 on GitHub's runners with 4 processors: 10 s each, encoded
+again at 1080p and 25 frames per second, all six rule sets, 24 threads, `--memory 20GB`, JSON and
+HTML. Each cut ran on three machines with ten pairs in the order before, after, after, before. The
+table gives the mean of the 15 groups of four runs with twice its standard error.
+
+| Cut | Processor time before | Processor time | Elapsed time |
+| --- | ---: | ---: | ---: |
+| from 44 s | 82.4 s | -1.05% ± 0.21 | -1.20% ± 0.26 |
+| from 488 s | 139.0 s | -0.66% ± 0.10 | -0.76% ± 0.25 |
+| from 650 s | 114.2 s | -0.84% ± 0.41 | -0.85% ± 0.54 |
+
+Each machine encoded its own cuts. On each machine all reports are the same byte for byte, before
+and after. The median of the most memory differs by less than 0.1%. The processor time of the cut
+from 650 s fell by 0.40, 0.58 and 1.54% on the three machines. On the last one, two of the five
+groups fell by 2.7 and 2.8% and the others by 0.6 to 1.0%.
+
+The gain comes from musl's allocator, which has one lock for all threads. In a trial with mimalloc
+3.7.2 in its place, which gave freed memory back at once, the change made no difference: the
+processor time over the same three cuts changed by -0.04% ± 0.11. That trial used 95002aa2, a commit
+with other changes to the memory. The allocators of glibc, macOS and Windows were not measured.
+
 ### Fine patterns under WCAG at other sizes than 1080p
 
 [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) leaves transitions in
