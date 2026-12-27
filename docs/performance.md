@@ -3006,6 +3006,14 @@ The median is 0.8% to 1.6% lower on four clips. On two of them, and on the stree
 higher, the spread reaches past 100%. The reports and exit codes of all runs were the same byte for byte,
 also with 1 and 4 threads.
 
+Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
+rule sets at 1080p the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
+3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
+again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
+them wait on the disk. Pictures on the disk no longer count as memory
+([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
+change yet.
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same
