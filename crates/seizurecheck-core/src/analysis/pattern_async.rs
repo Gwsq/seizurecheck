@@ -2179,27 +2179,13 @@ mod tests {
             .unwrap()
             .jobs
             .push_back(make_striped_job(next_num));
-        let tx_clone = large_pool.shared.tx.clone();
-        let sender = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            let _ = tx_clone.send(super::PreScanOut {
-                number: next_num,
-                timestamp: Timestamp {
-                    pts: i64::from(next_num),
-                    time_base: TimeBase::new(1, 30).unwrap(),
-                },
-                offered_end: None,
-                snapshots: Vec::new(),
-                prescanned: Vec::new(),
-                clean_groups: Vec::new(),
-                cancelled: false,
-                restart: None,
-                was_sampled: false,
-            });
-        });
-        let drained = large_pool.take_next_blocking().expect("received synthetic");
-        sender.join().unwrap();
-        assert_eq!(drained.number, next_num);
+        let (disconnected_tx, disconnected_rx) = std::sync::mpsc::channel();
+        drop(disconnected_tx);
+        large_pool.rx = disconnected_rx;
+        assert!(
+            large_pool.take_next_blocking().is_none(),
+            "large pool must return None when rx disconnects instead of running queued work on caller"
+        );
         assert_eq!(
             large_pool.caller_jobs_run, 0,
             "large pool must not pop queued work onto the caller thread while waiting"

@@ -163,17 +163,19 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
   120-second passage are slightly faster in wall time, user time, system time and page faults than
   the unmodified base.
 * Good, because paired `film_speed` peak RSS drops below the prior base at both 4 and 24 threads
-  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom; the CI gate runs
-  on 4 threads where the old formula already used 2 workers, so only the 24-thread figures were
-  measured before `film_speed` was aligned to 2 workers and `release_flash_on_feed_end`) without
-  raising the ADR 0642 CI ceilings.
+  (`-158` MiB at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t
+  Ofcom; all four figures were measured before `release_flash_on_feed_end` was enabled in
+  `film_speed`, and the 24-thread figures were also measured before `film_speed` was aligned from 4
+  replay workers to 2, while the 4-thread CI gate already used 2 workers under the old formula)
+  without raising the ADR 0642 CI ceilings.
 * Bad, because capping `replay_worker_count` to `2` and `current_batch_cap` to `6` limits maximum
   concurrent stretch parallelism when a video has four or more simultaneous long stretches, and the
   full-film speed impact of 2 replay workers remains open: an earlier full-film experiment logged
   in [Performance](../performance.md) with batches of up to 12 frames measured `+468` core-s and
   `+14.0` s wall time for `2 x 12t` against `4 x 6t` replay, whereas on the 580-second passage with
-  6-frame batches 2 workers took `2,731.6` s of user time against `2,739.9` s for the base with 4
-  workers; direct 2 versus 3 versus 4 worker measurements with 6-frame batches are still needed.
+  6-frame batches 2 workers took `2,731.6` s of user time against `2,739.9` s for the 4-worker base
+  with batches of up to 12 frames (so that comparison changes more than the number of workers);
+  direct 2 versus 3 versus 4 worker measurements with 6-frame batches are still needed.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
 * Neutral, because the per-pixel memory estimates in `memory.rs`

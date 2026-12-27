@@ -342,6 +342,9 @@ impl PatternStage {
 pub struct Analyzer {
     pass: MeasurementPass,
     unresolved: bool,
+    /// Set once Pass-1 buffers have been released so offering further frames returns
+    /// [`AnalysisError::Pass1BuffersReleased`] instead of silently recounting on emptied state.
+    pub(super) pass1_released: bool,
     offered_end: Option<Timestamp>,
     format: FrameFormat,
     frame: FrameSize,
@@ -1918,6 +1921,9 @@ impl Analyzer {
     /// the video has more frames than the analysis can number. A refused
     /// frame changes nothing.
     pub fn push(&mut self, frame: &Frame) -> Result<(), AnalysisError> {
+        if self.pass1_released {
+            return Err(AnalysisError::Pass1BuffersReleased);
+        }
         if self.limits.is_some() {
             // Without the next frame's time no frame can be skipped.
             return self.offer(frame, None).map(|_| ());
@@ -1939,6 +1945,9 @@ impl Analyzer {
         frame: &Frame,
         next: Option<Timestamp>,
     ) -> Result<Offered, AnalysisError> {
+        if self.pass1_released {
+            return Err(AnalysisError::Pass1BuffersReleased);
+        }
         // The bounds read each frame as it is.
         if self.pass.uses_bounds()
             && (frame.stripe_lines().is_some()
@@ -2559,6 +2568,7 @@ impl Analyzer {
     /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
     /// does not peak on top of dead Pass-1 flash state.
     pub(super) fn release_pass1_flash_only(&mut self) {
+        self.pass1_released = true;
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2642,6 +2652,7 @@ impl Analyzer {
         reason = "parallelizes deallocation of every independent Pass-1 subsystem before replay"
     )]
     pub(super) fn release_pass1_buffers(&mut self) {
+        self.pass1_released = true;
         for history in &mut self.tier_red {
             history.release();
         }
