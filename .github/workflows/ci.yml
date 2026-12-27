@@ -15,19 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: e9, what: "lint", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "core-analysis", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "core-pattern", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "core-rest", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "agreement", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "cli-steps", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "scan-counts", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "par,tears-of-steel-bridge-daylight.mov", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "par,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "cross-faults,01,02,03,04,05,20", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "cross-faults,06,07,08,09,10,21", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "cross-faults,11,12,13,14,15,22", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
-          - {issue: e9, what: "cross-faults,16,17,18,19,23", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: t7, what: "lint", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: t7, what: "allocator", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: t7, what: "cli-unit", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: t7, what: "settings,tears-of-steel-street-pan.mov", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: t7, what: "settings,big-buck-bunny-fast-cuts-1080p30.mp4", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: t7, what: "settings,tears-of-steel-bridge-daylight.mov", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
