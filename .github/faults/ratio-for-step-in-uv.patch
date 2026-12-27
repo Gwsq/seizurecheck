@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 5c54e0205..c7aac9af9 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -7498,7 +7498,7 @@ fn share_pair_todo_uv_soa(
+                     if turn[0] == turn[1] && turn[1] == turn[2] {
+                         stored_grey(steps)
+                     } else {
+-                        stored_ratio(tr, to, steps)
++                        stored_ratio(tr, to, None)
+                     }
+                 }
+             };

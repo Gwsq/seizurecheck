@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 5c54e0205..0d808c509 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -6819,7 +6819,7 @@ fn share_pair_todo_ratio_soa(
+             let q_base = if r == g && g == bl {
+                 grey
+             } else {
+-                stored_ratio(s_r, s_o, steps)
++                stored_ratio(s_r, s_o, None)
+             };
+             let q_new = if q_base < SHARE_EXTREME_UV_BIT {
+                 q_base | SHARE_WAS_TURNING_BIT
