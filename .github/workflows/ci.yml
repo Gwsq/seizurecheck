@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: loud1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: noall1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: nothreshold1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: notrim1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: onecpu1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: musl1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: head, what: "allocator", ref: 51f7f4008b0614750b118911bcb0df8c5212925e}
+          - {issue: head, what: "program-keep", ref: 51f7f4008b0614750b118911bcb0df8c5212925e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
