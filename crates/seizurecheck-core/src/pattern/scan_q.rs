@@ -2574,6 +2574,27 @@ fn probe_step_q_bracket(
     )
 }
 
+/// Starts the first read that refining `edges[k]` will need, without waiting for it.
+#[inline(always)]
+fn touch_first_read(edges: &[EdgeQ], pq: &[i16], base: usize, stride: usize, k: usize, lo: usize, hi: usize) {
+    let edge = edges[k];
+    if edge.is_refined() { return; }
+    let at = edge.at();
+    let first = if lo > at { at + 1 } else if hi < at { at.saturating_sub(2) } else { at.saturating_sub(1) };
+    std::hint::black_box(pq.get(base + first * stride).copied());
+}
+
+/// Starts the first read of every edge of a line.
+#[inline(never)]
+fn touch_line(edges: &mut [EdgeQ], view: PlaneView<'_>, base: usize, stride: usize, m: usize) {
+    if crate::dbg_count::VARIANT.get() != 3 || stride == 1 { return; }
+    let Some(pq) = view.plane_q else { return };
+    for k in 1..m {
+        let (l, r) = fast_edge_bracket_q(edges, k);
+        touch_first_read(edges, pq, base, stride, k, l, r);
+    }
+}
+
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -2604,6 +2625,21 @@ fn probe_step_q_refine(
     unr_p: usize,
 ) -> bool {
     assert!(k >= 3 && k < edges.len());
+    let variant = crate::dbg_count::VARIANT.get();
+    if (variant == 1 || variant == 2) && stride != 1
+        && let Some(pq) = view.plane_q
+    {
+        touch_first_read(edges, pq, base, stride, k, lk, rk);
+        touch_first_read(edges, pq, base, stride, k - 2, lk2, rk2);
+        touch_first_read(edges, pq, base, stride, k - 1, lk1, rk1);
+        touch_first_read(edges, pq, base, stride, k - 3, lk3, rk3);
+        if variant == 2 && k >= 6 {
+            for i in [k - 4, k - 5] {
+                let (l, r) = fast_edge_bracket_q(edges, i);
+                touch_first_read(edges, pq, base, stride, i, l, r);
+            }
+        }
+    }
     let k_last =
         unr_p < unr_k || (unr_p == unr_k && (rk1 - lk1) + (rk3 - lk3) < (rk - lk) + (rk2 - lk2));
     for is_k_pair in [!k_last, k_last] {
@@ -2971,6 +3007,8 @@ fn probe_runs_q(
     if !closed {
         close_edges_q(edges, len, bounds_q);
     }
+    let _timed = crate::dbg_count::Timed::new(stride, m);
+    touch_line(edges, view, base, stride, m);
     let w_len = 2 * usize::from(least) - 3;
     let longest = limits.longest;
     let mut ok_bits: u32 = 0;
@@ -4537,6 +4575,8 @@ fn probe_and_write_compact_chains_q_impl(
         close_edges_q(edges, len, bounds_q);
     }
 
+    let _timed = crate::dbg_count::Timed::new(stride, m);
+    touch_line(edges, view, base, stride, m);
     let w_len = 2 * usize::from(active_least) - 3;
     let longest = limits.longest;
     let mut ok_bits: u32 = 0;
