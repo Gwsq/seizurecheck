@@ -6392,6 +6392,16 @@ mod tests {
                         parallel.replay(at, &frames[usize::try_from(at).expect("few frames")]);
                     }
                 }
+                // Both faults were in the scans of frames that are analysed in groups.
+                let largest = parallel.primary_mut().max_committed_all6_batch;
+                let grouped = match pass {
+                    "small" => largest == 4,
+                    _ => largest > 4,
+                };
+                assert!(
+                    grouped,
+                    "{rate} fps, {pass} pass: {largest} frames in a group"
+                );
                 let found = parallel.finish(None).expect("an analysis");
                 assert_eq!(
                     found.as_ref(),
