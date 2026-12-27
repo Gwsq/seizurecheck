@@ -74,6 +74,14 @@ pub struct CheckOptions {
     /// written, outside the memory and outside a `/tmp` that is memory.
     #[doc(hidden)]
     pub picture_cache_dir: Option<PathBuf>,
+    /// Tells the program's allocator whether to give freed memory back to the system at once. The
+    /// check calls it with `false` for a first pass that a replay of the patterns follows, and with
+    /// `true` for an analysis in one pass. After a first pass it calls it with `true` before the
+    /// replay if it ran with little memory, and otherwise after the replay. When the check ends, also
+    /// early, it calls it with `false`. It is for a program that picked its allocator and checks one
+    /// file at a time. Without it the check changes no setting of an allocator.
+    #[doc(hidden)]
+    pub give_back_at_once: Option<fn(bool)>,
 }
 
 impl Default for CheckOptions {
@@ -97,6 +105,7 @@ impl Default for CheckOptions {
             flash_maps: true,
             names: SettingNames::default(),
             picture_cache_dir: None,
+            give_back_at_once: None,
         }
     }
 }
@@ -258,6 +267,7 @@ struct Check {
     flash_maps: bool,
     names: SettingNames,
     picture_cache_dir: Option<PathBuf>,
+    give_back_at_once: Option<fn(bool)>,
 }
 
 impl Check {
@@ -281,6 +291,7 @@ impl Check {
             flash_maps: options.flash_maps,
             names: options.names,
             picture_cache_dir: options.picture_cache_dir.clone(),
+            give_back_at_once: options.give_back_at_once,
         }
     }
 
@@ -786,6 +797,8 @@ fn check_using(
         available,
     )
     .map_err(|error| NoVerdict::analysis(path, &error))?;
+    let gives_back_at_once =
+        memory::GivesBackAtOnce::start(check.give_back_at_once, !analyzer.uses_bounds_pass());
     pictures.map_frame_at =
         (check.pictures && check.flash_maps).then(|| map_frame_position(&info, check.time_range));
     let limited = check.limited();
@@ -929,6 +942,10 @@ fn check_using(
             time_range::starts_after_the_file(range, end, file_read.clock.pass.is_some())
     {
         return Err(NoVerdict::unfinished(path, reason));
+    }
+    // The replay holds the most memory of a check. Only the full parallel pass has some to spare.
+    if ran_the_small_pass(&analyzer) {
+        gives_back_at_once.nothing_waits_any_more();
     }
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
@@ -1247,6 +1264,8 @@ fn check_using(
             progress,
         );
     };
+    // An analysis of the fields or for another display is in one pass.
+    gives_back_at_once.nothing_waits_any_more();
     options.plane_pool.clear();
     memory::reclaim_heap();
     // Every later reading of a video whose colours, picture sizes or crop change says so, and so never seeks past
@@ -1802,10 +1821,14 @@ fn replay_worker_count(threads: usize, small_pass: bool) -> Option<usize> {
     (threads >= 8).then(|| (threads / 6).clamp(2, most))
 }
 
-/// The replay workers after the pass that `analyzer` ran. Only the small parallel pass sets the
-/// frames of a batch.
+/// The replay workers after the pass that `analyzer` ran.
 fn replay_workers(analyzer: &ParallelAnalyzer, threads: usize) -> Option<usize> {
-    replay_worker_count(threads, analyzer.batch_frames().is_some())
+    replay_worker_count(threads, ran_the_small_pass(analyzer))
+}
+
+/// Whether `analyzer` ran the small parallel pass. Only that one sets the frames of a batch.
+fn ran_the_small_pass(analyzer: &ParallelAnalyzer) -> bool {
+    analyzer.batch_frames().is_some()
 }
 
 /// The most pictures that decoders with several threads hold at once in a check on `threads`
@@ -4357,6 +4380,30 @@ mod tests {
             denominator: 1,
         });
         (format, info)
+    }
+
+    /// `tests/library.rs` and `tests/release_allocator.rs` choose the pass over their clip of 128 x 64
+    /// pixels and 24 frames per second with these limits.
+    #[test]
+    fn the_memory_chooses_the_pass_over_a_small_clip() {
+        let (mut format, mut info) = fixture_1080p25_info();
+        (format.width, format.height) = (128, 64);
+        info.format = format;
+        info.frame_rate = Some(seizurecheck_decode::Rational {
+            numerator: 24,
+            denominator: 1,
+        });
+        let options = super::CheckOptions {
+            threads: 8.try_into().expect("not 0"),
+            ..Default::default()
+        };
+        let check = super::Check::new(std::path::Path::new("video"), &options);
+
+        let pass = |bytes| super::pass_within(&check, &format, (128, 64), &info, 2, bytes);
+
+        assert_eq!(pass(1_000_000_000), super::Pass::Parallel);
+        assert_eq!(pass(250_000_000), super::Pass::SmallParallel);
+        assert_eq!(pass(170_000_000), super::Pass::Single);
     }
 
     #[test]

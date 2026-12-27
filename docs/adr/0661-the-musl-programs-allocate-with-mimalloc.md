@@ -40,16 +40,16 @@ Chosen option: "mimalloc in the musl programs only", because it brings the musl 
 of the glibc one, and no other platform showed the problem.
 
 `crates/seizurecheck-cli/src/allocator.rs` names it as the global allocator where the target is
-musl. Three things differ from mimalloc's own way:
+musl. Four things differ from mimalloc's own way. The program sets the first two itself and not with
+mimalloc's variables, so that a user gets the measured peak without setting anything, and a variable set
+for another program can't raise the memory above the estimate that seizurecheck gives before a check:
 
-* Freed memory goes back to the system at once, not after 1 s, or 4 s for large areas. A delay saves
-  page faults and raises the peak. On three clips of 10 s at 1080p, all six rule sets on 24 threads,
-  the highest peak with 3.7.2 was 5.2 to 6.2% above that with musl's allocator after a delay of
-  100 ms, and 1.2 to 2.1% without one. The processor time fell by 3.4 to 4.2% and by 2.0 to 3.2%.
-  The program sets this at its start, before the first analysis. It replaces the variable
-  `MIMALLOC_PURGE_DELAY` of mimalloc, for two reasons: a user gets the measured peak without setting
-  anything, and a variable set for another program can't raise the memory above the estimate that
-  seizurecheck gives before a check.
+* Freed memory waits 25 ms before it goes back to the system, and 100 ms for the large areas that hold
+  the pictures, not 1 s and 4 s. mimalloc 3.7 gives a block of 32 MiB or more back without a delay. The
+  program raises that size to 4 GiB, which no block has, so all of them wait.
+* That holds for the full parallel pass and its replay of the patterns, and for the first pass of the
+  small one. Everywhere else the program lowers that size to 0, so every freed block goes back at once.
+  [Below](#freed-memory-waits-where-the-check-has-memory-to-spare) is why.
 * At each change of phase the program asks mimalloc to give back all it doesn't use, where the
   glibc program calls `malloc_trim`. The delay alone doesn't do that: it is only looked at when a
   thread allocates. After the main pass of ten minutes of 1080p film under all six rule sets the
@@ -60,6 +60,66 @@ musl. Three things differ from mimalloc's own way:
 
 FFmpeg stays on musl's allocator. Its archive is built elsewhere and calls `malloc` of the C
 library, which mimalloc leaves alone here.
+
+### Freed memory waits where the check has memory to spare
+
+A delay saves page faults, because a block that is needed again soon is still there. It raises the peak,
+because what waits counts on top of what is in use. So where the program lets freed memory wait depends on
+the pass
+([ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md)):
+
+| Pass | First pass | Replay of the patterns | Rest of the check |
+| --- | --- | --- | --- |
+| Full parallel pass | waits | waits | at once |
+| Small parallel pass | waits | at once | at once |
+| One pass | at once | none | at once |
+
+* **The first pass of a check that replays the patterns afterwards** takes most of the time and frees
+  the same large buffers for every group of frames. On 27 December 2026 three passages of the 1080p
+  *Dominion*, all six rule sets on 24 threads, took 3.9% less time with a delay for every block than with
+  none, in five rounds with 3.7.2. With mimalloc's own 32 MiB they took 2.2% less, and with a limit of
+  4 MiB 1.6% less. Here every block waits.
+* **The replay** holds the most memory of a long check, while many of its buffers come and go. After the
+  full parallel pass they wait all the same, because time weighs more than memory there. That pass runs only
+  with much more memory than it needs: under all six rule sets at 1080p on 24 threads it asks for 16.8 GB. After
+  the small parallel pass, which runs with little more than its estimate, nothing waits in the replay. With
+  the delay in its first pass alone that pass took at most 91.4% of the least memory it runs with (NHK/JBA
+  alone, 4K, 24 threads), against 86.0% with musl's allocator.
+* **An analysis in one pass** runs with little more memory than
+  [its estimate](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md).
+  With a delay for every block its peak was 103.7% of the estimate for Trace alone and 96.8% for Ofcom
+  alone (1080p at 60 frames per second, one run each). With none it was at most 92.4% in all these
+  measurements. Here nothing waits, from the start to the end. The analysis of the fields and the one for
+  another display are such passes, also after a full parallel pass.
+
+**What the wait in the replay costs.** On 27 December 2026 the full 1080p *Dominion*, all six rule sets
+on 24 threads with both reports, ran once with each setting, on the same code with 3.7.2:
+
+| In the replay | Time of the whole check | Peak memory of the whole check | Highest in the replay |
+| --- | ---: | ---: | ---: |
+| Freed memory waits (chosen) | 993.3 s | 5.24 GiB | 5,334 MiB |
+| Goes back at once | 1,001.2 s | 4.72 GiB | 4,695 MiB |
+
+So the film's peak is about 0.5 GiB higher than it could be, for about 4 s. The difference in the table is 8 s, but
+5 s of it arose in the first pass, where both programs do the same and used the same processor time. That
+part is taken as spread. With one run of each the 4 s are an estimate.
+
+The full film: @FILM@
+
+mimalloc reads the size anew for every freed block, and other threads may allocate and free while it
+changes. The delay itself stays as it is. A delay of 0 would do the same for new blocks, but in 3.7.2
+mimalloc then never gave back what was waiting already, not even when asked to. 3.7.3 does. After the
+change the program asks mimalloc to give back everything unused, so nothing of the first pass still
+waits.
+
+**Only the command asks for this.** The library that checks a file knows which pass runs, and the
+command knows its allocator. So the command passes a function in `CheckOptions::give_back_at_once`, which
+is hidden from the documentation like its other options for the command alone. The check calls it at the
+start of its first pass, before the replay if that runs with little memory, after the replay and when it
+ends, also when it ends early. A program that uses
+the library passes none, and the check then changes no setting of its allocator, even if that is
+mimalloc too. A feature of the crate wouldn't keep that promise: Cargo turns a feature on for every user
+of the crate in a build, as soon as one asks for it.
 
 ### Consequences
 
@@ -75,6 +135,13 @@ library, which mimalloc leaves alone here.
   grows by about 100 KB.
 
 ### Confirmation
+
+`tests/library.rs` sees on every platform that memory may wait in the first pass of the full and of the
+small parallel pass, in the replay only after the full one, and never in one pass, on one thread or over a
+time range. It also sees that
+nothing stays set after a panic, and that the report is the same without the function. `release.yml` runs
+`tests/release_allocator.rs` for musl, with the program's own `allocator.rs`. It reads mimalloc's setting
+at the start of every pass and expects the same.
 
 `ci/check.sh` runs clippy on the program for the musl target, which compiles mimalloc with the
 compiler of the image. So a header that goes missing, or a fault in the code that only this program

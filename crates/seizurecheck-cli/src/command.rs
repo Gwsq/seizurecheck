@@ -122,6 +122,10 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     // The maps go into the reports alone, so a run that writes none spares their work.
     options.flash_maps = writes_html(check) || check.json.is_some();
     options.names = arguments::NAMES;
+    #[cfg(target_env = "musl")]
+    {
+        options.give_back_at_once = Some(crate::allocator::give_back_at_once);
+    }
     let built = seizurecheck::check_with(&check.file, &options, progress, |checked| {
         build_reports(check, checked, progress)
     })??;
