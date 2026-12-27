@@ -2,13 +2,13 @@
 name: Serial work trial
 on:
   push:
-    branches: ['tmp/900-serial-2']
+    branches: ['tmp/900-serial-3']
 permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  NEW: f433fd8ced294fb0012dda789d8d3a51cb8102d8
+  NEW: 08172e2111c051f4a46d7bfe7ece9448deb38ca3
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -17,11 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: clippy, run: "cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && exit $f" }
-          - { name: tests moving, run: "cargo test --locked -p seizurecheck-core --lib -- flash::moving photometry" }
-          - { name: tests batch, run: "cargo test --locked -p seizurecheck-core --lib -- analysis::batch analysis::parallel analysis::stages" }
-          - { name: fault buffers never come back, run: "sed -i 's/self.block_ranges_in_use.push_back(ranges);/drop(ranges);/' crates/seizurecheck-core/src/analysis/stages.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- block_range all6_p1" }
-          - { name: fault rows not reset, run: "sed -i 's/row.fill((u32::MAX, 0_u32));/let _ = row;/' crates/seizurecheck-core/src/analysis/batch_all6.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- analysis::batch" }
+          - { name: clippy, run: "cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --document-private-items -p seizurecheck-core && exit $f" }
+          - { name: tests, run: "cargo test --locked -p seizurecheck-core --lib -- flash::moving photometry analysis::batch analysis::parallel analysis::stages" }
+          - { name: fault only the oldest, run: "sed -i 's/.position(|ranges| Arc::strong_count(ranges) == 1)/.take(1).position(|ranges| Arc::strong_count(ranges) == 1)/' crates/seizurecheck-core/src/analysis/stages.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- block_range all6_p1 p4_parallel" }
+          - { name: fault the commit hands nothing in, run: "sed -i 's/p.recycle_block_ranges(prev_blocks);/drop(prev_blocks);/' crates/seizurecheck-core/src/analysis/batch_all6.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- block_range all6_p1 p4_parallel" }
+          - { name: fault red compared with itself, run: "sed -i 's/photometries.within..photometer)/photometries[of].photometer)/' crates/seizurecheck-core/src/analysis/stages.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- red_is_within" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        state: [BASE, NEW, BASEP, NEWP]
+        state: [BASE, NEW]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [test videos, footage 0, footage 1, footage 2, footage 3, steps 0, steps 1, steps 2, steps 3]
+        what: [test videos, footage 0, footage 1, footage 2, footage 3]
     name: ${{ matrix.what }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
