@@ -196,6 +196,13 @@ impl PreScanScratch {
             .map_or_default(|lines| std::mem::take(&mut lines.step))
     }
 
+    /// Whether the scan since the last call read part of the lines first and that was not enough.
+    pub(crate) fn take_part_was_too_little(&mut self) -> bool {
+        self.bound_lines
+            .as_mut()
+            .is_some_and(|lines| std::mem::take(&mut lines.part_was_too_little))
+    }
+
     /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
     /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
     pub(crate) fn trim_cold(&mut self) {

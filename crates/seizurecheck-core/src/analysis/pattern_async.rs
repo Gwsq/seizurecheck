@@ -959,6 +959,65 @@ pub struct SharedPatternScans {
     pub lines_compared: u64,
 }
 
+/// How a search goes about a frame that part of the lines may settle. Every way leads to the same
+/// report, so what one search needed may only guess the cheapest way for the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    /// Part of the lines, and the others only if those are too little.
+    PartFirst,
+    /// Every line at once.
+    EveryLine,
+    /// Every line at once, straight for the map of the stripes.
+    Map,
+}
+
+impl Reading {
+    /// What a search that went about its frame in this way needed.
+    fn needed(self, found: &[&PreScanned], part_was_too_little: bool) -> Self {
+        let mapped = |found: &&PreScanned| {
+            matches!(
+                found,
+                PreScanned::MappedZero(_)
+                    | PreScanned::UnderMapped { .. }
+                    | PreScanned::LargePresence { .. }
+                    | PreScanned::OverMapped { .. }
+            )
+        };
+        if found.iter().any(mapped) {
+            Self::Map
+        } else if self == Self::PartFirst && !part_was_too_little {
+            Self::PartFirst
+        } else {
+            Self::EveryLine
+        }
+    }
+}
+
+/// Every so many frames a search reads part of the lines first whatever the ones before needed.
+/// Once every line is read at once, nothing else shows that part of them is enough again.
+const PART_FIRST_EVERY: u32 = 16;
+
+/// Whether part of the lines was enough for the newest frame that was read that way.
+#[derive(Default)]
+struct NewestPart(AtomicU64);
+
+impl NewestPart {
+    fn record(&self, number: u32, was_too_little: bool) {
+        let entry = u64::from(number) << 1 | u64::from(was_too_little);
+        self.0.fetch_max(entry, Ordering::Relaxed);
+    }
+
+    /// How the first search of the frame `number` goes about it.
+    fn reading_for(&self, number: u32) -> Reading {
+        let was_too_little = self.0.load(Ordering::Relaxed) & 1 == 1;
+        if was_too_little && !number.is_multiple_of(PART_FIRST_EVERY) {
+            Reading::EveryLine
+        } else {
+            Reading::PartFirst
+        }
+    }
+}
+
 // A worker owns one scratch set from submission until it returns that set.
 // The same lock protects the last pop and the return, so a new job either
 // starts a worker or finds one that will still check the queue.
@@ -983,10 +1042,25 @@ struct SharedState {
     unchanged_lines_known: AtomicU64,
     unchanged_lines_left_out: AtomicU64,
     lines_compared: AtomicU64,
+    newest_part: NewestPart,
+    /// Draws the way of each search from this number instead.
+    #[cfg(test)]
+    drawn_readings: std::sync::OnceLock<u32>,
     tx: mpsc::Sender<PreScanOut>,
 }
 
 impl SharedState {
+    /// How the search `place` of the frame `number` goes about it, after a search of the same frame
+    /// that needed `before`.
+    fn reading(&self, number: u32, place: usize, before: Option<Reading>) -> Reading {
+        #[cfg(test)]
+        if let Some(&seed) = self.drawn_readings.get() {
+            return drawn_reading(seed, number, place);
+        }
+        let _ = place;
+        before.unwrap_or_else(|| self.newest_part.reading_for(number))
+    }
+
     fn enqueue(&self, job: PreScanJob) -> (Option<WorkerScratch>, bool) {
         let mut work = self
             .work
@@ -1175,6 +1249,9 @@ impl AsyncPatternBounds {
                 unchanged_lines_known: AtomicU64::new(0),
                 unchanged_lines_left_out: AtomicU64::new(0),
                 lines_compared: AtomicU64::new(0),
+                newest_part: NewestPart::default(),
+                #[cfg(test)]
+                drawn_readings: std::sync::OnceLock::new(),
                 tx: done_tx,
             }),
             rx: done_rx,
@@ -1193,6 +1270,13 @@ impl AsyncPatternBounds {
     #[cfg(test)]
     pub(super) fn see(&mut self, seen: ScansSeen) {
         self.seen = seen;
+    }
+
+    /// Lets each search go about its frame in a way drawn from `seed`.
+    #[cfg(test)]
+    pub(super) fn draw_readings(&self, seed: u32) {
+        let set = self.shared.drawn_readings.set(seed);
+        set.expect("one seed for an analysis");
     }
 
     /// Waits for every scan that has begun if the test asks for that. Whether the analysis may
@@ -1597,7 +1681,24 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         )
     };
     let mut needs_empty_proof = job.needs_empty_proof;
-    for plan in job.plans {
+    let mut before = None;
+    for (place, plan) in job.plans.into_iter().enumerate() {
+        let reading = if allow_sampled {
+            shared.reading(job.number, place, before)
+        } else if job.prefer_direct_compact {
+            Reading::Map
+        } else {
+            Reading::EveryLine
+        };
+        let part_first = reading == Reading::PartFirst;
+        let map_at_once = reading == Reading::Map;
+        let ended = |scratch: &mut PreScanScratch, found: &[&PreScanned]| {
+            let too_little = scratch.take_part_was_too_little();
+            if part_first && place == 0 {
+                shared.newest_part.record(job.number, too_little);
+            }
+            reading.needed(found, too_little)
+        };
         match plan {
             StagePreScanPlan::Single {
                 stage_idx,
@@ -1622,13 +1723,14 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     &snap.block_ranges,
                     snap.range,
                     needs_empty_proof,
-                    allow_sampled,
-                    job.prefer_direct_compact && !allow_sampled,
+                    part_first,
+                    map_at_once,
                     materialized_skip,
                     local_bands,
                     scratch,
                     &exceeds,
                 );
+                before = Some(ended(scratch, &[&res]));
                 clean_groups[stage_idx] = clean;
                 if res.known_mapped() != Some(false) {
                     needs_empty_proof = false;
@@ -1678,8 +1780,8 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     &snap.block_ranges,
                     snap.range,
                     needs_empty_proof,
-                    allow_sampled,
-                    job.prefer_direct_compact && !allow_sampled,
+                    part_first,
+                    map_at_once,
                     materialized_skip,
                     local_bands,
                     scratch,
@@ -1695,6 +1797,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                 ] {
                     count.fetch_add(u64::from(step >= least), Ordering::Relaxed);
                 }
+                before = Some(ended(scratch, &[&res_a, &res_b]));
                 clean_groups[first_idx] = clean_a;
                 clean_groups[second_idx] = clean_b;
                 if res_a.known_mapped() != Some(false) || res_b.known_mapped() != Some(false) {
@@ -1732,11 +1835,65 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
     });
 }
 
+/// A way for one search, spread evenly over the three.
+#[cfg(test)]
+fn drawn_reading(seed: u32, number: u32, place: usize) -> Reading {
+    let place = u32::try_from(place).expect("few searches");
+    let mixed = (seed ^ number.wrapping_mul(0x9E37_79B9) ^ place << 13).wrapping_mul(0x85EB_CA6B);
+    match (mixed >> 16) % 3 {
+        0 => Reading::PartFirst,
+        1 => Reading::EveryLine,
+        _ => Reading::Map,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AsyncPatternBounds, Bands, PreScanJob, Timestamp, drain_worker};
+    use super::{
+        AsyncPatternBounds, Bands, PART_FIRST_EVERY, PreScanJob, PreScanned, Reading, Timestamp,
+        drain_worker,
+    };
     use crate::frame::TimeBase;
     use std::sync::Arc;
+
+    #[test]
+    fn a_search_reads_every_line_at_once_after_one_that_needed_them() {
+        let pool = AsyncPatternBounds::new(1, 16, Arc::new(Bands::new(16)));
+        let shared = &pool.shared;
+        assert_eq!(shared.reading(1, 0, None), Reading::PartFirst);
+
+        shared.newest_part.record(3, true);
+        assert_eq!(shared.reading(4, 0, None), Reading::EveryLine);
+        // An older frame that ends later says nothing new.
+        shared.newest_part.record(2, false);
+        assert_eq!(shared.reading(4, 0, None), Reading::EveryLine);
+        // Now and then a search tries whether part of the lines is enough again.
+        let trial = PART_FIRST_EVERY;
+        assert_eq!(shared.reading(trial, 0, None), Reading::PartFirst);
+        shared.newest_part.record(trial, false);
+        assert_eq!(shared.reading(trial + 1, 0, None), Reading::PartFirst);
+        // A search of the same frame knows better.
+        let map = Some(Reading::Map);
+        assert_eq!(shared.reading(trial + 1, 1, map), Reading::Map);
+    }
+
+    #[test]
+    fn what_a_search_needed_follows_from_what_it_found() {
+        let calm = PreScanned::UnderCovered {
+            present: None,
+            unsampled_exact: false,
+        };
+        let map = PreScanned::MappedZero(crate::pattern::Dropped::default());
+        let part = Reading::PartFirst;
+        assert_eq!(part.needed(&[&calm, &calm], false), Reading::PartFirst);
+        assert_eq!(part.needed(&[&calm, &calm], true), Reading::EveryLine);
+        assert_eq!(part.needed(&[&calm, &map], true), Reading::Map);
+        // Nobody knows whether part of the lines would have been enough.
+        assert_eq!(
+            Reading::EveryLine.needed(&[&calm], false),
+            Reading::EveryLine
+        );
+    }
 
     #[test]
     fn a_replacement_worker_reuses_the_returned_scratch() {

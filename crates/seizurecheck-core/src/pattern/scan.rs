@@ -1405,6 +1405,8 @@ pub(crate) struct BoundLines {
     tile_touched: [Vec<u32>; 2],
     /// How far the scan got in reading fewer lines.
     pub(super) step: ScanStep,
+    /// Whether the scan read part of the lines first and that was not enough.
+    pub(super) part_was_too_little: bool,
 }
 
 impl BoundLines {
@@ -1735,6 +1737,7 @@ impl BoundLines {
             tile_masks: [Vec::new(), Vec::new()],
             tile_touched: [Vec::new(), Vec::new()],
             step: ScanStep::default(),
+            part_was_too_little: false,
         }
     }
 }
@@ -8229,9 +8232,11 @@ pub(super) fn covered_union<const N: usize>(
         tile_masks: cached_tile_masks,
         tile_touched: cached_tile_touched,
         step,
+        part_was_too_little,
         ..
     } = cached;
     *step = ScanStep::default();
+    *part_was_too_little = false;
     rm_q.valid_plane_ptr = 0;
     *pair_identical_valid = false;
     let sdr_all4_eligible = usize::from(least) >= LEAST_PAIRS
@@ -8522,6 +8527,7 @@ pub(super) fn covered_union<const N: usize>(
         let init_all_busted = (0..N)
             .all(|j| finished[j] || exceeds(34_u64.saturating_mul(init_strong_w[j]).div_ceil(7)));
         if init_all_busted {
+            *part_was_too_little = true;
             do_full_all4 = true;
         } else {
             *step = match skip {
@@ -9329,6 +9335,7 @@ pub(super) fn covered_union<const N: usize>(
                 }
             }
             if !finished.iter().all(|&v| v) {
+                *part_was_too_little = true;
                 if !any_nonzero_cd_skipped {
                     let comp_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
                     let rows_comp: Vec<bool> = rows_s
