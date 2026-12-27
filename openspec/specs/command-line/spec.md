@@ -536,7 +536,7 @@ pictures wait in memory, they SHALL stay within the memory set aside for them.
 #### Scenario: More kept pictures than the memory set aside
 
 - **WHEN** no folder takes a temporary file, and the pictures kept while the file is read need more memory
-  than is set aside for them
+  than is set aside for them, and the memory has room for those the report needs once the file is read
 - **THEN** the oldest are dropped and read from the file again after the analysis, and the HTML report is the
   same as with more memory
 

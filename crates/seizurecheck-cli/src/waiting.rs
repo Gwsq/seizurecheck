@@ -2,8 +2,9 @@
 //! that they take no memory, or in memory where the disk has no room for them.
 //!
 //! The file lies in the folder of the report, so it takes room the reports need. When a write
-//! fails, to the file or to a report, the pictures leave the disk: they are read back into memory,
-//! and when they don't fit there either, the report goes without them. While the video is read, the
+//! fails, to the file or to a report, the pictures leave the disk: they are read back into memory.
+//! When they don't fit there, they move together in the file, and only when that is not enough
+//! either, the report goes without them. While the video is read, the
 //! oldest can be dropped first, and are read again later. Why:
 //! `docs/adr/0605-the-pictures-of-the-report-leave-a-full-disk.md` and
 //! `docs/adr/0674-pictures-on-the-disk-do-not-count-as-memory.md`.
@@ -44,8 +45,8 @@ pub(super) struct WaitingPictures(Arc<Mutex<State>>);
 struct State {
     /// The folder of the report, the first one asked to take the file.
     folder: Option<PathBuf>,
-    /// Whether a file was asked for. A store that left the disk does not go back to it before the
-    /// video is read.
+    /// Whether a file was asked for. A store that left the disk goes back to it only once the video
+    /// is read, when a picture finds no room in memory.
     asked_for_a_file: bool,
     file: Option<Box<dyn PictureFile>>,
     /// Whether the file takes memory, as in a `tmpfs`.
@@ -355,6 +356,8 @@ impl State {
         let Some(mut file) = self.take_file() else {
             return true;
         };
+        // Once the video is read, the room this frees may take the next picture.
+        self.asked_for_a_file = self.may_take.is_none();
         for (offset, length, id) in on_disk {
             let mut png = vec![0; length];
             let read = file
@@ -604,10 +607,10 @@ pub(super) mod tests {
 
         // The same while the pictures are still coming.
         let (pictures, room) = on_a_disk(35, true);
-        pictures.may_take(Some(40));
-        let _kept = keep(&pictures, 0..4);
+        pictures.may_take(Some(29));
+        let _kept = keep(&pictures, 0..3);
         assert!(!pictures.gave_up());
-        assert!(pictures.keep(&png(4), || ()).is_none());
+        assert!(pictures.keep(&png(3), || ()).is_none());
         assert!(pictures.gave_up());
         assert_eq!(room.load(Ordering::SeqCst), 35);
     }
@@ -645,21 +648,32 @@ pub(super) mod tests {
     }
 
     /// The pictures of the fields come after the analysis. One of them is larger than each gap that
-    /// a dropped picture left, and smaller than two of them.
+    /// a dropped picture left, and smaller than two of them. Whatever room the memory has, the disk
+    /// has enough for all.
     #[test]
-    fn a_picture_that_fits_in_two_gaps_together_is_kept() {
-        let (pictures, _) = on_a_disk(45, true);
-        let mut kept = keep(&pictures, 0..4);
-        drop((kept.remove(2), kept.remove(1)));
-        pictures.may_take(Some(0));
+    fn pictures_that_come_after_the_analysis_use_all_the_room_there_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        for memory in 0..60 {
+            let (pictures, _) = on_a_disk(45, true);
+            pictures.state().folder = Some(folder.path().to_path_buf());
+            let mut kept = keep(&pictures, 0..4);
+            drop((kept.remove(2), kept.remove(1)));
+            pictures.may_take(Some(memory));
 
-        let larger = pictures.keep(&[7; 15], || ()).expect("room in the gaps");
+            let larger = pictures.keep(&[7; 15], || ());
+            let last = pictures.keep(&png(4), || ());
 
-        assert!(pictures.has_a_file() && !pictures.gave_up());
-        assert_numbered_from(0, &kept[..1]);
-        assert_numbered_from(3, &kept[1..]);
-        let expected = WaitingPictures::default().keep(&[7; 15], || ());
-        assert_eq!(larger.to_string(), expected.expect("no limit").to_string());
+            assert!(!pictures.gave_up(), "{memory} bytes of memory");
+            assert!(pictures.in_memory() <= memory);
+            kept.push(last.expect("room for the last picture"));
+            assert_numbered_from(0, &kept[..1]);
+            assert_numbered_from(3, &kept[1..]);
+            let expected = WaitingPictures::default().keep(&[7; 15], || ());
+            assert_eq!(
+                larger.expect("room for the larger one").to_string(),
+                expected.expect("no limit").to_string()
+            );
+        }
     }
 
     /// A full disk that copies on write takes no byte over another, so the gaps stay. No picture is
