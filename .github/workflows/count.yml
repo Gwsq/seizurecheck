@@ -28,7 +28,7 @@ jobs:
           - name: new
             run: "cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist/new && cp $CARGO_TARGET_DIR/release/seizurecheck dist/new/new"
           - name: base
-            run: "git checkout -q 6c17cb0f7a0a6ef117629418511880b3510b1dfb -- crates && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist/base && cp $CARGO_TARGET_DIR/release/seizurecheck dist/base/base"
+            run: "git checkout -q f0d5c9e4a7f019d491679bfa3fbb3386603ffd0c -- crates && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist/base && cp $CARGO_TARGET_DIR/release/seizurecheck dist/base/base"
     name: ${{ matrix.name }}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
