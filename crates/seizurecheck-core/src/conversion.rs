@@ -102,7 +102,18 @@ struct Table8 {
     blue_to_green: [i64; 256],
     red_to_green: [i64; 256],
     cb_to_blue: [i16; 256],
+    /// What Cr adds to red, green and blue, with [`SHORT_BITS`] fractional bits, and a 0.
+    #[cfg(target_arch = "x86_64")]
+    of_cr: [[i32; 4]; 256],
+    /// What Cb adds to red, green and blue, with [`SHORT_BITS`] fractional bits, and a 0.
+    #[cfg(target_arch = "x86_64")]
+    of_cb: [[i32; 4]; 256],
 }
+
+/// The fractional bits of the offsets that vector instructions add up. A test compares them with
+/// [`Table8::chroma_offsets_u8`] for every pair of codes.
+#[cfg(target_arch = "x86_64")]
+const SHORT_BITS: u32 = 22;
 
 impl Table8 {
     #[expect(
@@ -116,6 +127,8 @@ impl Table8 {
         let mut blue_to_green = [0_i64; 256];
         let mut red_to_green = [0_i64; 256];
         let mut cb_to_blue = [0_i16; 256];
+        #[cfg(target_arch = "x86_64")]
+        let (mut of_cr, mut of_cb) = ([[0_i32; 4]; 256], [[0_i32; 4]; 256]);
         let mut i = 0;
         while i < 256 {
             let delta = i as i64 - 128;
@@ -123,6 +136,14 @@ impl Table8 {
             blue_to_green[i] = -coefficients.cb_to_green * delta;
             red_to_green[i] = -coefficients.cr_to_green * delta + half;
             cb_to_blue[i] = ((coefficients.cb_to_blue * delta + half) >> COEFFICIENT_BITS) as i16;
+            #[cfg(target_arch = "x86_64")]
+            {
+                let rest = COEFFICIENT_BITS - SHORT_BITS;
+                of_cr[i][0] = (cr_to_red[i] as i32) << SHORT_BITS;
+                of_cr[i][1] = (red_to_green[i] >> rest) as i32;
+                of_cb[i][1] = (blue_to_green[i] >> rest) as i32;
+                of_cb[i][2] = (cb_to_blue[i] as i32) << SHORT_BITS;
+            }
             i += 1;
         }
         Self {
@@ -130,7 +151,60 @@ impl Table8 {
             blue_to_green,
             red_to_green,
             cb_to_blue,
+            #[cfg(target_arch = "x86_64")]
+            of_cr,
+            #[cfg(target_arch = "x86_64")]
+            of_cb,
         }
+    }
+
+    /// The offsets of red, green and blue for 16 pixels, two for each of 8 pairs of codes.
+    #[cfg(not(target_arch = "x86_64"))]
+    #[inline(always)]
+    fn offsets_16(&self, cb: &[u8; 8], cr: &[u8; 8]) -> [[i16; 16]; 3] {
+        let mut offsets = [[0_i16; 16]; 3];
+        for p in 0..8 {
+            for (channel, offset) in offsets.iter_mut().zip(self.chroma_offsets_u8(cb[p], cr[p])) {
+                channel[2 * p] = offset;
+                channel[2 * p + 1] = offset;
+            }
+        }
+        offsets
+    }
+
+    /// The offsets of red, green and blue for 16 pixels, two for each of 8 pairs of codes.
+    #[cfg(target_arch = "x86_64")]
+    #[inline(always)]
+    fn offsets_16(&self, cb: &[u8; 8], cr: &[u8; 8]) -> [[i16; 16]; 3] {
+        use bytemuck::cast;
+        use wide::{i16x8, i32x4, u16x8, u64x2};
+
+        let one = |p: usize| -> i32x4 {
+            let of_cr = i32x4::from(self.of_cr[usize::from(cr[p])]);
+            let of_cb = i32x4::from(self.of_cb[usize::from(cb[p])]);
+            (of_cr + of_cb) >> SHORT_BITS
+        };
+        // Red, green, blue and 0 of two pairs of codes.
+        let two = |p: usize| -> u16x8 {
+            cast(i16x8::from_i32x8_saturate(cast([one(p), one(p + 1)])))
+        };
+        // Red and green of four pairs, then blue and 0.
+        let four = |p: usize| -> [u64x2; 2] {
+            let (a, b) = (two(p), two(p + 2));
+            let (even, odd) = (a.interleave_low(b), a.interleave_high(b));
+            [cast(even.interleave_low(odd)), cast(even.interleave_high(odd))]
+        };
+        let [red_green_0, blue_0] = four(0);
+        let [red_green_1, blue_1] = four(4);
+        [
+            red_green_0.interleave_low(red_green_1),
+            red_green_0.interleave_high(red_green_1),
+            blue_0.interleave_low(blue_1),
+        ]
+        .map(|channel| {
+            let channel: u16x8 = cast(channel);
+            cast([channel.interleave_low(channel), channel.interleave_high(channel)])
+        })
     }
 
     #[inline]
@@ -1473,18 +1547,8 @@ fn rgb_soa_and_masks_band_8_ycbcr_diff_inner<const HAS_SC: bool>(
                     continue;
                 }
 
-                let mut dr16 = [0_i16; 16];
-                let mut dg16 = [0_i16; 16];
-                let mut db16 = [0_i16; 16];
-                for p in 0..8 {
-                    let [dr, dg, db] = table.chroma_offsets_u8(cb_row[cx + p], cr_row[cx + p]);
-                    dr16[2 * p] = dr;
-                    dr16[2 * p + 1] = dr;
-                    dg16[2 * p] = dg;
-                    dg16[2 * p + 1] = dg;
-                    db16[2 * p] = db;
-                    db16[2 * p + 1] = db;
-                }
+                let [dr16, dg16, db16] =
+                    table.offsets_16(&cb_w.to_ne_bytes(), &cr_w.to_ne_bytes());
 
                 if (chroma_diff | y0_diff) == 0 {
                     or0[x..x + 16].copy_from_slice(&pr0[x..x + 16]);
@@ -2001,6 +2065,18 @@ mod tests {
                 for cb in 0_u16..=255 {
                     for cr in 0_u16..=255 {
                         let offsets = table.chroma_offsets(cb, cr);
+                        let [b, r] = [cb, cr].map(|c| u8::try_from(c).expect("8 bits"));
+                        // The other codes differ, so that a mix-up of places shows.
+                        for place in 0..8 {
+                            let mut bs = core::array::from_fn(|i| b.wrapping_add(17 * i as u8 + 1));
+                            let mut rs = core::array::from_fn(|i| r.wrapping_sub(29 * i as u8 + 3));
+                            (bs[place], rs[place]) = (b, r);
+                            let sixteen = table.offsets_16(&bs, &rs);
+                            for pixel in [2 * place, 2 * place + 1] {
+                                let got = sixteen.map(|channel| channel[pixel]);
+                                assert_eq!(got, offsets, "{matrix:?} {range:?} ({cb},{cr}) at {pixel}");
+                            }
+                        }
                         for y in [0_u16, 16, 128, 235, 255] {
                             let expected = converter.convert([y, cb, cr]);
                             let got = add_luma8(y, offsets).map(u16::from);
