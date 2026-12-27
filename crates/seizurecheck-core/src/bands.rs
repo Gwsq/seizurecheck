@@ -256,7 +256,16 @@ impl Bands {
         }
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
-            Some(pool) => pool.install(|| jobs.into_par_iter().map(&work).collect()),
+            Some(pool) => {
+                let ctx = crate::replay_log::fork();
+                let out = pool.install(|| {
+                    jobs.into_par_iter()
+                        .map(|job| crate::replay_log::leaf(ctx, || work(job)))
+                        .collect()
+                });
+                crate::replay_log::unfork(ctx);
+                out
+            }
         }
     }
 
@@ -273,7 +282,15 @@ impl Bands {
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
             Some(pool) => {
-                pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect())
+                let ctx = crate::replay_log::fork();
+                let out = pool.install(|| {
+                    jobs.into_par_iter()
+                        .with_max_len(1)
+                        .map(|job| crate::replay_log::leaf(ctx, || work(job)))
+                        .collect()
+                });
+                crate::replay_log::unfork(ctx);
+                out
             }
         }
     }
@@ -299,7 +316,18 @@ impl Bands {
                 let mut state = init();
                 jobs.into_iter().map(|job| work(&mut state, job)).collect()
             }
-            Some(pool) => pool.install(|| jobs.into_par_iter().map_init(init, &work).collect()),
+            Some(pool) => {
+                let ctx = crate::replay_log::fork();
+                let out = pool.install(|| {
+                    jobs.into_par_iter()
+                        .map_init(init, |state, job| {
+                            crate::replay_log::leaf(ctx, || work(state, job))
+                        })
+                        .collect()
+                });
+                crate::replay_log::unfork(ctx);
+                out
+            }
         }
     }
 
@@ -392,7 +420,15 @@ impl Bands {
     {
         match &self.pool {
             None => (left(), right()),
-            Some(pool) => pool.join(left, right),
+            Some(pool) => {
+                let ctx = crate::replay_log::fork();
+                let out = pool.join(
+                    || crate::replay_log::leaf(ctx, left),
+                    || crate::replay_log::leaf(ctx, right),
+                );
+                crate::replay_log::unfork(ctx);
+                out
+            }
         }
     }
 

@@ -57,6 +57,7 @@ pub mod frame;
 pub mod pattern;
 pub mod photometry;
 pub mod presentation;
+mod replay_log;
 pub mod rule_set;
 pub mod time_range;
 pub mod viewing_condition;
