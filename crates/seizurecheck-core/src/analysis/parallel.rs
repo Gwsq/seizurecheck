@@ -25,14 +25,26 @@ const QUEUE_LARGE: usize = 128;
 const RECENT: usize = 32;
 type FrameJob = (Arc<Frame>, Option<Timestamp>);
 
-const FP_P0: u64 = 0xA076_1D64_78BD_642F;
-const FP_P1: u64 = 0xE703_7ED1_A0B4_28DB;
-const FP_P2: u64 = 0x8EBC_6AF0_9C88_C6E3;
+/// How many states the fingerprint of a frame carries side by side. Each step of a state waits for the
+/// step before it, so a processor works on several states at once.
+const LANES: usize = 8;
+/// One odd factor for each state, from wyhash.
+const FACTORS: [u64; 8] = [
+    0xA076_1D64_78BD_642F,
+    0xE703_7ED1_A0B4_28DB,
+    0x8EBC_6AF0_9C88_C6E3,
+    0x5899_65CC_7537_4CC3,
+    0x2D35_8DCC_AA6C_78A5,
+    0x8BB8_4B93_962E_ACC9,
+    0x4B33_A62E_D433_D4A3,
+    0x4D5A_2DA5_1DE1_AA47,
+];
+/// The random start of each state, new for every analysis.
+type ReplayKey = [u64; LANES];
 
-#[inline]
-fn new_replay_key() -> [u64; 2] {
-    let rs = RandomState::new();
-    [rs.hash_one(FP_P0), rs.hash_one(FP_P1)]
+fn new_replay_key() -> ReplayKey {
+    let random = RandomState::new();
+    std::array::from_fn(|lane| random.hash_one(FACTORS[lane]))
 }
 
 #[inline]
@@ -45,61 +57,53 @@ fn wymix(a: u64, b: u64) -> u64 {
     (r as u64) ^ ((r >> 64) as u64)
 }
 
+/// Takes one word into each state.
 #[inline]
-fn mix_u8_slice(mut s0: u64, mut s1: u64, data: &[u8]) -> (u64, u64) {
-    s0 = wymix(s0 ^ (data.len() as u64), FP_P0);
-    let (chunks, rem) = data.as_chunks::<16>();
-    for c in chunks {
-        let w0 = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
-        let w1 = u64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
-        s0 = wymix(s0 ^ w0, FP_P1);
-        s1 = wymix(s1 ^ w1, FP_P2);
+fn mix(state: &mut ReplayKey, words: [u64; LANES]) {
+    for lane in 0..LANES {
+        state[lane] = wymix(state[lane] ^ words[lane], FACTORS[lane]);
     }
-    if !rem.is_empty() {
-        let mut tail = [0_u8; 16];
-        tail[..rem.len()].copy_from_slice(rem);
-        let w0 = u64::from_le_bytes([
-            tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], tail[6], tail[7],
-        ]);
-        let w1 = u64::from_le_bytes([
-            tail[8], tail[9], tail[10], tail[11], tail[12], tail[13], tail[14], tail[15],
-        ]);
-        s0 = wymix(s0 ^ w0, FP_P1);
-        s1 = wymix(s1 ^ w1, FP_P2);
+}
+
+/// Takes the length of a plane and then its samples, `N` in each word.
+#[inline]
+fn mix_samples<T: Copy, const N: usize>(
+    state: &mut ReplayKey,
+    samples: &[T],
+    word: impl Fn([T; N]) -> u64,
+    zero: T,
+) {
+    state[0] = wymix(state[0] ^ (samples.len() as u64), FACTORS[0]);
+    let (words, rest) = samples.as_chunks::<N>();
+    let (rounds, last) = words.as_chunks::<LANES>();
+    for round in rounds {
+        mix(state, std::array::from_fn(|lane| word(round[lane])));
     }
-    (s0, s1)
+    if !last.is_empty() || !rest.is_empty() {
+        let mut end = [0; LANES];
+        for (end, samples) in end.iter_mut().zip(last) {
+            *end = word(*samples);
+        }
+        if !rest.is_empty() {
+            let mut samples = [zero; N];
+            samples[..rest.len()].copy_from_slice(rest);
+            end[last.len()] = word(samples);
+        }
+        mix(state, end);
+    }
 }
 
 #[inline]
-fn mix_u16_slice(mut s0: u64, mut s1: u64, data: &[u16]) -> (u64, u64) {
-    s0 = wymix(s0 ^ (data.len() as u64), FP_P0);
-    let (chunks, rem) = data.as_chunks::<8>();
-    for c in chunks {
-        let w0 = u64::from(c[0])
-            | (u64::from(c[1]) << 16)
-            | (u64::from(c[2]) << 32)
-            | (u64::from(c[3]) << 48);
-        let w1 = u64::from(c[4])
-            | (u64::from(c[5]) << 16)
-            | (u64::from(c[6]) << 32)
-            | (u64::from(c[7]) << 48);
-        s0 = wymix(s0 ^ w0, FP_P1);
-        s1 = wymix(s1 ^ w1, FP_P2);
-    }
-    if !rem.is_empty() {
-        let mut w0 = 0_u64;
-        let mut w1 = 0_u64;
-        for (i, &v) in rem.iter().enumerate() {
-            if i < 4 {
-                w0 |= u64::from(v) << (i * 16);
-            } else {
-                w1 |= u64::from(v) << ((i - 4) * 16);
-            }
-        }
-        s0 = wymix(s0 ^ w0, FP_P1);
-        s1 = wymix(s1 ^ w1, FP_P2);
-    }
-    (s0, s1)
+fn mix_u8_slice(state: &mut ReplayKey, samples: &[u8]) {
+    mix_samples(state, samples, u64::from_le_bytes, 0);
+}
+
+#[inline]
+fn mix_u16_slice(state: &mut ReplayKey, samples: &[u16]) {
+    let word = |[a, b, c, d]: [u16; 4]| {
+        u64::from(a) | (u64::from(b) << 16) | (u64::from(c) << 32) | (u64::from(d) << 48)
+    };
+    mix_samples(state, samples, word, 0);
 }
 
 #[inline]
@@ -114,12 +118,12 @@ fn subsampling_tag(sub: crate::frame::ChromaSubsampling) -> u64 {
     }
 }
 
-fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
-    let (mut s0, mut s1) = (key[0], key[1]);
+fn fingerprint_frame(key: ReplayKey, frame: &Frame) -> u64 {
+    let mut state = key;
     let Timestamp { pts, time_base } = frame.timestamp();
     let tb = (u64::from(time_base.numerator()) << 32) | u64::from(time_base.denominator());
-    s0 = wymix(s0 ^ pts.cast_unsigned(), FP_P1);
-    s1 = wymix(s1 ^ tb, FP_P2);
+    state[0] = wymix(state[0] ^ pts.cast_unsigned(), FACTORS[1]);
+    state[1] = wymix(state[1] ^ tb, FACTORS[2]);
 
     let FrameFormat {
         width,
@@ -180,16 +184,16 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
         | (matrix_tag << 24)
         | (range_tag << 32)
         | (field_tag << 40);
-    s0 = wymix(s0 ^ dims, FP_P1);
-    s1 = wymix(s1 ^ fmt_bits, FP_P2);
+    state[0] = wymix(state[0] ^ dims, FACTORS[1]);
+    state[1] = wymix(state[1] ^ fmt_bits, FACTORS[2]);
     if gamma_bits != 0 {
-        s0 = wymix(s0 ^ gamma_bits, FP_P2);
+        state[0] = wymix(state[0] ^ gamma_bits, FACTORS[2]);
     }
 
     match frame.pixels() {
         Pixels::PackedRgb(rgb) => {
-            s0 = wymix(s0 ^ 1, FP_P0);
-            (s0, s1) = mix_u16_slice(s0, s1, rgb);
+            state[0] = wymix(state[0] ^ 1, FACTORS[0]);
+            mix_u16_slice(&mut state, rgb);
         }
         Pixels::PlanarYCbCr {
             subsampling,
@@ -197,11 +201,11 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
             cb,
             cr,
         } => {
-            s0 = wymix(s0 ^ 2, FP_P0);
-            s1 = wymix(s1 ^ subsampling_tag(*subsampling), FP_P2);
-            (s0, s1) = mix_u16_slice(s0, s1, y);
-            (s0, s1) = mix_u16_slice(s0, s1, cb);
-            (s0, s1) = mix_u16_slice(s0, s1, cr);
+            state[0] = wymix(state[0] ^ 2, FACTORS[0]);
+            state[1] = wymix(state[1] ^ subsampling_tag(*subsampling), FACTORS[2]);
+            mix_u16_slice(&mut state, y);
+            mix_u16_slice(&mut state, cb);
+            mix_u16_slice(&mut state, cr);
         }
         Pixels::PlanarYCbCr8 {
             subsampling,
@@ -209,14 +213,17 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
             cb,
             cr,
         } => {
-            s0 = wymix(s0 ^ 3, FP_P0);
-            s1 = wymix(s1 ^ subsampling_tag(*subsampling), FP_P2);
-            (s0, s1) = mix_u8_slice(s0, s1, y);
-            (s0, s1) = mix_u8_slice(s0, s1, cb);
-            (s0, s1) = mix_u8_slice(s0, s1, cr);
+            state[0] = wymix(state[0] ^ 3, FACTORS[0]);
+            state[1] = wymix(state[1] ^ subsampling_tag(*subsampling), FACTORS[2]);
+            mix_u8_slice(&mut state, y);
+            mix_u8_slice(&mut state, cb);
+            mix_u8_slice(&mut state, cr);
         }
     }
-    wymix(s0 ^ FP_P0, s1 ^ FP_P1)
+    state
+        .into_iter()
+        .zip(FACTORS)
+        .fold(0, |sum, (state, factor)| wymix(sum ^ state, factor))
 }
 
 fn merge_even_odd_fingerprints(dst: &mut Vec<u64>, even: &[u64], odd: &[u64]) {
@@ -302,7 +309,7 @@ pub struct ParallelAnalyzer {
     window: ReplayWindow,
     /// Only the caller supplies frames from outside the retained window.
     /// A per-analysis key lets us check every sample without storing another copy.
-    replay_key: [u64; 2],
+    replay_key: ReplayKey,
     fingerprints: Vec<u64>,
     queue_capacity: usize,
 }
