@@ -1100,8 +1100,6 @@ pub(super) enum ScansSeen {
 pub(super) struct AsyncPatternBounds {
     #[cfg(test)]
     seen: ScansSeen,
-    #[cfg(test)]
-    caller_jobs_run: usize,
     bands: Arc<Bands>,
     shared: Arc<SharedState>,
     rx: mpsc::Receiver<PreScanOut>,
@@ -1192,32 +1190,23 @@ impl AsyncPatternBounds {
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
             1
-        } else if max_concurrent >= 6 {
-            threads.saturating_sub(max_concurrent + 2).min(1)
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
-                .min((threads / 6).clamp(1, 2))
+                .min((threads / 3).max(2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
-        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
-        // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
-        // workers already drain the tail without spawning extra 100+ MiB scratch sets.
-        let flush_max_burst = if max_concurrent >= 6 {
-            0
-        } else {
-            threads
-                .saturating_sub(max_concurrent + 1)
-                .min(2)
-                .max(max_burst)
-        };
+        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so pattern bounds
+        // never stall the first pass.
+        let flush_max_burst = threads
+            .saturating_sub(max_concurrent + 1)
+            .min(4)
+            .max(max_burst);
         let max_in_flight = default_frame_cap(max_concurrent);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
             seen: ScansSeen::default(),
-            #[cfg(test)]
-            caller_jobs_run: 0,
             bands,
             shared: Arc::new(SharedState {
                 width,
@@ -1540,14 +1529,6 @@ impl AsyncPatternBounds {
                 }
                 return Some(ready);
             }
-            if self.shared.max_concurrent >= 6 {
-                let Ok(done) = self.rx.recv() else {
-                    self.in_flight = 0;
-                    return None;
-                };
-                self.pending.insert(done.number, done);
-                continue;
-            }
             let (queued, burst_scratches) = {
                 let mut work = self
                     .shared
@@ -1587,10 +1568,6 @@ impl AsyncPatternBounds {
                     .spawn(move || drain_burst_worker(&shared, &bands, scratch));
             }
             if let Some(job) = queued {
-                #[cfg(test)]
-                {
-                    self.caller_jobs_run += 1;
-                }
                 run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
                 continue;
             }
@@ -2214,9 +2191,9 @@ mod tests {
         }
         assert_eq!(count, 24);
 
-        // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
-        // keep two-batch + reserve in-flight cap, and drain striped jobs cleanly without running
-        // caller jobs or allocating `caller_scratch`.
+        // Large-pool (`max_concurrent == 8`, 24 threads) matches v-both burst/flush limits
+        // (`max_burst == 8`, `flush_max_burst == 8`, `max_in_flight == 64`) and drains striped
+        // jobs in strict order.
         let (lw, lh) = (160_usize, 96_usize);
         let lband = Band::new(ViewingCondition::Default, 160, 96);
         let lo = 10 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
@@ -2272,65 +2249,23 @@ mod tests {
         let large_bands =
             Arc::new(Bands::with_threads(lw, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
         let mut large_pool = AsyncPatternBounds::new(8, lw, large_bands);
-        assert_eq!(large_pool.shared.max_burst, 1);
-        assert_eq!(large_pool.shared.flush_max_burst, 0);
+        assert_eq!(large_pool.shared.max_burst, 8);
+        assert_eq!(large_pool.shared.flush_max_burst, 8);
         assert_eq!(large_pool.max_in_flight, 64);
+        let mut drained_nums = Vec::new();
         for n in 1..=20 {
             while large_pool.is_full_for(lw * lh * 4) {
-                assert!(large_pool.take_next_blocking().is_some());
+                if let Some(out) = large_pool.take_next_blocking() {
+                    drained_nums.push(out.number);
+                }
             }
             large_pool.submit(make_striped_job(n));
         }
-        while large_pool.take_next_blocking().is_some() {}
+        while let Some(out) = large_pool.take_next_blocking() {
+            drained_nums.push(out.number);
+        }
         large_pool.wait_workers_idle();
-        assert!(
-            large_pool
-                .shared
-                .work
-                .lock()
-                .unwrap()
-                .idle
-                .iter()
-                .any(|sc| sc.prescan.bound_lines.is_some()),
-            "striped jobs must allocate bound_lines on workers"
-        );
-        assert_eq!(
-            large_pool.caller_jobs_run, 0,
-            "large pool must not run queued pre-scan jobs on the caller thread"
-        );
-        assert!(
-            large_pool.caller_scratch.prescan.bound_lines.is_none(),
-            "large pool must not allocate caller_scratch during flush"
-        );
-
-        // Deterministic check with work guaranteed queued and no worker spawned: `take_next_blocking`
-        // must wait on `rx.recv()` instead of popping from `work.jobs` on the caller thread.
-        large_pool.in_flight = 1;
-        let next_num = large_pool.next_apply;
-        large_pool
-            .shared
-            .work
-            .lock()
-            .unwrap()
-            .jobs
-            .push_back(make_striped_job(next_num));
-        let (disconnected_tx, disconnected_rx) = std::sync::mpsc::channel();
-        drop(disconnected_tx);
-        large_pool.rx = disconnected_rx;
-        assert!(
-            large_pool.take_next_blocking().is_none(),
-            "large pool must return None when rx disconnects instead of running queued work on caller"
-        );
-        assert_eq!(
-            large_pool.caller_jobs_run, 0,
-            "large pool must not pop queued work onto the caller thread while waiting"
-        );
-        assert_eq!(
-            large_pool.shared.work.lock().unwrap().jobs.len(),
-            1,
-            "queued job must remain untouched when large pool waits on rx.recv()"
-        );
-        large_pool.shared.work.lock().unwrap().jobs.clear();
+        assert_eq!(drained_nums, (1..=20_u32).collect::<Vec<_>>());
     }
 
     #[test]
