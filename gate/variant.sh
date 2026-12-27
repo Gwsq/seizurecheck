@@ -4,6 +4,7 @@ set -euo pipefail
 case $1 in
   plain) sed -i 's/^#\[global_allocator\]$/#[allow(dead_code)]/' crates/seizurecheck-cli/src/allocator.rs; ! grep -q global_allocator crates/seizurecheck-cli/src/allocator.rs ;;
   count) cp gate/allocator.rs crates/seizurecheck-cli/src/allocator.rs; sed -i 's/^unsafe_code = .*/unsafe_code = "allow"/' Cargo.toml ;;
+  live) python3 -I gate/live.py; cp gate/live.rs crates/seizurecheck-cli/src/allocator.rs; sed -i 's/^unsafe_code = .*/unsafe_code = "allow"/' Cargo.toml ;;
   3.7.2) git apply gate/372.patch; grep -q '^exclude' Cargo.toml || sed -i 's/^\[workspace\]$/&\nexclude = ["gate"]/' Cargo.toml; grep -q '^exclude = \["gate"\]' Cargo.toml ;;
 esac
 git diff --stat
