@@ -3536,20 +3536,24 @@ future work does not repeat dead ends unless the listed assumptions change.
     area of an earlier frame of the run. The analysis checked that again in frame order and would
     have searched the frame anew where it didn't hold.
   * *Outcome:* Two generated clips of 192 frames at 1080p, with irregular bars over an area that
-    rises and falls. Six runs each with 4 threads, on one hosted runner. The base already draws the
-    map at once where the frame before needed one:
+    rises and falls. Six runs each with 4 threads, all six rule sets, on hosted runners. The base
+    already draws the map at once where the frame before needed one:
 
-    | Frames over the limit that the trial left out | User time before | In the trial | Peak memory before | In the trial |
-    | --- | ---: | ---: | ---: | ---: |
-    | 36 of 155 | 49.7 s | 51.9 s | 1.63 GB | 1.63 GB |
-    | 79 of 154 | 52.4 s | 49.5 s | 1.28 GB | 1.51 GB |
+    | Pass | Frames over the limit left out | User time before | In the trial | Peak before | In the trial |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | Full parallel pass, `--memory 17GB` | 36 of 155 | 45.6 s | 47.6 s | 2.64 GB | 2.67 GB |
+    | Full parallel pass, `--memory 17GB` | 79 of 154 | 48.1 s | 46.2 s | 2.42 GB | 2.42 GB |
+    | Small parallel pass, `--memory 6GB` | 36 of 155 | 49.7 s | 51.9 s | 1.63 GB | 1.63 GB |
+    | Small parallel pass, `--memory 6GB` | 79 of 154 | 52.4 s | 49.5 s | 1.28 GB | 1.51 GB |
 
-    Reports were the same with 1, 4 and 24 threads. No frame had to be searched anew with 4 or 24.
-    In the second clip, a frame left out saved about 18 ms for each of the two photometric models.
-    A feature film has about 3,300 such searches, both models together. At that rate, leaving out
-    every one would save about 60 core-seconds, and half of them about 30. The trial never ran on
-    that film. An earlier count put the most that could be saved at 28.9 of 631 core-seconds on ten
-    of its passages, but with the code from before it drew such maps at once.
+    The two passes ran on different processors, so compare times only within a row. Reports were the
+    same with 1, 4 and 24 threads. No frame had to be searched anew with 4 or 24. In the full pass
+    with 24 threads, 34 and 70 to 75 frames were left out for both photometric models. In the second
+    clip, a frame left out saved 12 ms (full pass) for each of the two models. A feature film has
+    about 3,300 such searches, both models together. At that rate, leaving out every one would save
+    about 40 core-seconds, and half of them about 20. The trial never ran on that film. An earlier
+    count put the most that could be saved at 28.9 of 631 core-seconds on ten of its passages, but
+    with the code from before it drew such maps at once.
   * *Root cause:* A frame of such a run gets its strong and weak chains in one pass, where the weak
     ones cost little more. The bound needs a pass of its own and a test of each tile. Where it fails,
     the map tests the tiles again.
