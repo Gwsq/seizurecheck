@@ -2975,12 +2975,10 @@ fn not_largest(
     tiles: super::frame_map::Tiles,
     least: u8,
     finest: u64,
-    min_fine_period: u16,
     fine_tile_mask: &[u64],
     run: &super::largest::RunPlace,
     exceeds: &dyn Fn(u64) -> bool,
 ) -> Option<super::largest::NotLargest> {
-    let side = tiles.side;
     let marked = |mask: &[u64]| {
         let mut marked = Vec::new();
         for (index, &word) in mask.iter().enumerate() {
@@ -2995,34 +2993,29 @@ fn not_largest(
         }
         marked
     };
-    let fine: Vec<(usize, u64)> = marked(fine_tile_mask)
-        .into_iter()
-        .map(|tile| {
-            let pixels = count_tile_fine_pixels(
-                planes,
-                width,
-                height,
-                side,
-                tiles.columns,
-                tile,
-                min_fine_period,
-            );
-            (tile, pixels)
-        })
-        .collect();
-    let at_most: u64 = fine.iter().map(|&(_, pixels)| pixels).sum();
-    if at_most < run.over_every {
-        return None;
-    }
+    // The rule for checkerboards changes neither number here. With it, a tile inside the picture
+    // takes the fast test.
     let rule = super::frame_map::MapRule {
         strong_pairs: least,
         finest,
-        checkerboards_exempt: false,
+        checkerboards_exempt: true,
         dot_pitch: None,
     };
+    let tested: Vec<(usize, u64, bool)> = marked(fine_tile_mask)
+        .into_iter()
+        .map(|tile| {
+            let (fine, holds) =
+                super::frame_map::strong_tile_test(planes, tiles, width, rule, tile);
+            (tile, fine, holds && fine > 0)
+        })
+        .collect();
+    let at_most: u64 = tested.iter().map(|&(_, fine, _)| fine).sum();
+    if at_most < run.over_every {
+        return None;
+    }
     let mut can_count = vec![0_u64; fine_tile_mask.len()];
-    for &(tile, _) in &fine {
-        if super::frame_map::compact_tile_is_coherent(planes, tiles, width, rule, tile) {
+    for &(tile, _, holds) in &tested {
+        if holds {
             can_count[tile >> 6] |= 1 << (tile & 63);
             for (_, beside) in tiles.neighbours(tile) {
                 if tile_mask_bit(fine_tile_mask, beside) {
@@ -3032,10 +3025,10 @@ fn not_largest(
         }
     }
     let at_least = at_most
-        - fine
+        - tested
             .iter()
-            .filter(|&&(tile, _)| tile_mask_bit(&can_count, tile))
-            .map(|&(_, pixels)| pixels)
+            .filter(|&&(tile, _, _)| tile_mask_bit(&can_count, tile))
+            .map(|&(_, fine, _)| fine)
             .sum::<u64>();
     run.found(at_least);
     if at_least < run.over_every || at_most > run.largest_before() {
@@ -4007,7 +4000,6 @@ fn compact_planes_impl(
                         tiles,
                         least,
                         band.finest,
-                        min_fine_period,
                         fine_tile_mask,
                         run,
                         exceeds_fn,

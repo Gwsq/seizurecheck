@@ -1692,6 +1692,33 @@ pub(super) fn compact_tile_is_coherent(
     test.fine > 0 && coherent(&test)
 }
 
+/// The strong fine pixels of a tile and whether the tile holds together, from `planes` that hold the
+/// strong chains only. Both need no other chains.
+pub(super) fn strong_tile_test(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    tile_index: usize,
+) -> (u64, bool) {
+    let mut test = TileTests::default();
+    eval_compact_tile(
+        planes,
+        tiles,
+        width,
+        planes[0].len() / width,
+        tile_index / tiles.columns,
+        tile_index % tiles.columns,
+        rule,
+        PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS),
+        compact_min_period(rule.finest),
+        &mut test,
+        &mut [],
+        false,
+    );
+    (test.fine, coherent(&test))
+}
+
 /// Returns `true` iff at least one fine pixel survives tile coherence/two-directional filtering.
 ///
 /// By [`role`], a tile can be `TileRole::Edge` only if an adjacent tile is `TileRole::Pattern`
