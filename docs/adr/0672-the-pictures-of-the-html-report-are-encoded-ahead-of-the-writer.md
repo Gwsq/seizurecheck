@@ -9,7 +9,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The pictures of the HTML report are encoded ahead of the writer
 
 Narrowed by [ADR 0677](0677-the-pictures-of-the-html-report-are-read-side-by-side.md): the store
-lets several threads read at once, so on Unix the helpers no longer read one after the other.
+lets several threads read at once, so on Unix the helpers no longer read one after the other. Up to
+eight threads help now, and at most two encoded pictures wait for each.
 
 ## Context and Problem Statement
 
