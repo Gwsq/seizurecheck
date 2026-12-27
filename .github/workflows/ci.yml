@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 1010, what: "lint", ref: a2d7177adcd1367bb371f246f9adf78a2e7b7a55}
-          - {issue: 1010, what: "xtask", ref: a2d7177adcd1367bb371f246f9adf78a2e7b7a55}
+          - {issue: 1010, what: "lint", ref: d031a356025b3f34ad73864ed700897d0a32c4ea}
+          - {issue: 1010, what: "xtask", ref: d031a356025b3f34ad73864ed700897d0a32c4ea}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
