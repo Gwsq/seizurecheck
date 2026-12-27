@@ -2756,6 +2756,20 @@ future work does not repeat dead ends unless the listed assumptions change.
     decoding begins, and only the fingerprint of the whole file is taken beside it
     ([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
 
+* **Frames that hold FFmpeg's own picture buffers instead of a copy.**
+  * *Tried:* A frame of 8-bit H.264 video kept a reference to FFmpeg's buffers where the rows had no gap
+    behind them and no parameter set of the stream allowed single fields. Every other picture was copied
+    as before. Reports stayed the same.
+  * *Measured outcome:* Decoding two film passages of 60 s and reading every sample took 8 to 9% less
+    processor time, about 0.6 ms a picture. A whole check with all six rule sets did not get faster.
+    `big-buck-bunny-fast-cuts-1080p30.mp4` with 4 threads, 72 to 74 runs with and as many without the copy
+    on each of three hosted runners of the same type: -0.71%, -0.06% and +0.08% processor time. The median
+    peak rose from 1,884, 1,885 and 1,879 MiB to 1,974, 1,974 and 1,972 MiB. Cuts of 24 s of the film with
+    8 threads, 4 runs each: +1.4% and +3.3%, within the scatter of the runs, and a peak about 10 MiB lower.
+  * *Root cause:* Not known. The program that only decoded and read did not predict the whole check.
+  * *Revisit criteria:* Only with a measurement of the whole check first. The change needs `unsafe` code
+    that rests on what FFmpeg's H.264 decoder does with a picture after it returned it.
+
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto
     a background thread (`BackgroundDrop`) during report finalization.
