@@ -5020,12 +5020,20 @@ fn estimated_pipe_frames_for_plan(
         .max(1)
 }
 
+/// The fewest threads on which a replay worker measures the two pattern steps of a frame side by
+/// side while three or more workers are active.
+const THREADS_FOR_TWO_PATTERN_STEPS: usize = 8;
+
 /// Returns `Some((priority_threads, other_threads))` when `plan_scores[0]` clearly dominates
 /// `plan_scores[1]` and splitting threads as
 /// `priority_threads + (worker_count - 1) * other_threads <= total_threads`
 /// speeds up the critical-path stretch without oversubscription or starving the other workers.
 /// At `total_threads = 24, worker_count = 4`, allocates `9 + 5 + 5 + 5 = 24` instead of
 /// `12 + 4 + 4 + 4` so Workers 1–3 finish in lockstep with Worker 0.
+///
+/// Returns `None` when only equal pools give every worker [`THREADS_FOR_TWO_PATTERN_STEPS`]: the
+/// smaller pools would lose more than the largest one gains. Why:
+/// `docs/adr/0678-replay-workers-share-the-threads-equally-while-that-keeps-two-pattern-steps-apart.md`.
 fn dominant_priority_split(
     plan_scores: &[u32],
     worker_count: usize,
@@ -5057,6 +5065,9 @@ fn dominant_priority_split(
         (half, other)
     };
     if other < 4 || priority <= per_worker {
+        return None;
+    }
+    if other < THREADS_FOR_TWO_PATTERN_STEPS && per_worker >= THREADS_FOR_TWO_PATTERN_STEPS {
         return None;
     }
     Some((priority.min(half), other))
@@ -7612,7 +7623,8 @@ impl Analyzer {
                  -> bool {
                     let (step_bands_arc, active) = worker_bands.select();
                     let step_bands = step_bands_arc.as_ref();
-                    let allow_dual_split = active <= 2 || step_bands.thread_count() >= 8;
+                    let allow_dual_split =
+                        active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_PATTERN_STEPS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
                     if pending_batch.is_empty() {
@@ -12067,9 +12079,25 @@ mod tests {
         );
         assert_eq!(
             dominant_priority_split(&[2000, 800, 400], 3, 24),
-            Some((12, 6)),
-            "24t/3w with dominant stretch must allocate 12 + 6 + 6"
+            None,
+            "24t/3w must stay 8 + 8 + 8"
         );
+        for (total, workers, expected) in [
+            (18, 3, Some((9, 4))),
+            (23, 3, Some((11, 6))),
+            (30, 3, None),
+            (31, 3, Some((15, 8))),
+            (32, 3, Some((16, 8))),
+            (31, 4, Some((13, 6))),
+            (35, 4, None),
+            (36, 4, Some((12, 8))),
+        ] {
+            assert_eq!(
+                dominant_priority_split(&[2444, 784, 603, 456], workers, total),
+                expected,
+                "{total} threads, {workers} workers"
+            );
+        }
         assert_eq!(
             dominant_priority_split(&[2444, 784, 603, 456], 4, 16),
             None,
@@ -12082,14 +12110,14 @@ mod tests {
         );
         assert_eq!(
             dominant_priority_split(&[2444, 784, 603, 456], 4, 32),
-            Some((11, 7)),
-            "32t/4w with dominant stretch must allocate 11 + 7 + 7 + 7"
+            None,
+            "32t/4w must stay 8 + 8 + 8 + 8"
         );
         for (total, wc, scores) in [
             (24_usize, 4_usize, [2444_u32, 784, 603, 456].as_slice()),
-            (24, 3, [1800, 900, 400].as_slice()),
+            (32, 3, [1800, 900, 400].as_slice()),
             (20, 4, [2000, 800, 500, 300].as_slice()),
-            (32, 4, [2000, 900, 500, 300].as_slice()),
+            (36, 4, [2000, 900, 500, 300].as_slice()),
         ] {
             if let Some((prio, other)) = dominant_priority_split(scores, wc, total) {
                 let half = total / 2;
