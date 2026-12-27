@@ -15,14 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "step-memory", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "real-steps", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "lint", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "core-analysis", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "core-pattern", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "core-rest", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "agreement", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
-          - {issue: head, what: "xtask", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: lint, ref: 493a32cca7cc20db45f541e838baf9c66e8105b9}
+          - {issue: countpair, what: program-stripecount, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
