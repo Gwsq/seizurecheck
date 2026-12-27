@@ -43,8 +43,8 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
 * After a frame where the half was too little, a search reads every line at once.
 * A search that reads every line doesn't show whether half of them would do. So every 16th frame
   starts with the half whatever the ones before needed.
-* A frame can be searched twice, for two groups of rule sets. The second search follows the first one
-  of the same frame, not the frame before. Where the first needed the map, the second draws it
+* A frame can be searched twice, for two groups of rule sets. The second search follows the first
+  one of the same frame, not the frame before. Where the first needed the map, the second draws it
   without the bound that comes before it.
 * The guess changes only the order of the work. Each of the three ways ends with a proof that the
   area stays under the limit, or with the map itself. This holds for any sequence of guesses, so
@@ -101,3 +101,22 @@ Every search starts with half of the lines.
 
 * Good, because the cost of a frame depends on that frame alone.
 * Bad, because where the half is too little, it was read for nothing.
+
+## More Information
+
+Instructions of the whole command with all six rule sets on four threads, counted with Valgrind on a
+hosted Linux runner, in thousand millions. Without the change is 7ba44d08a, with it e1fda6748. The
+JSON reports of both are the same:
+
+| Clip | Without | With | |
+| --- | ---: | ---: | ---: |
+| `tears-of-steel-bridge-daylight.mov` | 65.5 | 58.2 | -11.2% |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | 149.0 | 140.2 | -5.9% |
+| `tears-of-steel-street-pan.mov` | 73.5 | 71.9 | -2.2% |
+| `sintel-credits-slow-fade.mkv` | 44.9 | 44.9 | 0.0% |
+
+In the last clip half of the lines is always enough. On the feature film the counts promise less,
+about 2% of the processor time, because other parts of the analysis take more of it there.
+
+Look at this again when a search for one frame costs so little that a wrong guess matters, or when
+the half of the lines gets a bound that settles most frames.
