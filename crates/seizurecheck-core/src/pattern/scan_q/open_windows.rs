@@ -9,19 +9,46 @@
 //!
 //! # Why the search finds the same runs
 //!
-//! [`fast_edge_bracket_q`](super::fast_edge_bracket_q) holds the exact place of an edge. A step whose
-//! brackets leave no fitting pair of periods breaks at the exact places too, and
-//! [`probe_step_q_bracket`](super::probe_step_q_bracket) says so for the same reason, with the same
-//! comparisons. Two rules on the ends of a line are left out here. That can only leave a window open
-//! which the search then rules out itself. So [`OpenWindows::next`] never passes over a window that
-//! holds, and the first window that holds is the same with and without it. The runs come from there,
-//! with exact places.
+//! **A window holds or not by exact places alone.** The search finds a window of steps when each step
+//! fits at the exact places of its edges. What it has read of the picture so far changes how much is
+//! left to read, never that answer. So the runs stay the same if every window passed over here holds a
+//! step that doesn't fit at the exact places.
 //!
+//! **A bracket holds the exact place at every moment of the search.**
+//! [`fast_edge_bracket_q`](super::fast_edge_bracket_q) takes it from the samples beside the edge and
+//! from the places of both neighbours. The search changes the place of an edge in two ways. It writes
+//! the exact one, or it moves the place to a sample closer to it that lies on the same side, so what
+//! the edge's own samples say stays true. The place of an edge that moved also still bounds both
+//! neighbours. Bits found before such a change come from brackets that held the exact place then, and
+//! an exact place doesn't move. They stay right for the rest of the line.
+//!
+//! **A step that is closed here doesn't fit.** The least and the most that its two periods can be come
+//! from the ends of the brackets. When no pair between them fits, the exact pair doesn't either.
+//! [`probe_step_q_bracket`](super::probe_step_q_bracket) gives up a step by the same comparisons. It has
+//! two more, for the ends of a line, which are left out here. That can only leave a window open which
+//! the search then rules out itself.
+//!
+//! **16 bits are enough.** A place takes 14 bits, so it is 0 to 16,383.
+//! - A bracket starts at 0 to 16,384 and ends at -1 to 16,383. The least and the most of a period lie
+//!   between -16,385 and 16,385.
+//! - Eight times the most: it is cut to 0 to 4,095 before, which gives up to 32,760. The cut changes
+//!   no answer. A step whose most is below 2 is closed anyway. In a step that isn't closed for its
+//!   length, the least of the other period is at most `longest`, so at most 4,095. Five times that is
+//!   20,475 and stays below 32,760, as it stays below eight times any longer period.
+//! - Five times the least can wrap in two cases. Above `longest` the step is closed already. Below 0
+//!   the comparison before it, with the most and one, holds already.
+//! - Half of the sum of two extremes is found without the sum, rounded down and up. A sample is above
+//!   the half rounded up when twice the sample is above the sum by 2 or more, which is how the
+//!   search asks, and the same way below.
+//!
+//! A line whose longest period can be above 4,095 steps isn't compared, see [`OpenWindows::next`].
+//!
+//! `docs/adr/0691-the-brackets-of-many-edges-are-compared-before-a-line-is-searched.md` has the choice.
 //! x86-64 names its instructions, see
 //! `docs/adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md`. Other processors run the
 //! plain loop, and a test compares both.
 
-use super::{AT_MASK_Q, EdgeQ, SHORTEST_PERIOD_STEPS};
+use super::{AT_MASK_Q, EdgeQ, REGULARITY_TOLERANCE, SHORTEST_PERIOD_STEPS};
 
 #[cfg(not(target_arch = "x86_64"))]
 use open_steps_plain as open_steps;
@@ -34,6 +61,8 @@ const SHORTEST: i16 = {
     assert!(SHORTEST_PERIOD_STEPS == 2);
     2
 };
+/// Both loops write the tolerance as five times one period against eight times the other.
+const _: () = assert!(REGULARITY_TOLERANCE.0 == 3 && REGULARITY_TOLERANCE.1 == 8);
 
 /// How many steps a look at `BRACKETS` brackets compares: a step takes four brackets.
 const fn steps_in(brackets: usize) -> usize {
@@ -60,7 +89,10 @@ impl OpenWindows {
     }
 
     /// The first open window from `w` on, of those that start at `last` or before. A window has
-    /// `w_len` steps, the first at edge `w`, which is 3 or more.
+    /// `w_len` steps, the first at edge `w`, which is 3 or more. The window from `last` on ends at the
+    /// line's last edge or before, and that edge has its exact place.
+    ///
+    /// Every window counts as open if `longest` is above 4,095 or `w_len` above 32.
     #[inline]
     pub(super) fn next(
         &mut self,
@@ -113,6 +145,7 @@ impl OpenWindows {
         // which edge 0 doesn't have. It is refined and doesn't look there.
         let (skipped, first) = (usize::from(w == 3), w.saturating_sub(4));
         let near = &edges[first..edges.len().min(w + EDGES - 4)];
+        // Only near the end of a line, or at its start, are there too few edges to read them in place.
         let mut bits = if let Ok(block) = near.try_into() {
             open_steps::<EDGES, BRACKETS>(block, longest)
         } else {
@@ -319,6 +352,7 @@ fn brackets_8(now: &[i16x8; 4], next: &[i16x8; 4]) -> [i16x8; 2] {
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "vectors stay in registers")]
 fn periods_8([low, high]: [i16x8; 2], [next_low, next_high]: [i16x8; 2]) -> [i16x8; 2] {
+    // The cut keeps eight times the most within 16 bits, see the head of this file.
     let most = from_lane::<2>(high, next_high) - low;
     [
         from_lane::<2>(low, next_low) - high,
@@ -359,7 +393,7 @@ mod tests {
     }
 
     /// Edges in order along a line. Most change direction, some are refined, and with `anywhere` the
-    /// samples lie anywhere in the range of 16 bits.
+    /// samples lie anywhere in the range of 16 bits, often at its ends.
     fn random_edges(
         next: &mut impl FnMut(usize) -> usize,
         count: usize,
@@ -372,12 +406,12 @@ mod tests {
                 at += 1 + next(wide);
                 rising ^= next(40) != 0;
                 let mut sample = |from: usize, below: usize| {
-                    let light = if anywhere {
-                        next(65_280)
-                    } else {
-                        from + next(below)
+                    let light = match (anywhere, next(4)) {
+                        (true, 0) => [0, 1, 65_534, 65_535][next(4)],
+                        (true, _) => next(65_536),
+                        (false, _) => from + next(below),
                     };
-                    i16::try_from(i32::try_from(light).unwrap() - 32_767).unwrap()
+                    i16::try_from(i32::try_from(light).unwrap() - 32_768).unwrap()
                 };
                 let extreme = sample(if rising { 20_000 } else { 2_000 }, 8_000);
                 let mut edge = EdgeQ::new(at, rising, sample(1_000, 28_000), sample(1_000, 28_000));
@@ -405,13 +439,38 @@ mod tests {
             && within_3_8_interval(own.0, own.1, earlier.0, earlier.1)
     }
 
+    /// Moves edges along so that the last one lies at the last place that 14 bits hold.
+    fn move_to_the_longest_line(edges: &mut [EdgeQ]) {
+        let by = AT_MASK_Q - u16::try_from(edges.last().unwrap().at()).unwrap();
+        for edge in edges {
+            edge.at_and_flags += by;
+        }
+    }
+
+    /// Edges with their exact places.
+    fn refined_edges(places: impl IntoIterator<Item = usize>) -> Vec<EdgeQ> {
+        let mut rising = false;
+        places
+            .into_iter()
+            .map(|at| {
+                rising = !rising;
+                let mut edge = EdgeQ::new(at, rising, 0, 0);
+                edge.mark_refined();
+                edge
+            })
+            .collect()
+    }
+
     fn open_steps_are_those_that_no_bracket_breaks<const EDGES: usize, const BRACKETS: usize>() {
         let mut next = random(0x0FE7_57E9_B1A5_ED01);
         let mut open = 0;
         let cases = 20_000;
         for case in 0..cases {
-            let wide = [4, 30, 200][case % 3];
+            let wide = [4, 30, 200, 14_400 / EDGES][case % 4];
             let mut edges = random_edges(&mut next, EDGES, wide, case.is_multiple_of(7));
+            if case.is_multiple_of(5) {
+                move_to_the_longest_line(&mut edges);
+            }
             let block: &[EdgeQ; EDGES] = edges.as_slice().try_into().unwrap();
             let longest = [2, 40, 200, 4_095][next(4)];
             let short = i16::try_from(longest).unwrap();
@@ -457,6 +516,72 @@ mod tests {
     #[test]
     fn open_steps_of_64_brackets_are_those_that_no_bracket_breaks() {
         open_steps_are_those_that_no_bracket_breaks::<72, 64>();
+    }
+
+    /// Puts two periods next to each other at every step of a block, near the start of a line and at
+    /// the end of the longest one. Five times 4,095 fits eight times 2,560 and not eight times 2,559.
+    fn the_longest_periods_are_compared_exactly<const EDGES: usize, const BRACKETS: usize>() {
+        for (earlier, own, fits) in [
+            (4_095, 4_095, true),
+            (4_095, 2_560, true),
+            (4_095, 2_559, false),
+            (2_560, 4_095, true),
+            (2_559, 4_095, false),
+            (4_096, 4_095, false),
+            (4_095, 4_096, false),
+        ] {
+            for step in 0..steps_in(BRACKETS) {
+                // The step at edge `step + 4` reads this one and the three before it.
+                let first = step + 1;
+                let second_at = first + earlier - own.min(earlier) / 2;
+                let four = [first, second_at, first + earlier, second_at + own];
+                let behind = (1..EDGES - step - 4).map(|more| four[3] + more);
+                let mut edges = refined_edges((0..first).chain(four).chain(behind));
+                for at_the_end in [false, true] {
+                    if at_the_end {
+                        move_to_the_longest_line(&mut edges);
+                    }
+                    let case = format!("{earlier} and {own}, step {step}, moved: {at_the_end}");
+                    let block: &[EdgeQ; EDGES] = edges.as_slice().try_into().unwrap();
+                    let bits = open_steps::<EDGES, BRACKETS>(block, LONGEST);
+                    assert_eq!((bits >> step) & 1 == 1, fits, "{case}");
+                    let plain = open_steps_plain::<EDGES, BRACKETS>(block, LONGEST);
+                    assert_eq!(bits, plain, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_longest_periods_are_compared_exactly_in_every_size() {
+        the_longest_periods_are_compared_exactly::<24, 16>();
+        the_longest_periods_are_compared_exactly::<40, 32>();
+        the_longest_periods_are_compared_exactly::<56, 48>();
+        the_longest_periods_are_compared_exactly::<72, 64>();
+    }
+
+    /// Eight times a period above 4,095 doesn't fit 16 bits. Here every step fits, but one compares
+    /// a period of 6,000 with one of 5,000.
+    #[test]
+    fn no_window_is_passed_over_where_a_period_can_be_above_4095() {
+        let mut edges = refined_edges([0, 2_500, 5_000, 8_500, 11_000, 14_000]);
+        for longest in [6_000, 8_192, 16_383, 32_768, 65_536, usize::MAX] {
+            assert!((3..6).all(|k| step_is_open(&mut edges, k, longest)));
+            let mut windows = OpenWindows::new();
+            assert_eq!(windows.next(&edges, 3, 3, 3, longest), Some(3), "{longest}");
+            assert_eq!(windows.next(&edges, 4, 3, 3, longest), None, "{longest}");
+        }
+        assert_eq!(OpenWindows::new().next(&edges, 3, 3, 3, 4_095), None);
+
+        // One step more or less than the longest period that is compared.
+        let edges = refined_edges((0..8).map(|edge| edge * 2_048));
+        for (longest, first) in [(4_094, None), (4_095, None), (4_096, Some(3))] {
+            assert_eq!(OpenWindows::new().next(&edges, 3, 5, 3, longest), first);
+        }
+        let edges = refined_edges((0..8).map(|edge| edge * 4_095 / 2));
+        for (longest, first) in [(4_094, None), (4_095, Some(3)), (4_096, Some(3))] {
+            assert_eq!(OpenWindows::new().next(&edges, 3, 5, 3, longest), first);
+        }
     }
 
     /// Asks for the windows of whole lines of every length up to three looks, from edge 3 on and with
