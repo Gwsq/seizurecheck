@@ -4952,6 +4952,27 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* After a compiler update that changes how profiles are used, or when a large part of
     the time is spent in code with many unpredictable branches.
 
+* **Own memory functions in place of musl's, FFmpeg's memory from mimalloc, and glibc in place of musl.**
+  * *Tried:* On 2026-12-27 four variants of the Linux x86-64 program were compared with the musl program,
+    all with mimalloc 3.7.2. One had its own `memcpy`, `memmove`, `memset`, `memcmp` and `bcmp` in C with
+    SSE2 instructions. In one FFmpeg took its memory from mimalloc too (its feature `override`), one had
+    both changes, and one was linked against glibc.
+  * *Measured outcome:* No clear gain. The first pass over three passages of the 1080p *Dominion*
+    (24 threads, all six rule sets) took 35.4 s with musl. Over four rounds in changing order the others
+    differed by -0.5 ± 0.6% (own functions), +1.1 ± 1.6% (FFmpeg on mimalloc), -0.8 ± 0.5% (both) and
+    -0.7 ± 0.6% (glibc), each with one standard error. On hosted runners, with three public clips and 4
+    threads, the program with both changes used 1.4, 0.7 and 2.3% less processor time than the musl one,
+    and the program with glibc 2.5, 0.6 and 2.9% less. All reports were the same byte for byte, except for
+    the version in the links of the glibc program's HTML, which was not built as a release.
+  * *Cost:* C code of our own that every copy in the program would depend on, or a program that needs
+    glibc on the user's system.
+  * *Root cause:* The analysis calls these functions too little for them to matter. The one call that
+    stands out is a comparison of 48 bytes with `==` in `run_all6_p1_parts` (`batch_all6.rs`). It reaches
+    musl's `memcmp`, a loop over single bytes, 1.9 million times on a clip with fast cuts.
+  * *Revisit criteria:* When a profile shows the C library's functions among the hot ones. The smallest
+    step would be `bands::same` in place of that `==`, which may help musl on ARM64 too. Nobody has
+    measured it.
+
 * **Blanket `x86-64-v3` (`+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3`) target probes.**
   * *Tried:* Two throwaway probes compiling the codebase with `-C target-cpu=x86-64-v3` /
     `+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3,-fma` to measure the upper bound of portable
