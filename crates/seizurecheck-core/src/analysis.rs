@@ -6405,27 +6405,50 @@ mod tests {
         Frame::new(narrow_format(128, 96), timestamp, pixels).expect("a frame")
     }
 
-    /// Stripes on just under a quarter of the picture stay below every area limit. After half a
-    /// second the same come in other rows, and the two add up to more than the 40% for stripes that
-    /// stand still, which gives a warning. The first ones have not changed since a scan that read
-    /// them, but they still count.
+    /// Stripes on just under a quarter of the picture stay below every area limit. After a second
+    /// the same come beside them, and the two add up to more than the 40% for stripes that stand
+    /// still, which gives a warning. The first ones have not changed since a scan that read them, but
+    /// they still count. Between the two lie bars of uneven widths, which are no pattern. With them, a
+    /// scan has to probe the lines of the stripes to stay under a limit. A spot there changes in every
+    /// frame, because a repeated picture gets no scan.
     #[test]
     fn stripes_that_stay_count_when_others_come() {
-        let found_with_others_from = |first: i64| {
+        let uneven = |along: usize| {
+            let widths = [1, 5, 2, 7, 1, 3, 6, 2].into_iter().cycle();
+            let ends = widths.scan(0, |end, width| {
+                *end += width;
+                Some(*end)
+            });
+            ends.take_while(|&end| end <= along).count()
+        };
+        let found_with_others_from = |first: i64, upright: bool| {
             let frame = |pts: i64| {
-                let striped = |row| row < 32 || (pts >= first && row >= 64);
-                let level = |at: usize| match (at / 128, at % 128) {
-                    (row, column @ 0..92) if striped(row) => [16, 200][column / 4 % 2],
-                    _ => 90,
+                let level = |at: usize| {
+                    let (row, column) = (at / 128, at % 128);
+                    let (across, along) = if upright {
+                        (row, column)
+                    } else {
+                        (column, row)
+                    };
+                    let bar = match across / 32 {
+                        0 if along < 92 => along / 4,
+                        1 if across >= 48 && along < 16 => return [90, 99][usize::from(pts % 2 == 0)],
+                        1 => uneven(along),
+                        2 if along < 92 && pts >= first => along / 4,
+                        _ => return 90,
+                    };
+                    [16, 200][bar % 2]
                 };
                 small_frame(pts, (0..128 * 96).map(level).collect())
             };
             whichever_scans_are_seen(24, &(0..48).map(frame).collect::<Vec<_>>())
         };
-        let both = found_with_others_from(12);
-        assert!(both.contains("PatternsAddUp"), "{both}");
-        let first_alone = found_with_others_from(48);
-        assert!(!first_alone.contains("PatternsAddUp"), "{first_alone}");
+        for upright in [false, true] {
+            let both = found_with_others_from(24, upright);
+            assert!(both.contains("PatternsAddUp"), "upright {upright}: {both}");
+            let one = found_with_others_from(48, upright);
+            assert!(!one.contains("PatternsAddUp"), "upright {upright}: {one}");
+        }
     }
 
     #[test]

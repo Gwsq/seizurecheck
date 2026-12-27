@@ -82,7 +82,7 @@ counts them as too little as well, because the other rule set still needs every 
 result with that of an analysis without the pass over bounds. The pictures hold random patches of
 stripes, among them ones that only NHK/JBA sees, and some stay where they are when another one
 changes. `stripes_that_stay_count_when_others_come` beside it does the same with stripes that add up
-to more than a limit only with later ones, far from them.
+to more than a limit only with later ones beside them.
 `a_search_reads_every_line_at_once_after_one_that_needed_them`,
 `now_and_then_a_search_tries_whether_part_of_the_lines_is_enough_again` and
 `what_a_search_needed_follows_from_what_it_found` in
