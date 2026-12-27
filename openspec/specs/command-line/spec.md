@@ -523,8 +523,7 @@ The HTML report SHALL hold, for each failure, a still frame of the failure's fir
 when its last frame is another frame, a still frame of its last frame after it: the frame at the
 failure's end time. Both SHALL have the same area outlined and SHALL be scaled down to at most
 960 pixels wide where the video is wider. The analysis SHALL keep the first and the last frame of a
-flash failure while it reads the file, within the limit on kept pictures, and only when an HTML
-report is written.
+flash failure while it reads the file, and only when an HTML report is written.
 
 #### Scenario: A still for a failure
 
@@ -552,6 +551,18 @@ report is written.
 - **WHEN** the frames of a video are analysed with pictures wanted, and flash failures end inside
   the video and at its last frame
 - **THEN** the analysis hands out the first and the last frame of each of them
+
+### Requirement: The memory of the kept pictures
+
+While pictures kept for the HTML report wait in memory, they SHALL stay within the memory set aside for
+them. Pictures that wait on the disk SHALL NOT count against it.
+
+#### Scenario: More kept pictures than the memory set aside
+
+- **WHEN** no folder takes a temporary file, and the pictures kept while the file is read need more memory
+  than is set aside for them, and the memory has room for those the report needs once the file is read
+- **THEN** the oldest are dropped and read from the file again after the analysis, and the HTML report is the
+  same as with more memory
 
 ### Requirement: The input file is identified by its fingerprint
 
