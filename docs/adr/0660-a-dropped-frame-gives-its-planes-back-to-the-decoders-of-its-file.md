@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A dropped frame gives its planes back to the decoders of its file
 
+Narrowed by [ADR 0629](0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md): planes that a frame
+shares with FFmpeg go back to FFmpeg.
+
 ## Context and Problem Statement
 
 [ADR 0396](0396-native-8-bit-planar-ycbcr-frame-storage.md) added `PlanePool`, so that a decoder

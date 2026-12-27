@@ -506,7 +506,8 @@ impl Frame {
         self.stripe_lines.as_ref()
     }
 
-    /// The frame, whose planes go back to `pool` when it is dropped.
+    /// The frame, whose own planes go back to `pool` when it is dropped. Planes that it shares with
+    /// a decoder do not.
     #[must_use]
     pub fn returning_to(mut self, pool: &PlanePool) -> Self {
         self.home = Home(Some(pool.clone()));
@@ -541,7 +542,7 @@ impl Frame {
         self.height
     }
 
-    /// Consumes the frame and returns its owned sample buffers.
+    /// Consumes the frame and returns its samples.
     #[must_use]
     pub fn into_pixels(mut self) -> Pixels {
         self.home = Home(None);

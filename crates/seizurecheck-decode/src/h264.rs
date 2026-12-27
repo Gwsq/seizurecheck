@@ -432,7 +432,7 @@ pub(crate) struct FrameNumbers {
     first_field: Option<Field>,
     /// The first field picture whose frame turned out to have no other field.
     lone_field: Option<LoneField>,
-    /// What the pictures read so far can be.
+    /// What FFmpeg can decode a picture as with the sequence parameter sets read so far.
     coding: Coding,
     /// What the set of the slice read last says about reference pictures.
     window: Option<Window>,
@@ -440,13 +440,15 @@ pub(crate) struct FrameNumbers {
     read: Vec<Option<u32>>,
 }
 
-/// What the parameter sets of the slices read so far allow a picture to be.
+/// What the sequence parameter sets read so far allow a picture to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Coding {
-    /// Every slice belongs to a set that allows whole frames only.
+    /// No set was read.
+    Unstated,
+    /// Every set allows whole frames only.
     Frames,
-    /// A slice belongs to a set that also allows single fields, or to a set this reader does not
-    /// know.
+    /// A set allows single fields, or FFmpeg can hold a set that this reader did not read. This
+    /// stays, because FFmpeg keeps a set until another one takes its number.
     FramesOrFields,
 }
 
@@ -507,7 +509,7 @@ impl Default for FrameNumbers {
             misplaced: None,
             first_field: None,
             lone_field: None,
-            coding: Coding::Frames,
+            coding: Coding::Unstated,
             window: None,
             #[cfg(test)]
             read: Vec::new(),
@@ -544,6 +546,8 @@ impl FrameNumbers {
                     && self.read_record(sets, origin).is_some()
                 {
                     self.length_size = usize::from(sizes & 0b11) + 1;
+                } else {
+                    self.coding = Coding::FramesOrFields;
                 }
             }
             _ => {
@@ -701,6 +705,7 @@ impl FrameNumbers {
     /// The colour description of a set counts when the set is read, but for a set of the first
     /// configuration that FFmpeg made up: see [`MADE_UP_SETS`].
     fn parameter_set(&mut self, unit: &[u8], origin: Origin) {
+        self.follow_coding(unit);
         let Some((&header, payload)) = unit.split_first() else {
             return;
         };
@@ -814,9 +819,6 @@ impl FrameNumbers {
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
         }
-        if read.is_none_or(|(_, sequence)| sequence.frames_only != Some(true)) {
-            self.coding = Coding::FramesOrFields;
-        }
         self.window = read.map(|(_, sequence)| Window {
             frames: sequence.reference_frames,
             frame_number_bits: sequence.frame_number_bits,
@@ -912,9 +914,35 @@ impl FrameNumbers {
             .or_else(|| self.first_field.filter(|_| at_the_end).map(LoneField))
     }
 
-    /// Whether a picture read so far can be one field of a frame.
+    /// Whether FFmpeg can hold a sequence parameter set that lets a picture be one field of a
+    /// frame, with everything read so far.
     pub(crate) fn allows_fields(&self) -> bool {
-        self.coding == Coding::FramesOrFields
+        self.coding != Coding::Frames
+    }
+
+    /// Follows [`Self::coding`] over a unit. FFmpeg takes a unit that has a length but contains a
+    /// start code as two units, so a set can hide in it.
+    fn follow_coding(&mut self, unit: &[u8]) {
+        if self.coding == Coding::FramesOrFields {
+            return;
+        }
+        if self.lengths && holds_start_code(unit) {
+            self.coding = Coding::FramesOrFields;
+        } else if let Some((&header, payload)) = unit.split_first()
+            && header & TYPE_BITS == unit_type::SEQUENCE_PARAMETER_SET
+        {
+            // FFmpeg reads a set that it refuses once more with the bytes that keep start codes out
+            // (`decode_nal_units` in `libavcodec/h264dec.c`).
+            let frames_only = |payload: &[u8]| {
+                sequence(payload).and_then(|(_, sequence, _)| sequence?.frames_only) == Some(true)
+            };
+            self.coding =
+                if frames_only(payload) && frames_only(&without_emulation_prevention(payload)) {
+                    Coding::Frames
+                } else {
+                    Coding::FramesOrFields
+                };
+        }
     }
 
     /// Why FFmpeg can drop or misplace a picture read so far, if it can. Why:
@@ -1284,6 +1312,20 @@ pub(crate) fn split_at_start_codes(data: &[u8]) -> Option<(&[u8], &[u8])> {
     };
     let unit = &data[start(data)? + START_CODE.len()..];
     Some(unit.split_at(start(unit).unwrap_or(unit.len())))
+}
+
+/// Whether the bytes 0, 0, 1 stand anywhere in `data`.
+fn holds_start_code(data: &[u8]) -> bool {
+    // `at` is where the 1 would be. Any other byte than 0 there rules out the next two places too.
+    let mut at = 2;
+    while let Some(&byte) = data.get(at) {
+        match byte {
+            0 => at += 1,
+            1 if data[at - 2..at] == [0, 0] => return true,
+            _ => at += 3,
+        }
+    }
+    false
 }
 
 /// Whether a packet is itself a configuration record of MP4 that holds at least one sequence
@@ -2745,6 +2787,60 @@ pub(crate) mod tests {
             &[slice(IDR, 0, 4)],
             4
         )));
+    }
+
+    #[test]
+    fn pictures_are_whole_frames_only_while_every_set_that_ffmpeg_can_hold_says_so() {
+        const FILLER: u8 = 0x0c;
+        let frames = || broadcast_set([0; 4], Some(25), true);
+        let fields = || broadcast_set([0; 4], Some(25), false);
+        let allows = |packets: &[Vec<Vec<u8>>]| {
+            let mut numbers = FrameNumbers::new(&[]);
+            for units in packets {
+                let _gap = numbers.packet(&with_start_codes(units));
+            }
+            numbers.allows_fields()
+        };
+        assert!(allows(&[]), "nothing is known without a set");
+        assert!(!allows(&[vec![frames()]]));
+        assert!(!allows(&[vec![frames()], vec![frames()]]));
+        assert!(allows(&[vec![fields()]]));
+        assert!(allows(&[vec![frames()], vec![fields()]]));
+        assert!(allows(&[vec![fields()], vec![frames()]]), "it stays");
+        assert!(allows(&[vec![frames()], vec![vec![0x67, 77]]]), "a cut set");
+
+        // Lengths of four bytes. FFmpeg ends a unit at a start code inside it and reads on.
+        let hides = |inside: &[u8]| {
+            let mut numbers = FrameNumbers::new(&[1, 77, 0, 40, 0xff, 0xe0, 0]);
+            let set = numbers.packet(&with_lengths(&[frames()], 4));
+            assert_eq!((set, numbers.allows_fields()), (Ok(()), false));
+            let unit = [&[FILLER, 0xff, 0xff, 0xff][..], inside].concat();
+            assert_eq!(numbers.packet(&with_lengths(&[unit], 4)), Ok(()));
+            numbers.allows_fields()
+        };
+        assert!(!hides(&[0xff; 9]));
+        assert!(!hides(&[0, 0, 3, 1, 0, 1, 1]));
+        for before in 0..4 {
+            let start_code = [&vec![0xff; before][..], &[0, 0, 1], &fields()].concat();
+            assert!(hides(&start_code), "{before} bytes before");
+        }
+
+        // FFmpeg may have read more of a record than this reader.
+        let cut = FrameNumbers::new(&record(4)[..12]);
+        assert!(cut.allows_fields());
+    }
+
+    #[test]
+    fn a_start_code_is_found_at_every_place() {
+        for length in 0_u32..8 {
+            for number in 0..3_usize.pow(length) {
+                let data: Vec<u8> = (0..length)
+                    .map(|place| [0, 1, 2][number / 3_usize.pow(place) % 3])
+                    .collect();
+                let found = data.windows(3).any(|window| window == [0, 0, 1]);
+                assert_eq!(holds_start_code(&data), found, "{data:?}");
+            }
+        }
     }
 
     #[test]

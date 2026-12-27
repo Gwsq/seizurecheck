@@ -5191,8 +5191,8 @@ impl Picture {
 }
 
 /// A plane of a decoded frame whose rows follow each other without a gap. It keeps the frame's
-/// buffers. Nobody writes to them while it lives: a decoder writes only to buffers without a further
-/// reference.
+/// buffers, so FFmpeg's pool gives them to no other picture. The decoder writes to this picture no
+/// more: [`Picture::whole_plane`] hands out a plane only of a finished one.
 pub(crate) struct WholePlane {
     frame: Video,
     plane: usize,
@@ -5201,8 +5201,10 @@ pub(crate) struct WholePlane {
 
 impl AsRef<[u8]> for WholePlane {
     fn as_ref(&self) -> &[u8] {
-        // SAFETY: `whole_plane` checked that the plane has these bytes in one piece. They live as
-        // long as `self.frame`.
+        // SAFETY: `whole_plane` checked that the plane has these bytes in one piece. FFmpeg's pool
+        // allocated them zeroed, so they are initialised. They live as long as `self.frame`. Nobody
+        // writes to them meanwhile: the picture is finished, and its buffers go to no other picture
+        // while `self.frame` refers to them.
         unsafe { slice::from_raw_parts((*self.frame.as_ptr()).data[self.plane], self.bytes) }
     }
 }
