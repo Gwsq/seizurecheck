@@ -2321,12 +2321,16 @@ each passage, where frames are checked one at a time:
 
 The function takes 47% less time, which is 0.8% of the whole check. The last row comes from single
 runs, so it can't show a gain of that size on its own. The parts that this change does not touch, such
-as the highest count, the relaxed tier and the moving flashes, stayed within 0.3 s each. On hosted
-runners with 4 threads, six runs of each build on six public clips, the function also took 47% less
-in total (30% to 63% by clip).
+as the highest count, the relaxed tier and the moving flashes, stayed within 0.3 s each.
 
-The figures are of a build that worked the table out once for each batch, and again for each frame that
-was checked on its own. Frames checked one at a time have no figure here.
+On hosted runners with 4 threads, six runs of each build, the function took 45% less in total on six
+public clips that go through the batched pass over all six rule sets together, as the film does (30% to
+63% by clip). On one clip that doesn't, because it has the primaries of 625-line BT.601, it took 41%
+less.
+
+The figures are of a build that worked the table out once for each batch, for all of its maps, and again
+for each frame that was checked on its own. Now each map has a table of its own, which has no figure
+here, and neither have frames checked one at a time.
 
 An earlier trial of such a table was rejected because it saved no instructions and whole runs showed no
 gain. The likely reason: a division counts as one instruction but takes many cycles, so a count of
