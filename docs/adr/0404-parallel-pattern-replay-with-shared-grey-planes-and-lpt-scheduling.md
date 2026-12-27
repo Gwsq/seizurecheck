@@ -12,8 +12,9 @@ Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-f
 `replay_worker_count` is capped at 3 concurrent replay workers (down from up to 4) and replay
 batches hold 4 frames to keep post-Pass-1 replay memory bounded.
 
-Narrowed by [ADR 0678](0678-replay-workers-share-the-threads-equally-while-that-keeps-two-pattern-steps-apart.md):
-a dominant stretch gets no larger pool when only equal pools give every worker 8 threads.
+Narrowed by [ADR 0678](0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md):
+with two photometric models a dominant stretch gets no larger pool when only equal pools give every
+worker 8 threads.
 
 ## Context and Problem Statement
 
