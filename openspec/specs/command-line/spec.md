@@ -523,8 +523,8 @@ The HTML report SHALL hold, for each failure, a still frame of the failure's fir
 when its last frame is another frame, a still frame of its last frame after it: the frame at the
 failure's end time. Both SHALL have the same area outlined and SHALL be scaled down to at most
 960 pixels wide where the video is wider. The analysis SHALL keep the first and the last frame of a
-flash failure while it reads the file, within the limit on kept pictures, and only when an HTML
-report is written.
+flash failure while it reads the file, and only when an HTML report is written. While the kept
+pictures wait in memory, they SHALL stay within the memory set aside for them.
 
 #### Scenario: A still for a failure
 

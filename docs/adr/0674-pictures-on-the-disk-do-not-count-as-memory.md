@@ -17,9 +17,10 @@ that. A dropped picture is decoded again after the analysis.
 
 Since [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
 the pictures wait on the disk, but the limit stayed. With all six rule sets at 1080p on 24 threads, the
-analysis reserves 16.8 GB. On a computer with 20 to 21 GB free, 3 to 4 GB are left for the pictures. Those
-of a two-hour film took an estimated 3.9 GB, by what the check wrote to the disk, and some were decoded
-again, which took 2.5 s. With less free memory it is more. What limits the pictures on the disk?
+analysis reserves 16.8 GB and 0.7 GB for longer queues. On a computer with 20 to 21 GB free, 2.5 to 3.5 GB
+are left for the pictures. Those of a two-hour film took at most 3.9 GB, by what the check wrote to the
+disk. Some of its pictures were decoded again, which took 2.5 s, probably because the oldest had been
+dropped. With less free memory it is more. What limits the pictures on the disk?
 
 ## Decision Drivers
 
@@ -39,27 +40,42 @@ again, which took 2.5 s. With less free memory it is more. What limits the pictu
 Chosen option: "No limit while they wait on the disk", because the room on the disk limits them there
 already: a write that fails is noticed and handled.
 
-* Pictures count against the memory set aside for them only while they are in memory, because no folder
-  took a file or because the disk filled up.
+* Pictures count against the memory set aside for them only while they take memory: because no folder
+  took a file, because the disk filled up, or because the file lies in a file system in memory. Linux says
+  so for `tmpfs` and `ramfs`. The command asks through `rustix`, which `tempfile` brings in already, as the
+  standard library has no call for it.
 * When the disk fills up during the analysis, the oldest pictures are dropped until the others fit in
   that memory, and only then the others move there. The dropped ones are decoded again after the
   analysis, as before.
-* With no memory left beside the analysis, no picture is kept while the video is read. A frame that
-  waits to be scaled takes memory wherever its picture goes.
+* Once the video is read, pictures that had left a full disk can get a file again, because most of those
+  that filled it may be gone.
+* When an HTML report finds no room and the memory has none for the pictures, they move together in the
+  file, over the gaps that dropped ones left, and the report is tried again. A JSON report that finds no
+  room still takes the pictures off the disk altogether.
+* When less memory is left beside the analysis than one decoded picture takes, 12.4 MB at 1080p, no first or
+  last frame of a flash failure is kept while the video is read. A frame that waits to be scaled takes memory
+  wherever its picture goes.
 
 ### Consequences
 
 * Good, because the pictures of a long video are decoded once, also with little memory to spare.
-* Bad, because more pictures wait on the disk, also those that no failure needs in the end. The file
-  never shrinks. A disk that is nearly full fills up earlier, and other programs notice it.
+* Bad, because more pictures wait on the disk, also those that no failure needs in the end. The file only
+  shrinks when a report finds no room. A disk that is nearly full fills up earlier, and other programs
+  notice it.
+* Bad, because systems other than Linux aren't asked where the file lies. They have no folder for temporary
+  files in memory by default.
 
 ### Confirmation
 
 `pictures_on_the_disk_are_all_kept_whatever_memory_is_set_aside`,
 `a_disk_that_fills_up_costs_only_the_oldest_pictures` and
-`pictures_in_memory_keep_to_the_memory_set_aside` in `crates/seizurecheck-cli/src/stills.rs`, and
-`pictures_dropped_on_a_full_disk_make_room_in_memory_before_the_others_move` in
-`crates/seizurecheck-cli/src/waiting.rs`.
+`pictures_in_memory_keep_to_the_memory_set_aside` in `crates/seizurecheck-cli/src/stills.rs`, and in
+`crates/seizurecheck-cli/src/waiting.rs`:
+
+* `pictures_dropped_on_a_full_disk_make_room_in_memory_before_the_others_move`
+* `pictures_that_left_a_full_disk_get_a_file_again_after_the_analysis`
+* `a_report_gets_the_room_of_dropped_pictures_when_the_memory_has_none`
+* `a_file_in_a_memory_file_system_counts_as_memory`
 
 ## Pros and Cons of the Options
 
@@ -83,4 +99,4 @@ The same limit with 8 GiB in place of 4.
 Pictures on the disk count against the memory that is left, at most 4 GiB.
 
 * Good, because the file of the pictures stays below 4 GiB.
-* Bad, because the film above decodes a part a second time.
+* Bad, because a long film can decode a part a second time.

@@ -145,7 +145,7 @@ impl PictureStore {
     }
 }
 
-/// Keeps a picture in `store`. Those on the disk take no memory, so none of them has to go. Why:
+/// Keeps a picture in `store`. While they take no memory, none of them has to go. Why:
 /// `docs/adr/0674-pictures-on-the-disk-do-not-count-as-memory.md`.
 fn insert(
     store: &Mutex<PictureStore>,
@@ -161,9 +161,24 @@ fn insert(
         return;
     }
     let bytes = encoded.stored_bytes;
-    if waiting.has_a_file() || store.make_room(bytes, position) {
+    if waiting.take_no_memory() || store.make_room(bytes, position) {
         store.bytes += bytes;
         store.images.insert(position, (timestamp, encoded));
+    }
+}
+
+/// Encodes a picture and keeps it in `store`, unless the pictures were given up.
+fn encode_into(
+    store: &Mutex<PictureStore>,
+    waiting: &WaitingPictures,
+    position: u64,
+    timestamp: Timestamp,
+    scaled: &Scaled,
+    png_scratch: &mut Vec<u8>,
+) {
+    let make_room = || leave_for_memory(store);
+    if let Some(encoded) = encode_stored(scaled, png_scratch, waiting, make_room) {
+        insert(store, waiting, position, timestamp, encoded);
     }
 }
 
@@ -200,11 +215,14 @@ fn drain_picture_queue(
         let timestamp = frame.timestamp();
         let scaled = scale(&frame);
         drop(frame);
-        let make_room = || leave_for_memory(store);
-        let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting, make_room) else {
-            continue;
-        };
-        insert(store, waiting, position, timestamp, encoded);
+        encode_into(
+            store,
+            waiting,
+            position,
+            timestamp,
+            &scaled,
+            &mut png_scratch,
+        );
     }
 }
 
@@ -238,12 +256,14 @@ impl PictureCapture {
             let scaled = scaled(&frame);
             drop(frame);
             let mut png_scratch = Vec::new();
-            let make_room = || leave_for_memory(&self.store);
-            let Some(encoded) = encode_stored(&scaled, &mut png_scratch, &self.waiting, make_room)
-            else {
-                return;
-            };
-            insert(&self.store, &self.waiting, position, timestamp, encoded);
+            encode_into(
+                &self.store,
+                &self.waiting,
+                position,
+                timestamp,
+                &scaled,
+                &mut png_scratch,
+            );
         }
     }
 }
@@ -367,13 +387,14 @@ impl Pictures {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
             drop(frame);
-            let make_room = || leave_for_memory(&self.store);
-            let Some(encoded) =
-                encode_stored(&scaled, &mut self.sync_scratch, &self.waiting, make_room)
-            else {
-                return;
-            };
-            insert(&self.store, &self.waiting, position, timestamp, encoded);
+            encode_into(
+                &self.store,
+                &self.waiting,
+                position,
+                timestamp,
+                &scaled,
+                &mut self.sync_scratch,
+            );
         }
     }
 
