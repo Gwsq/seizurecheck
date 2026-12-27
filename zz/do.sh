@@ -46,12 +46,18 @@ W=$1; case $W in
   for r in before mid after; do echo "RES $CLIP $FROM $r $(grep refs /tmp/$r.log)"; sha256sum /tmp/w-$r/r.json; cg_annotate --threshold=0.4 /tmp/$r.cg 2>&1 | grep -E 'seizurecheck_core|scan_q|pattern' | cut -c1-190 | head -45; done
   cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  xtask) cargo test -p xtask; res xtask $?; cargo clippy -p xtask -p seizurecheck-testgen --all-targets -- -D warnings; res clippy $?;;
+ again,*) CLIP=${W#again,}; (apt-get update && apt-get install -y valgrind) >/dev/null 2>&1; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg
+  (cd target/zz/before && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/before; res build $?
+  printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
+  one() { mkdir -p /tmp/a$1; (cd /tmp/a$1; "${@:2}" /tmp/before --threads 4 --memory 14GB --no-html --json r.json $SEIZURECHECK_FOOTAGE/$CLIP > log 2>&1; echo $? > code); echo "RES run $1 exit $(cat /tmp/a$1/code) $(md5sum < /tmp/a$1/r.json 2>/dev/null | cut -c1-8) $(grep refs /tmp/a$1/log)"; [ -s /tmp/a$1/r.json ] || grep -v '^==' /tmp/a$1/log | tail -n 40 | cut -c1-400 | sed "s/^/LOG $1 /"; free -m | sed -n 2p; }
+  for i in $(seq 30); do one $i; done
+  for i in 41 42; do one $i valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/$i.cg & done; wait;;
  par,*) CLIP=${W#par,}; (apt-get update && apt-get install -y valgrind python3) >/dev/null 2>&1
   export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg
   for r in before after; do D=.; [ $r = after ] || D=target/zz/$r; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/$r; res "build $r" $?; done
   printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
   for r in before after; do mkdir -p /tmp/w-$r; (cd /tmp/w-$r; valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/$r.cg /tmp/$r --threads 4 --memory 14GB --no-html --json r.json $SEIZURECHECK_FOOTAGE/$CLIP > /tmp/$r.log 2>&1) & done; wait
-  for r in before after; do echo "RES $CLIP $r $(grep refs /tmp/$r.log)"; cg_annotate --show-percs=yes --threshold=0.5 /tmp/$r.cg 2>&1 | grep -E '^ *[0-9,]+ \(' | cut -c1-170 | sed "s/^/FN $r /" | head -70; done
+  for r in before after; do echo "RES $CLIP $r $(grep refs /tmp/$r.log)"; grep -v '^==' /tmp/$r.log | tail -n 25 | cut -c1-300 | sed "s/^/LOG $r /"; cg_annotate --show-percs=yes --threshold=0.5 /tmp/$r.cg 2>&1 | grep -E '^ *[0-9,]+ \(' | cut -c1-170 | sed "s/^/FN $r /" | head -70; done
   cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  record) cp docs/reference-set/real-footage-results.toml /tmp/r0; cargo xtask fetch-ffmpeg && cargo xtask real-footage --record tears-of-steel-robots-bridge-1080p.mov; res record $?; diff /tmp/r0 docs/reference-set/real-footage-results.toml | sed "s/^/DIFF /";;
  step-memory) cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli; res build $?; printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; L="big-buck-bunny-fade-to-black-1080p30.mp4 bird-720p.webm sintel-credits-slow-fade.mkv"; cargo xtask real-footage --program /tmp/none $L > /dev/null 2>&1
