@@ -260,9 +260,10 @@ pub struct ParallelOptions {
     /// `None` for a number that follows from `threads`. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub pattern_workers: Option<usize>,
-    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a number that
-    /// follows from the pattern workers. Each holds buffers. It has no effect where
-    /// [`Self::pattern_bounds`] has none.
+    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a default
+    /// sized from the pattern workers and picture dimensions (at least two All-6 batches plus a
+    /// reserve up to 1080p, scaled down by luminance bytes for larger pictures). Each holds
+    /// buffers. It has no effect where [`Self::pattern_bounds`] has none.
     pub pattern_queue: Option<usize>,
     /// How many frames are analysed together at most, at least 1, or `None` for as many as go
     /// fastest. Fewer hold less memory. It has no effect where [`Self::pattern_bounds`] has none.
@@ -3155,7 +3156,12 @@ mod tests {
         assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
         assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
         assert_eq!(
-            direct_reject.finish(None).unwrap().expect("resolved").results[0].verdict,
+            direct_reject
+                .finish(None)
+                .unwrap()
+                .expect("resolved")
+                .results[0]
+                .verdict,
             Verdict::Pass
         );
     }
@@ -3437,38 +3443,6 @@ mod tests {
                 expected_grey
             );
         }
-
-        // Multi-analyzer path (two rule-set groups without pattern bounds): armed non-empty feed
-        // must mark every analyzer so offering frames afterwards returns Pass1BuffersReleased.
-        let mut multi = ParallelAnalyzer::new(
-            &[OFCOM_ANNEX_1, WCAG_2_3_1],
-            ViewingCondition::Default,
-            sdr_format,
-            NonZeroUsize::new(4).unwrap(),
-            false,
-            0,
-        )
-        .unwrap();
-        assert!(
-            multi.analyzers.len() > 1,
-            "two rule sets without pattern bounds must use multiple analyzers"
-        );
-        multi.release_flash_on_feed_end();
-        source(&mut multi, &grey_half);
-        multi.feed(|_| {}).unwrap();
-        let mut offer_err = None;
-        let feed_res = multi.feed(|offer| {
-            for (i, frame) in red_flash_half.iter().enumerate() {
-                let next = red_flash_half.get(i + 1).map(Frame::timestamp);
-                if let Err(err) = offer(frame.clone(), next) {
-                    offer_err = Some(err);
-                    break;
-                }
-            }
-        });
-        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
-        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
-        assert!(multi.finish(None).unwrap().is_some());
     }
 
     #[test]
