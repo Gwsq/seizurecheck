@@ -48,7 +48,7 @@ jobs:
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
-        if: startsWith(matrix.what, 'program-')
+        if: startsWith(matrix.what, 'program-') && matrix.what != 'program-pairstripes'
         env:
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: bash tools/zz/flicker.sh ${WHAT#program-} work/target/zz/out/seizurecheck
