@@ -196,6 +196,10 @@ impl Analyzer {
     /// of [`RULE_SETS`](crate::rule_set::RULE_SETS) has.
     /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
     /// the threads.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one long list of the fields an analyzer starts with"
+    )]
     pub fn with_options(
         rule_sets: &[RuleSet],
         viewing_condition: ViewingCondition,
