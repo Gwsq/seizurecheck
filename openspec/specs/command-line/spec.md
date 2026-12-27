@@ -547,15 +547,17 @@ failure's end time. Both SHALL have the same area outlined and SHALL be scaled d
 
 ### Requirement: The frames kept while the file is read
 
-The analysis SHALL keep the first and the last frame of each flash failure that it finds while it reads the
-file when an HTML report is written, it runs with pattern bounds, and the memory set aside for the pictures is
-enough for one decoded picture. Some failures of red flashes are found only after that. Where the report needs
-a frame that was not kept, the command SHALL read it from the file again.
+When an HTML report is written, the analysis runs with pattern bounds, and the memory set aside for the
+pictures is enough for one decoded picture, the analysis SHALL keep each first and last frame of a flash
+failure that it knows while it reads the file. It knows some only afterwards: some of red flashes, and under
+the Trace Center 2024 proposal most of those from 20 ms before the last frame on. Where the report needs
+another frame, the command SHALL read it from the file again.
 
 #### Scenario: The last frame of a flash failure needs no second reading
 
-- **WHEN** the frames of a video are analysed with pattern bounds, with pictures wanted and memory for
-  them, and flash failures end inside the video and at its last frame
+- **WHEN** the frames of a video are analysed under WCAG 2.3.1, Ofcom Annex 1 and ITU-R BT.1702-3 with pattern
+  bounds, with pictures wanted and memory for them, and luminance flash failures end inside the video and at
+  its last frame
 - **THEN** the analysis hands out the first and the last frame of each of them
 
 #### Scenario: A check without pattern bounds
