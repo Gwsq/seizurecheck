@@ -372,8 +372,8 @@ and HTML reports enabled). The target of `4.13` GiB was not reached in that run,
 not known because other programs ran beside it. The film has not been measured with today's limits. That
 build replayed on 2 workers with batches of 6 frames, where the replay now has
 [3 workers and batches of 4](#workers-and-batches-of-the-replay) and holds more. The Pass-1 and full-film
-peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
-before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
+peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and
+burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
 checks are reported per workload below:
 
@@ -2931,8 +2931,8 @@ missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-v
 read again.
 
 Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
-rule sets at 1080p on 24 threads the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
-3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
+rule sets at 1080p on 24 threads the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB
+free leave 2.5 to 3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
 again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
 them wait on the disk. Pictures on the disk no longer count as memory
 ([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
@@ -2995,7 +2995,8 @@ memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
 A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
 the rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that
-the warning counts as near the limit. Of a frame that can only join the open warning it reads only the
+the warning counts as near the limit. Only a group that can't read the counts of its earlier frames again
+still measures it for more of them. Of a frame that can only join the open warning it reads only the
 pixels outside of the rectangle that this warning has already, unless another reading needs them all. The
 comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27 release builds with glibc of
 7ba44d08a and of an earlier version of this change, which reads the same pixels, checked clips of the [real
@@ -3568,13 +3569,14 @@ future work does not repeat dead ends unless the listed assumptions change.
     runs.
 
 * **Counting the outer blocks of a rectangle back one by one.**
-  * *Tried:* A rectangle alone no longer started the running counts of a group. The search went from the
+  * *Tried:* On 7ba44d08a, which measured the rectangle in nearly every frame, a rectangle alone no
+    longer started the running counts of a group. The search went from the
     outside in and counted each block it met back to its frame.
   * *Measured outcome:* On 2026-12-27, against 7ba44d08a with 24 threads and all six rule sets, the medians
     of twelve pairs were 99.8% to 102.1% of the processor time on the five clips of
     [the table for these rectangles](#rectangles-near-the-limit-of-extended-flashing), each played once, with
     the same reports.
-  * *Root cause:* Counting a block back costs more than stepping its running count, and most groups ask
+  * *Root cause:* Counting a block back costs more than stepping its running count, and most groups asked
     for the rectangle in many of their frames.
   * *Revisit criteria:* Only where few frames of a group need a rectangle.
 

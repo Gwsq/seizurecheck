@@ -103,7 +103,7 @@ differ, and picture parts that stand still. One passes every rule set and one fa
   too and starts from about 1.5 and 4.1 GB. With 4.5 GB stated, both clips take the steps the check
   demands. With 3.5 GB the larger one doesn't. A runner of macOS has 7 GB for everything, so it doesn't
   run this check. On ARM64 only the tests cover the scan.
-* Bad, because no real clip takes the last two steps. A generated one says nothing about how often
+* Bad, because no real clip takes the last step. A generated one says nothing about how often
   real footage does.
 
 ### Confirmation
@@ -174,4 +174,4 @@ Issue 983 gave 160 and 88 scans that "left out" unchanged lines for the two real
 numbers counted the scans that knew of unchanged lines. Version 0.6.0 left out none there either.
 
 Look at this again when a macOS runner has the memory, when the scan gets a second set of
-conditions, or when a public clip takes the last two steps.
+conditions, or when a public clip takes the last step.
