@@ -1275,6 +1275,19 @@ impl Analyzer {
         if k_safe == 0 {
             return None;
         }
+        for stage in &self.countings {
+            let fail_place = usize::try_from(stage.transition_limit).ok()?;
+            for step in 1..k_safe.min(fail_place + 1) {
+                if stage.is_large_in_view(stage.counter.hist_total_at(fail_place - step)?) {
+                    k_safe = step;
+                    break;
+                }
+            }
+        }
+        if k_safe < 2 {
+            return None;
+        }
+        frame_plans.truncate(k_safe);
         // Bit-sliced 64-slot ring (`width % 64 == 0`) has no `SPILL_BASE = 24` gap and handles
         // up to `max_spill_span = 48` losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
         let spill_ok = all_spill_eligible

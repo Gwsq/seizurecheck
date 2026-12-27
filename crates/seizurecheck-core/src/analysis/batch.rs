@@ -890,7 +890,7 @@ impl Analyzer {
             for step in 1..k_safe {
                 let prior_place = fail_place - step;
                 let active = stage.counter.hist_total_at(prior_place)?;
-                if stage.breaks_an_area_limit(active) {
+                if stage.breaks_an_area_limit(active) || stage.is_large_in_view(active) {
                     k_safe = step;
                     break;
                 }
