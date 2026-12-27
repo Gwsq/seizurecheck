@@ -879,6 +879,10 @@ struct LazyRedStats {
     /// Pixels Level 1.5 read in the background worker.
     l15_bg_reads: u64,
     sl2_f: u64,
+    /// Frames recorded with the values prepared beside the counts.
+    prepared_f: u64,
+    /// Throws the prepared values away at every frame whose number is a multiple of this (`0` = never).
+    throws_away_at: FrameNumber,
 }
 
 #[derive(Debug)]
@@ -988,22 +992,78 @@ impl ExactRedBits {
         }
     }
 
-    /// Gives the buffer back to its pool, zeroed, unless somebody still reads it.
+    /// Gives the buffer back to its pool, unless somebody still reads it.
     #[inline]
-    fn recycle(self, spares: &mut Vec<Vec<u64>>, allocated: &mut usize) {
+    fn recycle(self, spares: &mut Vec<SpareMask>, allocated: &mut usize) {
         if let Self::Mask {
             min_w,
             max_w,
             words,
         } = self
         {
-            if let Ok(mut buf) = Arc::try_unwrap(words) {
-                buf[min_w..max_w].fill(0);
-                spares.push(buf);
+            if let Ok(words) = Arc::try_unwrap(words) {
+                spares.push(SpareMask {
+                    words,
+                    used: min_w..max_w,
+                });
             } else {
                 *allocated = allocated.saturating_sub(1);
             }
         }
+    }
+
+    /// Puts the bits of a frame's bands together in the zeroed buffer `words`. Gives the buffer back
+    /// if a band doesn't fit the frame or no band has bits.
+    fn from_bands(bands: &[RedBitBand], mut words: Vec<u64>) -> Result<Self, SpareMask> {
+        let mut min_w = usize::MAX;
+        let mut max_w = 0_usize;
+        let mut prev_end = 0_usize;
+        let mut fits = true;
+        for band in bands.iter().filter(|band| !band.words.is_empty()) {
+            let end = band.w0.checked_add(band.words.len());
+            let Some(end) = end.filter(|&end| end <= words.len()) else {
+                fits = false;
+                break;
+            };
+            if band.w0 >= prev_end {
+                words[band.w0..end].copy_from_slice(&band.words);
+            } else {
+                for (dst, &src) in words[band.w0..end].iter_mut().zip(&band.words) {
+                    *dst |= src;
+                }
+            }
+            min_w = min_w.min(band.w0);
+            max_w = max_w.max(end);
+            prev_end = prev_end.max(end);
+        }
+        if fits && min_w < max_w {
+            Ok(Self::Mask {
+                min_w,
+                max_w,
+                words: Arc::new(words),
+            })
+        } else {
+            Err(SpareMask {
+                words,
+                used: min_w.min(max_w)..max_w,
+            })
+        }
+    }
+}
+
+/// A full-frame buffer that waits for its next frame. It is cleared only then, because the next
+/// frame may be prepared beside the counts, where the clearing holds nobody up.
+#[derive(Debug)]
+struct SpareMask {
+    words: Vec<u64>,
+    /// The words that may not be zero.
+    used: core::ops::Range<usize>,
+}
+
+impl SpareMask {
+    fn cleared(mut self) -> Vec<u64> {
+        self.words[self.used].fill(0);
+        self.words
     }
 }
 
@@ -1079,6 +1139,76 @@ enum FrontAnd {
     },
 }
 
+/// The red of a frame of a batch that is not recorded yet.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RedOfFrame<'a> {
+    pub(super) number: FrameNumber,
+    pub(super) window_from: FrameNumber,
+    pub(super) popcount: u32,
+    pub(super) bands: &'a [RedBitBand],
+}
+
+/// What a frame's recording needs and what depends only on the red of the frames up to it.
+#[derive(Debug)]
+struct PreparedFrame {
+    number: FrameNumber,
+    /// `None` for a frame without red.
+    mask: Option<ExactRedBits>,
+    changing: ChangingRed,
+}
+
+/// How much red can change in the counting window that ends at a frame.
+#[derive(Debug)]
+struct ChangingRed {
+    /// An upper bound on the pixels that are red in some but not all of the frames.
+    pixels: u64,
+    /// Whether `pixels` is their exact number.
+    is_exact: bool,
+    /// Where they are, for rule sets with a window, if `pixels` exceeds a limit of theirs.
+    tiles: Option<CoarseTiles>,
+}
+
+/// The two-stack sliding window over the masks of the frames with red: which pixels are red in any
+/// and in all of them. Only the recording of frames reads it, so it may run ahead of the rest of
+/// [`LazyRedShare`].
+#[derive(Debug)]
+struct RedUnion {
+    /// Number of `u64` words in a full-frame bitmask.
+    frame_red_words: usize,
+    /// See [`LazyRedShare::max_ring_buffers`].
+    max_ring_buffers: usize,
+    /// The masks of the window. Entries `[0..back_start_idx]` correspond in reverse order to
+    /// `front_masks`; entries `[back_start_idx..]` are the back queue not yet flipped into `front_masks`.
+    frames: VecDeque<(FrameNumber, ExactRedBits)>,
+    /// Front stack of the two-stack sliding-window `(OR, AND)` (strictly decreasing frame numbers;
+    /// `front_masks.last()` is the oldest frame and holds the suffix-OR and suffix-AND of `front_masks`).
+    front_masks: Vec<FrontEntry>,
+    /// Index into `frames` where the unflipped back queue begins (`== front_masks.len()`).
+    back_start_idx: usize,
+    /// Number of prefix elements of `frames[back_start_idx..]` already folded into `back_agg_words` / `back_and_words`.
+    back_synced: usize,
+    /// Aggregate OR state of `frames[back_start_idx..back_start_idx + back_synced]`.
+    back_agg: BackAgg,
+    /// Reusable full-frame buffer holding the OR of the synced back prefix, zero outside `[min_w..max_w]`.
+    back_agg_words: Vec<u64>,
+    /// Aggregate AND state of `frames[back_start_idx..back_start_idx + back_synced]`.
+    back_and: BackAnd,
+    /// Reusable full-frame buffer holding the AND of the synced back prefix, zero outside `[min_w..max_w]`.
+    back_and_words: Vec<u64>,
+    /// Total full-frame suffix-OR buffers currently allocated (`live + spares`).
+    or_buffers_allocated: usize,
+    /// Total full-frame suffix-AND buffers currently allocated (`live + spares`).
+    and_buffers_allocated: usize,
+    /// Reusable full-frame suffix-OR buffers returned on eviction.
+    or_bits_spares: Vec<SpareMask>,
+    /// Zeroed reusable full-frame suffix-AND buffers returned on eviction.
+    and_bits_spares: Vec<Vec<u64>>,
+    /// The newest frame without red (`0` = none).
+    last_zero_red_frame: FrameNumber,
+    /// The newest frame that has left the window (`0` = none).
+    evicted_up_to: FrameNumber,
+}
+
 /// One entry in the front stack of the two-stack sliding-window `(OR, AND)` ring.
 #[derive(Debug)]
 struct FrontEntry {
@@ -1087,7 +1217,7 @@ struct FrontEntry {
     and_bits: FrontAnd,
 }
 
-/// Running OR state for `back[0..back_synced]` stored in `LazyRedShare::back_agg_words`.
+/// Running OR state for `back[0..back_synced]` stored in `RedUnion::back_agg_words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BackAgg {
     Empty,
@@ -1514,14 +1644,14 @@ type OriginSource<'a> = (
 /// Allocates a zeroed full-frame bitmask buffer from a pool while respecting `max_buffers`.
 #[inline]
 fn alloc_pooled_buf(
-    spares: &mut Vec<Vec<u64>>,
+    spares: &mut Vec<SpareMask>,
     allocated: &mut usize,
     other_allocated: usize,
     max_buffers: usize,
     frame_red_words: usize,
 ) -> Option<Vec<u64>> {
-    if let Some(buf) = spares.pop() {
-        Some(buf)
+    if let Some(spare) = spares.pop() {
+        Some(spare.cleared())
     } else if other_allocated.saturating_add(*allocated) < max_buffers {
         *allocated += 1;
         Some(vec![0_u64; frame_red_words])
@@ -1969,43 +2099,27 @@ pub(super) struct LazyRedShare {
     max_ring_buffers: usize,
     /// Total full-frame `Vec<u64>` per-frame ring buffers currently allocated (`live + spares`).
     ring_buffers_allocated: usize,
-    /// Total full-frame `Vec<u64>` suffix-OR ring buffers currently allocated (`live + spares`).
-    or_buffers_allocated: usize,
-    /// Total full-frame `Vec<u64>` suffix-AND ring buffers currently allocated (`live + spares`).
-    and_buffers_allocated: usize,
-    /// Zeroed reusable full-frame `Vec<u64>` per-frame buffers (`len == frame_red_words`) returned on eviction.
-    red_bits_spares: Vec<Vec<u64>>,
-    /// Zeroed reusable full-frame `Vec<u64>` suffix-OR buffers (`len == frame_red_words`) returned on eviction.
-    or_bits_spares: Vec<Vec<u64>>,
-    /// Zeroed reusable full-frame `Vec<u64>` suffix-AND buffers (`len == frame_red_words`) returned on eviction.
-    and_bits_spares: Vec<Vec<u64>>,
-    /// Front stack of the two-stack sliding-window `(OR, AND)` (strictly decreasing frame numbers;
-    /// `front_masks.last()` is the oldest frame and holds the suffix-OR and suffix-AND of `front_masks`).
-    front_masks: Vec<FrontEntry>,
+    /// Reusable full-frame per-frame buffers (`len == frame_red_words`) returned on eviction.
+    red_bits_spares: Vec<SpareMask>,
+    /// Which pixels are red in any and in all frames of the window. It may be ahead of the recorded
+    /// frames by those in `prepared`.
+    union: RedUnion,
+    /// The values of the next frames, worked out beside the counts of their batch.
+    prepared: VecDeque<PreparedFrame>,
+    /// Buffers for the masks in `prepared`. They don't count against `max_ring_buffers`: a frame
+    /// that is recorded swaps its buffer for the one it would have taken from the pool.
+    prepared_spares: Vec<SpareMask>,
     /// Exact individual 1-bit saturated-red masks for all active non-empty frames in `[window_from..=T]`
-    /// (strictly increasing frame numbers). Entries `[0..back_start_idx]` correspond in reverse order to
-    /// `front_masks`; entries `[back_start_idx..]` are the back queue not yet flipped into `front_masks`.
+    /// (strictly increasing frame numbers).
     window_frames: VecDeque<(FrameNumber, ExactRedBits)>,
     /// Grace tail of recently evicted per-frame 1-bit saturated-red masks (`< window_from(newest)`),
     /// capped at `RECENT_EVICTED_CAP` entries and pruned after each online Level 1 pass so batched
     /// online certification avoids `Pass1RedBitsRef::Unknown`. Strictly increasing frame numbers.
     recent_evicted: VecDeque<(FrameNumber, ExactRedBits)>,
-    /// Index into `window_frames` where the unflipped back queue begins (`== front_masks.len()`).
-    back_start_idx: usize,
-    /// Number of prefix elements of `window_frames[back_start_idx..]` already folded into `back_agg_words` / `back_and_words`.
-    back_synced: usize,
-    /// Aggregate OR state of `window_frames[back_start_idx..back_start_idx + back_synced]`.
-    back_agg: BackAgg,
-    /// Reusable full-frame buffer holding the OR of the synced back prefix, zero outside `[min_w..max_w]`.
-    back_agg_words: Vec<u64>,
-    /// Aggregate AND state of `window_frames[back_start_idx..back_start_idx + back_synced]`.
-    back_and: BackAnd,
-    /// Reusable full-frame buffer holding the AND of the synced back prefix, zero outside `[min_w..max_w]`.
-    back_and_words: Vec<u64>,
     /// Most recent frame number with `red_popcount == 0` (`0` = none). Whenever
     /// `last_zero_red_frame >= window_from`, `AND_{t in W_T} Red(t)` is identically zero.
     last_zero_red_frame: FrameNumber,
-    /// Highest frame number evicted from `front_masks` / `window_frames` (guards against non-monotonic `window_from`).
+    /// Highest frame number evicted from `window_frames` (guards against non-monotonic `window_from`).
     evicted_up_to: FrameNumber,
     /// Whether `window_from` has remained monotonically non-decreasing across all frames so far.
     window_from_monotonic: bool,
@@ -2214,20 +2328,12 @@ impl LazyRedShare {
                 frame_red_words,
                 max_ring_buffers,
                 ring_buffers_allocated: 0,
-                or_buffers_allocated: 0,
-                and_buffers_allocated: 0,
                 red_bits_spares: Vec::new(),
-                or_bits_spares: Vec::new(),
-                and_bits_spares: Vec::new(),
-                front_masks: Vec::new(),
+                union: RedUnion::new(frame_red_words, max_ring_buffers),
+                prepared: VecDeque::new(),
+                prepared_spares: Vec::new(),
                 window_frames: VecDeque::new(),
                 recent_evicted: VecDeque::new(),
-                back_start_idx: 0,
-                back_synced: 0,
-                back_agg: BackAgg::Empty,
-                back_agg_words: Vec::new(),
-                back_and: BackAnd::Uninit,
-                back_and_words: Vec::new(),
                 last_zero_red_frame: 0,
                 evicted_up_to: 0,
                 window_from_monotonic: true,
@@ -2255,71 +2361,26 @@ impl LazyRedShare {
         out
     }
 
-    /// Returns a pooled full-frame per-frame buffer to `red_bits_spares`, zeroing only its active range.
+    /// Returns a pooled full-frame per-frame buffer to `red_bits_spares`.
     #[inline]
     fn recycle_red_bits(&mut self, entry: ExactRedBits) {
         entry.recycle(&mut self.red_bits_spares, &mut self.ring_buffers_allocated);
-    }
-
-    /// Returns a pooled full-frame suffix-OR buffer to `or_bits_spares`, zeroing only its active range.
-    #[inline]
-    fn recycle_or_bits(&mut self, entry: ExactRedBits) {
-        entry.recycle(&mut self.or_bits_spares, &mut self.or_buffers_allocated);
-    }
-
-    /// Returns a pooled full-frame AND buffer to `and_bits_spares`, zeroing only its active range.
-    #[inline]
-    fn recycle_and_bits(&mut self, entry: FrontAnd) {
-        if let FrontAnd::Mask {
-            min_w,
-            max_w,
-            mut words,
-        } = entry
-        {
-            words[min_w..max_w].fill(0);
-            self.and_bits_spares.push(words);
-        }
-    }
-
-    /// Resets `back_agg` and `back_and` to empty/uninitialized, zeroing only active word ranges.
-    #[inline]
-    fn clear_back_agg(&mut self) {
-        if let BackAgg::Mask { min_w, max_w } = self.back_agg {
-            self.back_agg_words[min_w..max_w].fill(0);
-        }
-        self.back_agg = BackAgg::Empty;
-        if let BackAnd::Mask { min_w, max_w } = self.back_and {
-            self.back_and_words[min_w..max_w].fill(0);
-        }
-        self.back_and = BackAnd::Uninit;
-        self.back_synced = 0;
     }
 
     /// Releases all pooled exact 1-bit ring buffers and any cached online Level 1 certifier once
     /// Pass-1 screening is finished.
     fn release_ring_buffers(&mut self) {
         self.join_bg_worker();
-        self.front_masks.clear();
-        self.front_masks.shrink_to_fit();
+        self.union = RedUnion::new(self.frame_red_words, self.max_ring_buffers);
+        self.prepared = VecDeque::new();
+        self.prepared_spares = Vec::new();
         self.window_frames.clear();
         self.window_frames.shrink_to_fit();
         self.recent_evicted.clear();
         self.recent_evicted.shrink_to_fit();
-        self.back_start_idx = 0;
         self.red_bits_spares.clear();
         self.red_bits_spares.shrink_to_fit();
-        self.or_bits_spares.clear();
-        self.or_bits_spares.shrink_to_fit();
-        self.and_bits_spares.clear();
-        self.and_bits_spares.shrink_to_fit();
-        self.back_agg = BackAgg::Empty;
-        self.back_agg_words = Vec::new();
-        self.back_and = BackAnd::Uninit;
-        self.back_and_words = Vec::new();
-        self.back_synced = 0;
         self.ring_buffers_allocated = 0;
-        self.or_buffers_allocated = 0;
-        self.and_buffers_allocated = 0;
         self.scratch_tile_counts = Vec::new();
         self.scratch_d_tile_counts = Vec::new();
         self.tile_summaries.clear();
@@ -2559,16 +2620,14 @@ impl LazyRedShare {
         if self.frame_red_words == 0 || bands.iter().all(|b| b.words.is_empty()) {
             return ExactRedBits::Omitted;
         }
-        let other_alloc = self
-            .or_buffers_allocated
-            .saturating_add(self.and_buffers_allocated);
+        let other_alloc = self.union.buffers_allocated();
         if self.red_bits_spares.is_empty()
             && other_alloc.saturating_add(self.ring_buffers_allocated) >= self.max_ring_buffers
             && let Some((_, old)) = self.recent_evicted.pop_front()
         {
             self.recycle_red_bits(old);
         }
-        let Some(mut buf) = alloc_pooled_buf(
+        let Some(buf) = alloc_pooled_buf(
             &mut self.red_bits_spares,
             &mut self.ring_buffers_allocated,
             other_alloc,
@@ -2577,46 +2636,136 @@ impl LazyRedShare {
         ) else {
             return ExactRedBits::Omitted;
         };
-        let mut min_w = usize::MAX;
-        let mut max_w = 0_usize;
-        let mut prev_end = 0_usize;
-        for band in bands {
-            if band.words.is_empty() {
-                continue;
-            }
-            let Some(end) = band.w0.checked_add(band.words.len()) else {
-                if min_w < max_w {
-                    buf[min_w..max_w].fill(0);
-                }
-                self.red_bits_spares.push(buf);
-                return ExactRedBits::Omitted;
-            };
-            if end > self.frame_red_words {
-                if min_w < max_w {
-                    buf[min_w..max_w].fill(0);
-                }
-                self.red_bits_spares.push(buf);
-                return ExactRedBits::Omitted;
-            }
-            if band.w0 >= prev_end {
-                buf[band.w0..end].copy_from_slice(&band.words);
-            } else {
-                for (dst, &src) in buf[band.w0..end].iter_mut().zip(&band.words) {
-                    *dst |= src;
-                }
-            }
-            min_w = min_w.min(band.w0);
-            max_w = max_w.max(end);
-            prev_end = prev_end.max(end);
+        ExactRedBits::from_bands(bands, buf).unwrap_or_else(|spare| {
+            self.red_bits_spares.push(spare);
+            ExactRedBits::Omitted
+        })
+    }
+
+    /// Works out ahead what [`Self::record_frame`] needs of the frames of a batch and what depends
+    /// only on their red. The commit records the frames afterwards, one by one. Nothing that the
+    /// online certification reads changes before that.
+    ///
+    /// It prepares nothing if a buffer could run out within the batch. Then the order in which
+    /// frames take and return buffers would decide which masks are left out. Nor does it for a
+    /// window that starts earlier than the one before it.
+    pub(super) fn prepare_batch(&mut self, frames: &[RedOfFrame<'_>]) {
+        self.discard_prepared();
+        let recorded = self.red_popcount.len();
+        let in_window = self.window_frames.len() + frames.len();
+        let most_buffers = self
+            .ring_buffers_allocated
+            .saturating_add(frames.len())
+            .saturating_add(self.union.or_buffers_allocated.max(in_window))
+            .saturating_add(self.union.and_buffers_allocated.max(in_window));
+        let starts = self.window_from.last().copied().into_iter();
+        if !matches!(self.phase, LazyPhase::Collecting)
+            || !self.window_from_monotonic
+            || !starts
+                .chain(frames.iter().map(|red| red.window_from))
+                .is_sorted()
+            || frames
+                .first()
+                .is_none_or(|red| red.number as usize != recorded + 1)
+            || most_buffers > self.max_ring_buffers
+        {
+            return;
         }
-        if min_w >= max_w {
-            self.red_bits_spares.push(buf);
-            return ExactRedBits::Omitted;
+        // `red_until[k]` is the red of all frames up to the `k`th of the batch.
+        let mut red_until = Vec::with_capacity(frames.len() + 1);
+        red_until.push(*self.cum_red.last().unwrap_or(&0));
+        for red in frames {
+            let until = red_until[red_until.len() - 1] + u64::from(red.popcount);
+            red_until.push(until);
+            let before = (red.window_from - 1) as usize;
+            let before = before
+                .checked_sub(recorded)
+                .map_or_else(|| self.cum_red[before], |place| red_until[place]);
+            let mask = (red.popcount > 0).then(|| {
+                if self.frame_red_words == 0 || red.bands.iter().all(|b| b.words.is_empty()) {
+                    return ExactRedBits::Omitted;
+                }
+                let words = self
+                    .prepared_spares
+                    .pop()
+                    .map_or_else(|| vec![0_u64; self.frame_red_words], SpareMask::cleared);
+                ExactRedBits::from_bands(red.bands, words).unwrap_or_else(|spare| {
+                    self.prepared_spares.push(spare);
+                    ExactRedBits::Omitted
+                })
+            });
+            self.union
+                .advance(red.number, red.window_from, mask.as_ref());
+            let changing = self.changing_red(red.number, red.window_from, until - before);
+            self.prepared.push_back(PreparedFrame {
+                number: red.number,
+                mask,
+                changing,
+            });
         }
-        ExactRedBits::Mask {
-            min_w,
-            max_w,
-            words: Arc::new(buf),
+    }
+
+    /// The prepared values of the frame `number`. If they are of another frame, or frames are no
+    /// longer collected, they are thrown away.
+    fn take_prepared(&mut self, number: FrameNumber) -> Option<PreparedFrame> {
+        #[cfg(test)]
+        if number.checked_rem(self.stats.throws_away_at) == Some(0) {
+            self.discard_prepared();
+        }
+        if matches!(self.phase, LazyPhase::Collecting) && self.prepared.front()?.number == number {
+            let prepared = self.prepared.pop_front()?;
+            #[cfg(test)]
+            {
+                self.stats.prepared_f += 1;
+            }
+            return Some(prepared);
+        }
+        self.discard_prepared();
+        None
+    }
+
+    /// Throws the prepared values away and brings the union back to the recorded frames. It counts
+    /// the same afterwards, though it may hold more or fewer buffers than without this.
+    fn discard_prepared(&mut self) {
+        if self.prepared.is_empty() {
+            return;
+        }
+        self.union.restart(
+            &self.window_frames,
+            self.last_zero_red_frame,
+            self.evicted_up_to,
+        );
+        for mask in self.prepared.drain(..).filter_map(|frame| frame.mask) {
+            mask.recycle(&mut self.prepared_spares, &mut 0);
+        }
+    }
+
+    /// How much red can change in the window `window_from..=number`, whose frames have `win_sum` red
+    /// pixels together. The union has to be at `number`.
+    fn changing_red(
+        &mut self,
+        number: FrameNumber,
+        window_from: FrameNumber,
+        win_sum: u64,
+    ) -> ChangingRed {
+        let (pixels, is_exact) = if self.cohorts.iter().any(|c| c.exceeds_count(win_sum)) {
+            self.union
+                .compute_exact_union_ub(window_from, win_sum, self.ring_buffers_allocated)
+        } else {
+            (win_sum, false)
+        };
+        let has_tiles = is_exact
+            && self.has_windowed_cohort
+            && self
+                .cohorts
+                .iter()
+                .any(|c| c.is_windowed && c.exceeds_count(pixels));
+        ChangingRed {
+            pixels,
+            is_exact,
+            tiles: has_tiles
+                .then(|| self.compute_exact_changing_coarse_tiles(window_from, number))
+                .flatten(),
         }
     }
 
@@ -2701,18 +2850,13 @@ impl LazyRedShare {
         let prev_zero_red = self.last_zero_red_frame;
         let is_collecting = matches!(self.phase, LazyPhase::Collecting);
 
-        let (tight_ub, tight_ub_exact) = if is_collecting {
+        let prepared = self.take_prepared(number);
+        let changing = if is_collecting {
             // Evict expired frames `< window_from` first so recycled buffers can be reused
-            // immediately by `number` with zero extra allocations in steady state.
-            while self
-                .front_masks
-                .last()
-                .is_some_and(|e| e.frame < window_from)
-            {
-                let old = self.front_masks.pop().expect("checked non-empty");
-                self.evicted_up_to = self.evicted_up_to.max(old.frame);
-                self.recycle_or_bits(old.or_bits);
-                self.recycle_and_bits(old.and_bits);
+            // immediately by `number` with zero extra allocations in steady state. The union goes
+            // first, because a mask that it still holds can't be recycled.
+            if prepared.is_none() {
+                self.union.evict(window_from);
             }
             let keep_evicted_from = if self.first_pending_candidate > 0 {
                 if self.window_from_monotonic {
@@ -2723,7 +2867,6 @@ impl LazyRedShare {
             } else {
                 None
             };
-            let mut evicted_back = false;
             while self
                 .window_frames
                 .front()
@@ -2743,15 +2886,6 @@ impl LazyRedShare {
                 } else {
                     self.recycle_red_bits(old);
                 }
-                if self.back_start_idx > 0 {
-                    self.back_start_idx -= 1;
-                } else {
-                    evicted_back = true;
-                }
-            }
-            debug_assert_eq!(self.front_masks.len(), self.back_start_idx);
-            if evicted_back {
-                self.clear_back_agg();
             }
 
             while self
@@ -2780,37 +2914,39 @@ impl LazyRedShare {
                 }
             }
 
-            if red_popcount > 0 {
-                let entry = self.build_exact_red_bits(exact_red_bands);
-                self.window_frames.push_back((number, entry));
+            let (mask, changing) = if let Some(prepared) = prepared {
+                if matches!(prepared.mask, Some(ExactRedBits::Mask { .. })) {
+                    // The pool gives a buffer for this frame, as if its mask had been made only now.
+                    if let Some(spare) = self.red_bits_spares.pop() {
+                        self.prepared_spares.push(spare);
+                    } else {
+                        self.ring_buffers_allocated += 1;
+                    }
+                }
+                (prepared.mask, prepared.changing)
+            } else {
+                let mask = (red_popcount > 0).then(|| self.build_exact_red_bits(exact_red_bands));
+                self.union.advance(number, window_from, mask.as_ref());
+                (mask, self.changing_red(number, window_from, win_sum))
+            };
+            debug_assert_eq!(mask.is_some(), red_popcount > 0);
+            if let Some(mask) = mask {
+                self.window_frames.push_back((number, mask));
             } else {
                 self.last_zero_red_frame = number;
             }
-
-            let win_sum_exceeds_any = self.cohorts.iter().any(|c| c.exceeds_count(win_sum));
-            if win_sum_exceeds_any {
-                self.compute_exact_union_ub(window_from, win_sum)
-            } else {
-                (win_sum, false)
+            changing
+        } else {
+            ChangingRed {
+                pixels: win_sum,
+                is_exact: false,
+                tiles: None,
             }
-        } else {
-            (win_sum, false)
         };
+        let tight_ub = changing.pixels;
+        let changing_coarse = changing.tiles;
         self.window_red_union_ub.push(tight_ub);
-        self.window_red_union_exact.push(tight_ub_exact);
-
-        let changing_coarse = if is_collecting
-            && tight_ub_exact
-            && self.has_windowed_cohort
-            && self
-                .cohorts
-                .iter()
-                .any(|c| c.is_windowed && c.exceeds_count(tight_ub))
-        {
-            self.compute_exact_changing_coarse_tiles(window_from, number)
-        } else {
-            None
-        };
+        self.window_red_union_exact.push(changing.is_exact);
 
         let mut tile_counts = core::mem::take(&mut self.scratch_tile_counts);
         let mut d_tile_counts = core::mem::take(&mut self.scratch_d_tile_counts);
@@ -3174,21 +3310,139 @@ impl LazyRedShare {
             true
         }
     }
+}
 
-    /// Flips `self.window_frames` into `self.front_masks` in reverse order, building pooled suffix
+impl RedUnion {
+    fn new(frame_red_words: usize, max_ring_buffers: usize) -> Self {
+        Self {
+            frame_red_words,
+            max_ring_buffers,
+            frames: VecDeque::new(),
+            front_masks: Vec::new(),
+            back_start_idx: 0,
+            back_synced: 0,
+            back_agg: BackAgg::Empty,
+            back_agg_words: Vec::new(),
+            back_and: BackAnd::Uninit,
+            back_and_words: Vec::new(),
+            or_buffers_allocated: 0,
+            and_buffers_allocated: 0,
+            or_bits_spares: Vec::new(),
+            and_bits_spares: Vec::new(),
+            last_zero_red_frame: 0,
+            evicted_up_to: 0,
+        }
+    }
+
+    /// The suffix-OR and suffix-AND buffers that are allocated.
+    fn buffers_allocated(&self) -> usize {
+        self.or_buffers_allocated
+            .saturating_add(self.and_buffers_allocated)
+    }
+
+    /// Takes the frame `number` into the window, which now starts at `window_from`. `mask` is `None`
+    /// for a frame without red.
+    fn advance(
+        &mut self,
+        number: FrameNumber,
+        window_from: FrameNumber,
+        mask: Option<&ExactRedBits>,
+    ) {
+        self.evict(window_from);
+        if let Some(mask) = mask {
+            self.frames.push_back((number, mask.clone()));
+        } else {
+            self.last_zero_red_frame = number;
+        }
+    }
+
+    /// Lets go of the frames before `window_from`.
+    fn evict(&mut self, window_from: FrameNumber) {
+        while let Some(old) = self.front_masks.pop_if(|entry| entry.frame < window_from) {
+            self.recycle_or_bits(old.or_bits);
+            self.recycle_and_bits(old.and_bits);
+        }
+        let mut evicted_back = false;
+        while let Some((frame, _)) = self.frames.pop_front_if(|&mut (f, _)| f < window_from) {
+            self.evicted_up_to = self.evicted_up_to.max(frame);
+            if self.back_start_idx > 0 {
+                self.back_start_idx -= 1;
+            } else {
+                evicted_back = true;
+            }
+        }
+        debug_assert_eq!(self.front_masks.len(), self.back_start_idx);
+        if evicted_back {
+            self.clear_back_agg();
+        }
+    }
+
+    /// Starts again from the masks `frames` of the window.
+    fn restart(
+        &mut self,
+        frames: &VecDeque<(FrameNumber, ExactRedBits)>,
+        last_zero_red_frame: FrameNumber,
+        evicted_up_to: FrameNumber,
+    ) {
+        while let Some(old) = self.front_masks.pop() {
+            self.recycle_or_bits(old.or_bits);
+            self.recycle_and_bits(old.and_bits);
+        }
+        self.clear_back_agg();
+        self.back_start_idx = 0;
+        self.frames.clone_from(frames);
+        self.last_zero_red_frame = last_zero_red_frame;
+        self.evicted_up_to = evicted_up_to;
+    }
+
+    /// Returns a pooled full-frame suffix-OR buffer to `or_bits_spares`.
+    #[inline]
+    fn recycle_or_bits(&mut self, entry: ExactRedBits) {
+        entry.recycle(&mut self.or_bits_spares, &mut self.or_buffers_allocated);
+    }
+
+    /// Returns a pooled full-frame AND buffer to `and_bits_spares`, zeroing only its active range.
+    #[inline]
+    fn recycle_and_bits(&mut self, entry: FrontAnd) {
+        if let FrontAnd::Mask {
+            min_w,
+            max_w,
+            mut words,
+        } = entry
+        {
+            words[min_w..max_w].fill(0);
+            self.and_bits_spares.push(words);
+        }
+    }
+
+    /// Resets `back_agg` and `back_and` to empty/uninitialized, zeroing only active word ranges.
+    #[inline]
+    fn clear_back_agg(&mut self) {
+        if let BackAgg::Mask { min_w, max_w } = self.back_agg {
+            self.back_agg_words[min_w..max_w].fill(0);
+        }
+        self.back_agg = BackAgg::Empty;
+        if let BackAnd::Mask { min_w, max_w } = self.back_and {
+            self.back_and_words[min_w..max_w].fill(0);
+        }
+        self.back_and = BackAnd::Uninit;
+        self.back_synced = 0;
+    }
+
+    /// Flips `self.frames` into `self.front_masks` in reverse order, building pooled suffix
     /// ORs and suffix ANDs via `FrontAnd` (`SameAsOr` / pooled `Mask` / `Empty`) while preserving
-    /// individual per-frame 1-bit masks in `self.window_frames` for Level-0.5 pairwise XOR checks.
+    /// individual per-frame 1-bit masks in `self.frames` for Level-0.5 pairwise XOR checks.
     #[expect(
         clippy::too_many_lines,
         reason = "builds suffix-OR and suffix-AND front stack from preserved individual frame masks"
     )]
-    fn flip_back_into_front(&mut self) {
+    fn flip_back_into_front(&mut self, ring_buffers_allocated: usize) {
         self.clear_back_agg();
         debug_assert!(self.front_masks.is_empty());
         debug_assert_eq!(self.back_start_idx, 0);
-        for idx in (0..self.window_frames.len()).rev() {
-            let f = self.window_frames[idx].0;
-            let (next_or, next_and) = match &self.window_frames[idx].1 {
+        for idx in (0..self.frames.len()).rev() {
+            let f = self.frames[idx].0;
+            let (next_or, next_and) = match &self.frames[idx].1 {
                 ExactRedBits::Omitted => (ExactRedBits::Omitted, FrontAnd::Empty),
                 ExactRedBits::Mask {
                     min_w: em,
@@ -3199,9 +3453,8 @@ impl LazyRedShare {
                     let ex = *ex;
                     match self.front_masks.last() {
                         None => {
-                            let other = self
-                                .ring_buffers_allocated
-                                .saturating_add(self.and_buffers_allocated);
+                            let other =
+                                ring_buffers_allocated.saturating_add(self.and_buffers_allocated);
                             if let Some(mut buf) = alloc_pooled_buf(
                                 &mut self.or_bits_spares,
                                 &mut self.or_buffers_allocated,
@@ -3238,9 +3491,8 @@ impl LazyRedShare {
                         }) => {
                             let pm = *pm;
                             let px = *px;
-                            let other_for_or = self
-                                .ring_buffers_allocated
-                                .saturating_add(self.and_buffers_allocated);
+                            let other_for_or =
+                                ring_buffers_allocated.saturating_add(self.and_buffers_allocated);
                             let Some(mut buf) = alloc_pooled_buf(
                                 &mut self.or_bits_spares,
                                 &mut self.or_buffers_allocated,
@@ -3256,9 +3508,8 @@ impl LazyRedShare {
                                 continue;
                             };
                             let mut skip_or = false;
-                            let other_for_and = self
-                                .ring_buffers_allocated
-                                .saturating_add(self.or_buffers_allocated);
+                            let other_for_and =
+                                ring_buffers_allocated.saturating_add(self.or_buffers_allocated);
                             let next_and = match prev_and {
                                 FrontAnd::Empty => FrontAnd::Empty,
                                 FrontAnd::SameAsOr => {
@@ -3325,18 +3576,18 @@ impl LazyRedShare {
                 and_bits: next_and,
             });
         }
-        self.back_start_idx = self.window_frames.len();
+        self.back_start_idx = self.frames.len();
     }
 
-    /// Incrementally folds `self.window_frames[self.back_start_idx + self.back_synced..]` into
+    /// Incrementally folds `self.frames[self.back_start_idx + self.back_synced..]` into
     /// `self.back_agg_words` (OR) and `self.back_and_words` (AND).
     #[expect(
         clippy::too_many_lines,
         reason = "incrementally folds both OR and AND aggregates across back queue states"
     )]
     fn sync_back_agg(&mut self) {
-        while self.back_start_idx + self.back_synced < self.window_frames.len() {
-            match &self.window_frames[self.back_start_idx + self.back_synced].1 {
+        while self.back_start_idx + self.back_synced < self.frames.len() {
+            match &self.frames[self.back_start_idx + self.back_synced].1 {
                 ExactRedBits::Omitted => {
                     if let BackAgg::Mask { min_w, max_w } = self.back_agg {
                         self.back_agg_words[min_w..max_w].fill(0);
@@ -3504,12 +3755,20 @@ impl LazyRedShare {
     /// using the amortized two-stack sliding-window `(OR, AND)` (`front_masks` + `back_agg`/`back_and`).
     /// Since `AND ⊆ OR` bitwise, `|OR & !AND| == |OR| - |AND|`. Falls back conservatively to `win_sum`
     /// if any active frame's mask was omitted, or to `|OR|` if any frame in `W_T` had `red_popcount == 0`.
-    fn compute_exact_union_ub(&mut self, window_from: FrameNumber, win_sum: u64) -> (u64, bool) {
+    ///
+    /// `ring_buffers_allocated` is the number of buffers that the masks take, for the limit on all
+    /// buffers together.
+    fn compute_exact_union_ub(
+        &mut self,
+        window_from: FrameNumber,
+        win_sum: u64,
+        ring_buffers_allocated: usize,
+    ) -> (u64, bool) {
         if window_from <= self.evicted_up_to {
             return (win_sum, false);
         }
-        if self.front_masks.is_empty() && !self.window_frames.is_empty() {
-            self.flip_back_into_front();
+        if self.front_masks.is_empty() && !self.frames.is_empty() {
+            self.flip_back_into_front(ring_buffers_allocated);
         } else {
             self.sync_back_agg();
         }
@@ -3573,9 +3832,11 @@ impl LazyRedShare {
         let exact_changing = exact_or.saturating_sub(exact_and);
         (win_sum.min(exact_changing), true)
     }
+}
 
+impl LazyRedShare {
     /// Builds `16×16` [`CoarseTiles`] over the exact changing-red bitmask `(OR & !AND)` right
-    /// after [`Self::compute_exact_union_ub`] returned `(_, true)`, pruning any tile whose
+    /// after [`RedUnion::compute_exact_union_ub`] returned `(_, true)`, pruning any tile whose
     /// temporal `TileRedSummary` union across `[window_from..=number]` proves no `RedShare`
     /// transition can occur inside that tile.
     fn compute_exact_changing_coarse_tiles(
@@ -3583,10 +3844,10 @@ impl LazyRedShare {
         window_from: FrameNumber,
         number: FrameNumber,
     ) -> Option<CoarseTiles> {
-        let any_zero_frame = self.last_zero_red_frame >= window_from;
+        let any_zero_frame = self.union.last_zero_red_frame >= window_from;
         let mut tile_counts = core::mem::take(&mut self.scratch_tile_counts);
         let Some([(front_any, front_all), (back_any, back_all)]) =
-            self.any_and_all_red(any_zero_frame)
+            self.union.any_and_all_red(any_zero_frame)
         else {
             self.scratch_tile_counts = tile_counts;
             return None;
@@ -11985,12 +12246,17 @@ fn build_changed_mask_band(
 mod tests {
     use super::super::parallel::ParallelAnalyzer;
     use super::super::{Analysis, Analyzer, Offered, Verdict};
-    use super::{LazyPhase, Level1Stretch, the_proof_spares_little};
+    use super::{
+        ExactRedBits, LazyPhase, LazyRedShare, Level1Stretch, RedBitBand, RedOfFrame, RuleState,
+        the_proof_spares_little,
+    };
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::flash::red::ShareStates;
     use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
     use crate::rule_set::{ISO_9241_391, OFCOM_ANNEX_1, RULE_SETS, RuleSet, WCAG_2_3_1};
     use crate::viewing_condition::ViewingCondition;
+    use std::collections::VecDeque;
+    use std::hash::{Hash, Hasher};
     use std::num::NonZeroUsize;
 
     fn sdr_rgb8_format(width: u32, height: u32) -> FrameFormat {
@@ -12692,6 +12958,295 @@ mod tests {
                 // Also verify with a retained in-memory window (`online_checked_up_to` fast-path).
                 let got_par = run_parallel_readers(rules, &frames);
                 assert_eq!(got_par, expected);
+            }
+        }
+    }
+
+    /// The lazy red share of all rule sets at 25 fps, and the rules it records for.
+    fn lazy_and_rules(width: u32, height: u32) -> (Box<LazyRedShare>, Vec<RuleState>) {
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            sdr_rgb8_format(width, height),
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            0,
+        )
+        .expect("parallel");
+        let analyzer = parallel.primary_mut();
+        let lazy = analyzer.lazy_red_share.take().expect("lazy red share");
+        (lazy, core::mem::take(&mut analyzer.rules))
+    }
+
+    /// What the online certification can read after a frame, and the buffers taken so far.
+    fn recorded(lazy: &LazyRedShare) -> String {
+        let masks = |frames: &VecDeque<(u32, ExactRedBits)>| -> Vec<(u32, Option<u64>)> {
+            let hash = |bits: &ExactRedBits| {
+                let mut hasher = std::hash::DefaultHasher::new();
+                bits.words()?.words.hash(&mut hasher);
+                Some(hasher.finish())
+            };
+            frames.iter().map(|(f, bits)| (*f, hash(bits))).collect()
+        };
+        let of_cohorts: Vec<_> = lazy
+            .cohorts
+            .iter()
+            .map(|c| (&c.window_union_ub, &c.bit_max_qual_origin, &c.merge_froms))
+            .collect();
+        format!(
+            "{:?}",
+            (
+                (&lazy.window_red_union_ub, &lazy.window_red_union_exact),
+                of_cohorts,
+                (lazy.first_pending_candidate, lazy.last_pending_candidate),
+                (lazy.last_zero_red_frame, lazy.evicted_up_to),
+                (masks(&lazy.window_frames), masks(&lazy.recent_evicted)),
+                (lazy.ring_buffers_allocated, lazy.red_bits_spares.len()),
+            )
+        )
+    }
+
+    /// The red of the next random frame in two bands: none, the same as before, or with some words new.
+    fn next_red(random: &mut impl FnMut(u32) -> u32, red: &mut [u64]) -> Vec<RedBitBand> {
+        let words = red.len();
+        match random(6) {
+            0 => red.fill(0),
+            1 | 2 => {}
+            _ => {
+                let from = random(125) as usize % words;
+                let to = (from + 1 + random(125) as usize).min(words);
+                for word in &mut red[from..to] {
+                    *word = u64::from(random(u32::MAX)) * 0x1_0000_0001;
+                }
+            }
+        }
+        // The bands meet in the middle of a word, as they do in odd widths.
+        let cut = 1 + random(u32::try_from(words - 1).expect("few")) as usize;
+        let cut = cut.min(words - 1);
+        let half = 0x0000_ffff_0000_ffff;
+        let mut upper = red[..=cut].to_vec();
+        upper[cut] &= half;
+        let mut lower = red[cut..].to_vec();
+        lower[0] &= !half;
+        let upper = RedBitBand {
+            w0: 0,
+            words: upper,
+        };
+        let lower = RedBitBand {
+            w0: cut,
+            words: lower,
+        };
+        vec![upper, lower]
+    }
+
+    fn popcount(bands: &[RedBitBand]) -> u32 {
+        let words = bands.iter().flat_map(|band| &band.words);
+        words.map(|word| word.count_ones()).sum()
+    }
+
+    /// Records a frame at 25 fps, given with the starts of its counting window and of its merging.
+    fn record(
+        lazy: &mut LazyRedShare,
+        rules: &mut [RuleState],
+        (number, window_from, merge_from): (u32, u32, u32),
+        bands: &[RedBitBand],
+    ) {
+        let timestamp = Timestamp {
+            pts: i64::from(number),
+            time_base: TimeBase::new(1, 25).expect("25 fps"),
+        };
+        lazy.record_frame(
+            number,
+            timestamp,
+            window_from,
+            popcount(bands),
+            Some(bands),
+            None,
+            |_| Some(merge_from),
+            rules,
+        );
+    }
+
+    /// Random frames, recorded with prepared batches and without. After every frame both have to
+    /// show the certification the same, also where the prepared values are thrown away within a
+    /// batch, where a counting window is long, and where the buffers run out.
+    #[test]
+    fn prepared_batches_record_what_single_frames_record() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from((state >> 20) % u64::from(below)).expect("below u32")
+        };
+        let (mut used, mut exact, mut left_out) = (0, 0, 0);
+        for round in 0..60 {
+            let (mut ahead, mut rules) = lazy_and_rules(200, 40);
+            let (mut plain, mut plain_rules) = lazy_and_rules(200, 40);
+            let words = plain.frame_red_words;
+            // After values were thrown away the union may have other buffers than it would have had,
+            // and then a limit on them can leave out another mask.
+            let throws_away = round % 5 == 4;
+            let most = if throws_away {
+                usize::MAX
+            } else {
+                [usize::MAX, 90, 40, 12][round % 4]
+            };
+            for lazy in [&mut ahead, &mut plain] {
+                lazy.max_ring_buffers = lazy.max_ring_buffers.min(most);
+                lazy.union.max_ring_buffers = lazy.max_ring_buffers;
+            }
+            let window = 2 + random(28);
+            let mut window_from = 1;
+            let mut number = 0_u32;
+            let mut red = vec![0_u64; words];
+            for _ in 0..12 {
+                let frames: Vec<(u32, u32, Vec<RedBitBand>)> = (0..=random(20))
+                    .map(|_| {
+                        number += 1;
+                        window_from = window_from
+                            .max((number + 1).saturating_sub(window + random(3)))
+                            .max(1);
+                        let bands = next_red(&mut random, &mut red);
+                        (number, window_from, bands)
+                    })
+                    .collect();
+                if random(5) > 0 {
+                    let batch: Vec<RedOfFrame<'_>> = frames
+                        .iter()
+                        .map(|(number, window_from, bands)| RedOfFrame {
+                            number: *number,
+                            window_from: *window_from,
+                            popcount: popcount(bands),
+                            bands,
+                        })
+                        .collect();
+                    let before = recorded(&ahead);
+                    ahead.prepare_batch(&batch);
+                    assert_eq!(recorded(&ahead), before, "round {round}: shown too early");
+                    left_out += usize::from(ahead.prepared.is_empty());
+                }
+                for (number, window_from, bands) in &frames {
+                    if throws_away {
+                        match random(60) {
+                            0..6 => ahead.discard_prepared(),
+                            // The frames are not collected for a while.
+                            6 => {
+                                (ahead.phase, plain.phase) = (LazyPhase::Failed, LazyPhase::Failed);
+                            }
+                            7..20 => {
+                                ahead.phase = LazyPhase::Collecting;
+                                plain.phase = LazyPhase::Collecting;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let merge_from = number.saturating_sub(random(40)).max(1);
+                    for (lazy, rules) in [(&mut ahead, &mut rules), (&mut plain, &mut plain_rules)]
+                    {
+                        record(lazy, rules, (*number, *window_from, merge_from), bands);
+                    }
+                    assert_eq!(
+                        recorded(&ahead),
+                        recorded(&plain),
+                        "round {round}: {number}"
+                    );
+                    if random(40) == 0 {
+                        // The certification has come this far.
+                        for lazy in [&mut ahead, &mut plain] {
+                            lazy.online_checked_up_to = *number;
+                            lazy.first_pending_candidate = 0;
+                            lazy.prune_recent_evicted();
+                        }
+                    }
+                }
+                if !throws_away {
+                    assert_eq!(
+                        ahead.union.buffers_allocated(),
+                        plain.union.buffers_allocated(),
+                        "round {round}"
+                    );
+                }
+            }
+            used += ahead.stats.prepared_f;
+            exact += plain.window_red_union_exact.iter().filter(|&&e| e).count();
+        }
+        assert!(used > 2000, "only {used} prepared frames were recorded");
+        assert!(exact > 2000, "only {exact} frames had an exact union");
+        assert!(left_out > 20, "only {left_out} batches short of buffers");
+    }
+
+    /// Red over a third of the frame that flashes, moves and rests. A check in batches gives the same
+    /// result as one frame by frame, also where the prepared values are thrown away within a batch.
+    /// Below 4 threads no red share is settled later.
+    #[test]
+    fn a_check_gives_the_same_with_prepared_red_and_without() {
+        // Only YCbCr frames form batches, and a width in steps of 64 keeps these long.
+        let frames: Vec<Frame> = (0..120_i64)
+            .map(|pts| {
+                let left = usize::try_from(pts).expect("positive") % 45 * 2;
+                let shows = pts / 40 % 2 == 0 || pts / 3 % 2 == 0;
+                let is_red = |col: usize| shows && (left..left + 70).contains(&col);
+                make_ycbcr8_frame(
+                    192,
+                    90,
+                    pts,
+                    25,
+                    Matrix::Bt709,
+                    Range::Narrow,
+                    crate::frame::ChromaSubsampling::Cs420,
+                    |_, col| if is_red(col) { 63 } else { 100 },
+                    |_, col| {
+                        if is_red(col * 2) {
+                            (102, 240)
+                        } else {
+                            (128, 128)
+                        }
+                    },
+                )
+            })
+            .collect();
+        let expected = run_eager(&RULE_SETS, &frames);
+        for threads in [4, 7, 24] {
+            for (throws_away_at, expected_use) in [(0, 20..121), (7, 1..100), (1, 0..1)] {
+                let mut parallel = ParallelAnalyzer::new(
+                    &RULE_SETS,
+                    ViewingCondition::Default,
+                    *frames[0].format(),
+                    NonZeroUsize::new(threads).expect("threads"),
+                    true,
+                    1 << 20,
+                )
+                .expect("parallel");
+                let lazy = parallel.primary_mut().lazy_red_share.as_mut();
+                lazy.expect("lazy red share").stats.throws_away_at = throws_away_at;
+                parallel.keep_recent(1 << 24);
+                parallel.set_queue_capacity(64);
+                parallel
+                    .feed(|offer| {
+                        for (i, f) in frames.iter().enumerate() {
+                            let next = frames.get(i + 1).map(Frame::timestamp);
+                            assert_eq!(offer(f.clone(), next).unwrap(), Offered::Analysed);
+                        }
+                    })
+                    .expect("feed");
+                let analyzer = parallel.primary_mut();
+                let batch = analyzer.max_committed_all6_batch;
+                let lazy = analyzer.lazy_red_share.as_ref().expect("lazy red share");
+                let used = lazy.stats.prepared_f;
+                assert!(
+                    expected_use.contains(&used),
+                    "{threads} threads, {throws_away_at}: {used} used, batches up to {batch}"
+                );
+                parallel.replay_recent(None, |_, _| {});
+                for (first, last) in parallel.replay_stretches(None) {
+                    for pos in first..=last {
+                        let place = usize::try_from(pos).expect("small position");
+                        parallel.replay(pos, &frames[place]);
+                    }
+                }
+                let got = parallel.finish(None).expect("finish").expect("resolved");
+                assert_eq!(got, expected, "{threads} threads, {throws_away_at}");
             }
         }
     }

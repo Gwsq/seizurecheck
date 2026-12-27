@@ -195,6 +195,7 @@ impl All6StaticTables {
         }
     }
 }
+use super::lazy_red_share::{LazyRedShare, RedOfFrame};
 use super::pattern_async::PreScanJob;
 use super::red_cohorts::{
     Part as CountedBy, SparseRedEvent, add_differences, pixel_number, put_differences_last,
@@ -7579,6 +7580,10 @@ impl Analyzer {
                     self.lit_areas.iter().any(|area| area.photometry == pi)
                 });
                 let lit_areas = &mut self.lit_areas;
+                let lazy_reds = [
+                    self.lazy_red_share.as_deref_mut(),
+                    self.lazy_red_share_extra.as_deref_mut(),
+                ];
                 let patterns_mut = &mut self.patterns;
                 let pattern_staging_mut = &mut self.pattern_staging;
                 let need_clean_mut = &mut self.pattern_need_clean_checkpoint;
@@ -7772,8 +7777,9 @@ impl Analyzer {
                         gate_val,
                     );
                 };
-                let (((fused_out, next_raw), ((recycled, win_replayed), p1b_out)), ()) =
-                    bands.join(phases, track);
+                let prepare_red = || prepare_red_of_a_batch(lazy_reds, plan_frames, reduced_ref);
+                let (((fused_out, next_raw), ((recycled, win_replayed), p1b_out)), ((), ())) =
+                    bands.join(phases, || bands.join(track, prepare_red));
                 self.last_batch_frame = next_last_frame;
                 (p1b_out, Some(next_raw), recycled, win_replayed, fused_out)
             } else {
@@ -7834,6 +7840,10 @@ impl Analyzer {
                 let k_cur = prep.plan.frames.len();
                 let samples_ref = self.samples.as_deref();
                 let lit_areas = &mut self.lit_areas;
+                let lazy_reds = [
+                    self.lazy_red_share.as_deref_mut(),
+                    self.lazy_red_share_extra.as_deref_mut(),
+                ];
                 let phases = || {
                     bands.join(
                         || {
@@ -7963,7 +7973,10 @@ impl Analyzer {
                         gate_val,
                     );
                 };
-                let (((p1b_out, recycled), fused_out), ()) = bands.join(phases, track);
+                let prepare_red =
+                    || prepare_red_of_a_batch(lazy_reds, &prep.plan.frames, reduced_ref);
+                let (((p1b_out, recycled), fused_out), ((), ())) =
+                    bands.join(phases, || bands.join(track, prepare_red));
                 (p1b_out, None, recycled, None, fused_out)
             };
         for (rule, moving) in self.rules.iter_mut().zip(moving_flashes) {
@@ -10795,6 +10808,29 @@ fn fold_fused_band_outs(
         }
     }
     (merged_tasks, merged_bounds)
+}
+
+/// Works out ahead how much red can change in the frames of a batch, for the red shares that are
+/// settled later. The commit records the frames and takes these values.
+fn prepare_red_of_a_batch(
+    lazy_reds: [Option<&mut LazyRedShare>; 2],
+    frames: &[All6FramePlan],
+    reduced: &[ReducedBatchFrame],
+) {
+    for lazy in lazy_reds.into_iter().flatten() {
+        let photometry = lazy.photometry;
+        let frames: Vec<RedOfFrame<'_>> = frames
+            .iter()
+            .zip(reduced)
+            .map(|(planned, reduced)| RedOfFrame {
+                number: planned.number,
+                window_from: planned.window_from,
+                popcount: reduced.deferred_red_popcount[photometry],
+                bands: &reduced.deferred_red_bands[photometry],
+            })
+            .collect();
+        lazy.prepare_batch(&frames);
+    }
 }
 
 /// Takes the frames of a batch into the warnings for a possible flash on a moving object, as
