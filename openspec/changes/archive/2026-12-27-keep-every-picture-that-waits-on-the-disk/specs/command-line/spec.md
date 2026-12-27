@@ -32,10 +32,10 @@ failure's end time. Both SHALL have the same area outlined and SHALL be scaled d
 
 ### Requirement: The frames kept while the file is read
 
-The analysis SHALL keep the first and the last frame of a flash failure while it reads the file when an HTML
-report is written, it runs with pattern bounds, and the memory set aside for the pictures is enough for one
-decoded picture. Where the report needs a frame that was not kept, the command SHALL read it from the file
-again.
+The analysis SHALL keep the first and the last frame of each flash failure that it finds while it reads the
+file when an HTML report is written, it runs with pattern bounds, and the memory set aside for the pictures is
+enough for one decoded picture. Some failures of red flashes are found only after that. Where the report needs
+a frame that was not kept, the command SHALL read it from the file again.
 
 #### Scenario: The last frame of a flash failure needs no second reading
 
