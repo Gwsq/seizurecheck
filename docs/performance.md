@@ -2627,6 +2627,13 @@ enough memory for the full parallel pass, the last frame of that failure normall
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
 missing still frames fell from 8.1 to 2.5 s, as some were still read again ([the steps](#full-dominion-before-version-100)).
 
+Those 2.5 s came from the memory set aside for the pictures. It is what the analysis leaves: with six rule sets
+at 1080p the analysis reserves 16.8 GB, so 20 to 21 GB free leave 3 to 4 GB. The pictures of that film came to
+an estimated 3.9 GB, by what the check wrote to the disk, so the oldest were dropped and read again, though all
+of them waited on the disk. Pictures on the disk no longer count as memory
+([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
+change yet.
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same
