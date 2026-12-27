@@ -16,7 +16,7 @@ static void note(const char *what, size_t align, size_t size, int err) {
     void *again = __libc_malloc(size); int e2 = again ? 0 : errno; usleep(1000);
     void *later = __libc_malloc(size); int e3 = later ? 0 : errno;
     n = snprintf(b, sizeof b, "REFUSED %s align %zu size %zu errno %d (%s) mappings %d again %s %d after 1 ms %s %d thread %ld\n", what, align, size, err, strerror(err), maps, again ? "given" : "refused", e2, later ? "given" : "refused", e3, (long)syscall(SYS_gettid));
-    if (write(2, b, n) < 0) return; free(again); free(later); errno = err;
+    if (write(2, b, n) < 0) return; malloc_info(0, stderr); fflush(stderr); free(again); free(later); errno = err;
 }
 void *malloc(size_t n) { void *p = __libc_malloc(n); if (!p) note("malloc", 0, n, errno); return p; }
 void *calloc(size_t a, size_t n) { void *p = __libc_calloc(a, n); if (!p) note("calloc", 0, a * n, errno); return p; }
