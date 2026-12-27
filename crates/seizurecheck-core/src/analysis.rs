@@ -6406,8 +6406,9 @@ mod tests {
     }
 
     /// Stripes on just under a quarter of the picture stay below every area limit. After half a
-    /// second the same come in other rows, and the two are over the 40% for stripes that stand still.
-    /// The first ones have not changed since a scan that read them, but they still count.
+    /// second the same come in other rows, and the two add up to more than the 40% for stripes that
+    /// stand still, which gives a warning. The first ones have not changed since a scan that read
+    /// them, but they still count.
     #[test]
     fn stripes_that_stay_count_when_others_come() {
         let found_with_others_from = |first: i64| {
@@ -6422,9 +6423,9 @@ mod tests {
             whichever_scans_are_seen(24, &(0..48).map(frame).collect::<Vec<_>>())
         };
         let both = found_with_others_from(12);
-        assert!(both.contains("PatternFailure"), "{both}");
+        assert!(both.contains("PatternsAddUp"), "{both}");
         let first_alone = found_with_others_from(48);
-        assert!(!first_alone.contains("PatternFailure"), "{first_alone}");
+        assert!(!first_alone.contains("PatternsAddUp"), "{first_alone}");
     }
 
     #[test]
