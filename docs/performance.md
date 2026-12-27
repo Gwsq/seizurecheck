@@ -2354,8 +2354,9 @@ steps them from frame to frame, and begins only where a pixel is over the limit.
 of *Dominion* with all six rule sets, `--threads 8` and both reports, sampled every millisecond on
 2026-12-27 on 8 reserved processors, without the last seconds of each passage: the tally went from 12.7
 s to 7.6 s of processor time, out of 1,405 s for the whole check. The build before was 7ba44d08. The
-build after was this change on it with three others that don't touch the tally's code. Each passage ran
-once with each build, so the spread between runs isn't known.
+build after was not published. It held an earlier version of this change, before some of its steps were
+put into one function, and three others that don't touch the tally's code. Each passage ran once with
+each build, so the spread between runs isn't known.
 
 ### Planes and small buffers that are used again
 

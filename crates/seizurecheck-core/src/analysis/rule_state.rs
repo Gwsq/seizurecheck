@@ -1144,9 +1144,9 @@ impl RuleState {
         let supported_at_cap =
             over_the_flash_limit.filter(|_| cap == frame.stage.transition_limit + 1);
         let count = self.largest_count(state.kind, cap, supported_at_cap, frame);
-        // The tally begins one count before the limit is passed, or once it is
-        // passed where bit slices hold the count, also in the frames read before
-        // a time range.
+        // Asks for the tally from one count before the limit is passed on, also in
+        // the frames read before a time range. `CountingStage::tallied_from` says
+        // at which count a band begins.
         if count > 0 && count + 1 >= cap {
             frame.tally_runs();
         }

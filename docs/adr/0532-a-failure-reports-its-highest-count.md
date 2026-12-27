@@ -96,7 +96,8 @@ a failure as a lower bound.
 rates for the six rule sets. The unit tests of
 `crates/seizurecheck-core/src/flash/counting/tally.rs` compare the tally with a counter whose rings
 are deep enough for every run, from whichever frame it begins.
-`a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch` there does so for bit slices.
+`a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch` there compares a tally of bit
+slices with a count made pixel by pixel.
 `a_count_over_the_limit_does_not_depend_on_when_the_area_reaches_it` in
 `crates/seizurecheck-core/src/analysis/batch_all6.rs` compares the ways of analysing a clip whose
 areas reach the limit one after the other. `all6_batches_count_past_the_limit_like_single_frames` in

@@ -252,9 +252,9 @@ fn split_by_count(planes: &[u64], mask: u64, exactly: &mut [u32; MOST + 1]) {
 
 /// The counts of a band whose counter keeps them in bit slices, as they stand at the newest frame
 /// of the tally. The slices stand at the last frame of their batch, so the counts are taken over
-/// once when it begins and then stepped from frame to frame with the starts the slices name. A block that leaves
-/// the parent takes every start of the ring along, and it only comes back when all of them are the
-/// same in both, so its counts go on as they are.
+/// once when it begins and then stepped from frame to frame with the starts the slices name. A
+/// block that leaves the parent takes every start of the ring along, and it only comes back when
+/// all of them are the same in both, so its counts go on as they are.
 #[derive(Clone, Debug, Default)]
 struct Taken {
     counts: Vec<[u64; 6]>,
@@ -1353,8 +1353,8 @@ mod tests {
     }
 
     /// How many pixels have at least 1, 2 and so on runs in the window from `from` to the last of
-    /// `frames`, found pixel by pixel. A run ends where the other direction begins, or after
-    /// `window` frames without a transition.
+    /// `frames`, found pixel by pixel. A run ends where the other direction begins, or when
+    /// its last transition has left the window.
     fn at_least_one_by_one(
         frames: &[Vec<Option<Direction>>],
         window_from: &[FrameNumber],
@@ -1547,9 +1547,10 @@ mod tests {
                             u32::from(taken && detached[0] != [0] && index + 1 < batch.end);
                         check(&begins, &of_twin[..=index], "begins");
                     }
-                    // Some frames are left out, so that a tally goes on over a gap, and a gap longer
-                    // than the ring, after which it has to begin again.
-                    if index % 11 == 4 || (60..130).contains(&index) {
+                    // Some frames are left out, so that a tally goes on over a gap. For one window
+                    // the gap is longer than the ring, and the tally has to begin again. The others
+                    // go on while blocks go back to the parent.
+                    if index % 11 == 4 || longest == 9 && (60..130).contains(&index) {
                         continue;
                     }
                     let [of_itself, of_both] = &mut tallies;
