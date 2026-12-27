@@ -44,7 +44,8 @@ pub(super) struct WaitingPictures(Arc<Mutex<State>>);
 struct State {
     /// The folder of the report, the first one asked to take the file.
     folder: Option<PathBuf>,
-    /// Whether a file was asked for. A store that left the disk does not go back to it.
+    /// Whether a file was asked for. A store that left the disk does not go back to it before the
+    /// video is read.
     asked_for_a_file: bool,
     file: Option<Box<dyn PictureFile>>,
     /// Whether the file takes memory, as in a `tmpfs`.
@@ -135,6 +136,11 @@ impl WaitingPictures {
             }
         }
         if !kept {
+            // Gaps side by side can have the room that none of them has alone.
+            state.close_the_gaps();
+            kept = state.write(id, png);
+        }
+        if !kept {
             state.give_up();
             return None;
         }
@@ -218,57 +224,81 @@ impl State {
     }
 
     /// Moves the pictures to the start of the file, over the gaps, and cuts the rest off. Says
-    /// whether that gave room back. Pictures that can't be moved are given up.
+    /// whether that gave room back. When a picture can't be written again, it stays in memory and
+    /// those after it stay where they are, so none is lost.
     fn close_the_gaps(&mut self) -> bool {
+        if self.unused.is_empty() {
+            return false;
+        }
         let Some(mut file) = self.file.take() else {
             return false;
         };
-        if self.unused.is_empty() {
-            self.file = Some(file);
-            return false;
-        }
-        let mut on_disk = self.on_disk();
-        on_disk.sort_unstable();
         let mut end = 0;
-        let mut moved = || -> io::Result<()> {
-            for &(from, length, id) in &on_disk {
-                if from != end {
-                    let mut png = vec![0; length];
-                    file.seek(SeekFrom::Start(from))?;
-                    file.read_exact(&mut png)?;
-                    file.seek(SeekFrom::Start(end))?;
-                    file.write_all(&png)?;
-                    self.places.insert(
-                        id,
-                        Place::File {
-                            offset: end,
-                            length,
-                        },
-                    );
+        for (from, length, id) in self.on_disk() {
+            if from != end {
+                let mut png = vec![0; length];
+                let read = file
+                    .seek(SeekFrom::Start(from))
+                    .and_then(|_| file.read_exact(&mut png));
+                if read.is_err() {
+                    break;
                 }
-                end += length as u64;
+                let written = file
+                    .seek(SeekFrom::Start(end))
+                    .and_then(|_| file.write_all(&png));
+                if written.is_err() {
+                    // Part of it may lie over its old place.
+                    self.in_memory += length as u64;
+                    self.places.insert(id, Place::Memory(Arc::from(png)));
+                    break;
+                }
+                let moved = Place::File {
+                    offset: end,
+                    length,
+                };
+                self.places.insert(id, moved);
             }
-            file.shorten(end)
-        };
-        if moved().is_err() {
-            self.give_up();
-            return true;
+            end += length as u64;
         }
+        let before = self.end;
+        self.find_the_gaps();
+        let shorter = self.end < before && file.shorten(self.end).is_ok();
         self.file = Some(file);
-        self.unused.clear();
-        self.end = end;
-        true
+        shorter
     }
 
-    /// The offset, the length and the number of each picture in the file.
+    /// Finds the end of the last picture in the file and the gaps before it.
+    fn find_the_gaps(&mut self) {
+        self.unused.clear();
+        self.end = 0;
+        for (offset, length, _) in self.on_disk() {
+            if offset > self.end {
+                let gap = usize::try_from(offset - self.end).unwrap_or(usize::MAX);
+                self.unused.push((self.end, gap));
+            }
+            self.end = offset + length as u64;
+        }
+    }
+
+    /// The offset, the length and the number of each picture in the file, in the order of the file.
     fn on_disk(&self) -> Vec<(u64, usize, u64)> {
-        self.places
+        let mut on_disk: Vec<_> = self
+            .places
             .iter()
             .filter_map(|(&id, place)| match place {
                 Place::File { offset, length } => Some((*offset, *length, id)),
                 Place::Memory(_) => None,
             })
-            .collect()
+            .collect();
+        on_disk.sort_unstable();
+        on_disk
+    }
+
+    /// Takes the file, so that another one begins at its start.
+    fn take_file(&mut self) -> Option<Box<dyn PictureFile>> {
+        self.unused.clear();
+        self.end = 0;
+        self.file.take()
     }
 
     /// Writes a picture to the file. Whether that worked: not without a file or on a full disk.
@@ -317,14 +347,12 @@ impl State {
     /// memory for all of them nothing changes, and it gives `false`. Pictures that can't be read back
     /// are given up.
     fn move_into_memory(&mut self) -> bool {
-        let mut on_disk = self.on_disk();
-        on_disk.sort_unstable();
+        let on_disk = self.on_disk();
         let bytes = on_disk.iter().map(|&(_, length, _)| length as u64).sum();
         if !self.fits_in_memory(bytes) {
             return false;
         }
-        self.unused.clear();
-        let Some(mut file) = self.file.take() else {
+        let Some(mut file) = self.take_file() else {
             return true;
         };
         for (offset, length, id) in on_disk {
@@ -343,8 +371,7 @@ impl State {
     }
 
     fn give_up(&mut self) {
-        self.file = None;
-        self.unused = Vec::new();
+        drop(self.take_file());
         self.places = HashMap::new();
         self.in_memory = 0;
         self.asked_for_a_file = true;
@@ -355,10 +382,11 @@ impl State {
 /// Whether the file system of `file` keeps its files in memory.
 #[cfg(target_os = "linux")]
 fn is_in_memory(file: &File) -> bool {
-    // From `linux/magic.h`.
-    const TMPFS: rustix::fs::FsWord = 0x0102_1994;
-    const RAMFS: rustix::fs::FsWord = 0x8584_58f6;
-    rustix::fs::fstatfs(file).is_ok_and(|system| [TMPFS, RAMFS].contains(&system.f_type))
+    // `TMPFS_MAGIC` and `RAMFS_MAGIC` of `linux/magic.h`.
+    const IN_MEMORY: [u32; 2] = [0x0102_1994, 0x8584_58f6];
+    rustix::fs::fstatfs(file).is_ok_and(|system| {
+        u32::try_from(system.f_type).is_ok_and(|kind| IN_MEMORY.contains(&kind))
+    })
 }
 
 /// Other systems have no folder for temporary files in memory by default.
@@ -420,12 +448,18 @@ pub(super) mod tests {
         bytes: Cursor<Vec<u8>>,
         room: Room,
         readable: bool,
+        /// Whether bytes written over others take new room, as on btrfs and ZFS.
+        copies_on_write: bool,
     }
 
     impl Write for FileOnFullDisk {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             let at = usize::try_from(self.bytes.position()).expect("a small file");
-            let there = self.bytes.get_ref().len().saturating_sub(at);
+            let there = if self.copies_on_write {
+                0
+            } else {
+                self.bytes.get_ref().len().saturating_sub(at)
+            };
             let left = self.room.load(Ordering::SeqCst);
             let taken = bytes.len().min(there + left);
             if taken == 0 && !bytes.is_empty() {
@@ -475,6 +509,14 @@ pub(super) mod tests {
 
     /// Pictures that wait in a file on a disk with room for `room` bytes.
     pub(crate) fn on_a_disk(room: usize, readable: bool) -> (WaitingPictures, Room) {
+        on_a_disk_that(room, readable, false)
+    }
+
+    fn on_a_disk_that(
+        room: usize,
+        readable: bool,
+        copies_on_write: bool,
+    ) -> (WaitingPictures, Room) {
         let room = Arc::new(AtomicUsize::new(room));
         let pictures = WaitingPictures::default();
         *pictures.state() = State {
@@ -483,6 +525,7 @@ pub(super) mod tests {
                 bytes: Cursor::default(),
                 room: Arc::clone(&room),
                 readable,
+                copies_on_write,
             })),
             ..State::default()
         };
@@ -597,7 +640,47 @@ pub(super) mod tests {
         kept.extend(keep(&pictures, 4..6));
 
         assert!(pictures.has_a_file() && !pictures.gave_up());
+        assert_eq!(pictures.state().end, 20, "the new file begins at its start");
         assert_unchanged(&kept);
+    }
+
+    /// The pictures of the fields come after the analysis. One of them is larger than each gap that
+    /// a dropped picture left, and smaller than two of them.
+    #[test]
+    fn a_picture_that_fits_in_two_gaps_together_is_kept() {
+        let (pictures, _) = on_a_disk(45, true);
+        let mut kept = keep(&pictures, 0..4);
+        drop((kept.remove(2), kept.remove(1)));
+        pictures.may_take(Some(0));
+
+        let larger = pictures.keep(&[7; 15], || ()).expect("room in the gaps");
+
+        assert!(pictures.has_a_file() && !pictures.gave_up());
+        assert_numbered_from(0, &kept[..1]);
+        assert_numbered_from(3, &kept[1..]);
+        let expected = WaitingPictures::default().keep(&[7; 15], || ());
+        assert_eq!(larger.to_string(), expected.expect("no limit").to_string());
+    }
+
+    /// A full disk that copies on write takes no byte over another, so the gaps stay. No picture is
+    /// lost by that.
+    #[test]
+    fn a_picture_that_cannot_be_moved_is_kept() {
+        let (pictures, room) = on_a_disk_that(44, true, true);
+        let mut kept = keep(&pictures, 0..4);
+        drop(kept.remove(1));
+
+        assert!(!pictures.move_into_memory(Some(0)));
+
+        assert_eq!(pictures.in_memory(), 10, "the picture after the gap");
+        assert!(pictures.has_a_file() && !pictures.gave_up());
+        assert_numbered_from(0, &kept[..1]);
+        assert_numbered_from(2, &kept[1..]);
+        // With room again the last picture moves too.
+        room.store(40, Ordering::SeqCst);
+        assert!(pictures.move_into_memory(Some(0)));
+        assert_numbered_from(0, &kept[..1]);
+        assert_numbered_from(2, &kept[1..]);
     }
 
     /// Two reports find no room. The first gets the room of dropped pictures, the second finds none.
@@ -652,11 +735,17 @@ pub(super) mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_in_a_memory_file_system_counts_as_memory() {
-        for (folder, takes_none) in [("/dev/shm", false), (env!("CARGO_MANIFEST_DIR"), true)] {
-            let pictures = WaitingPictures::beside(Some(folder.into()));
+        let open = |path| std::fs::File::open(path).expect("Linux has it");
+        assert!(super::is_in_memory(&open("/dev/shm")));
+        assert!(!super::is_in_memory(&open("/proc/self/status")));
+
+        let (pictures, _) = on_a_disk(35, true);
+        assert!(pictures.take_no_memory());
+        // A container can have a /dev/shm that takes no file.
+        if tempfile::tempfile_in("/dev/shm").is_ok() {
+            let pictures = WaitingPictures::beside(Some("/dev/shm".into()));
             pictures.use_a_file();
-            assert!(pictures.has_a_file(), "{folder}");
-            assert_eq!(pictures.take_no_memory(), takes_none, "{folder}");
+            assert!(pictures.has_a_file() && !pictures.take_no_memory());
         }
     }
 

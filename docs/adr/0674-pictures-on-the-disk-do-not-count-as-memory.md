@@ -49,9 +49,10 @@ already: a write that fails is noticed and handled.
   analysis, as before.
 * Once the video is read, pictures that had left a full disk can get a file again, because most of those
   that filled it may be gone.
-* When an HTML report finds no room and the memory has none for the pictures, they move together in the
-  file, over the gaps that dropped ones left, and the report is tried again. A JSON report that finds no
-  room still takes the pictures off the disk altogether.
+* When an HTML report or a picture finds no room and the memory has none for the pictures, they move
+  together in the file, over the gaps that dropped ones left, and the write is tried again. A picture that
+  can't be written to its new place stays in memory. A JSON report that finds no room still takes the
+  pictures off the disk altogether.
 * When less memory is left beside the analysis than one decoded picture takes, 12.4 MB at 1080p, no first or
   last frame of a flash failure is kept while the video is read. A frame that waits to be scaled takes memory
   wherever its picture goes.
@@ -60,7 +61,7 @@ already: a write that fails is noticed and handled.
 
 * Good, because the pictures of a long video are decoded once, also with little memory to spare.
 * Bad, because more pictures wait on the disk, also those that no failure needs in the end. The file only
-  shrinks when a report finds no room. A disk that is nearly full fills up earlier, and other programs
+  shrinks when a report or a picture finds no room. A disk that is nearly full fills up earlier, and other programs
   notice it.
 * Bad, because systems other than Linux aren't asked where the file lies. They have no folder for temporary
   files in memory by default.
@@ -75,7 +76,12 @@ already: a write that fails is noticed and handled.
 * `pictures_dropped_on_a_full_disk_make_room_in_memory_before_the_others_move`
 * `pictures_that_left_a_full_disk_get_a_file_again_after_the_analysis`
 * `a_report_gets_the_room_of_dropped_pictures_when_the_memory_has_none`
+* `a_picture_that_fits_in_two_gaps_together_is_kept`
+* `a_picture_that_cannot_be_moved_is_kept`
 * `a_file_in_a_memory_file_system_counts_as_memory`
+
+`pictures_without_room_in_memory_are_given_up_only_when_no_place_takes_the_report` in
+`crates/seizurecheck-cli/src/command.rs` writes a report that has room only once a gap is closed.
 
 ## Pros and Cons of the Options
 

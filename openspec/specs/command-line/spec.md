@@ -533,6 +533,13 @@ pictures wait in memory, they SHALL stay within the memory set aside for them.
 - **THEN** the HTML report holds two still frames of 960 by 540 pixels, each with the flash area
   outlined
 
+#### Scenario: More kept pictures than the memory set aside
+
+- **WHEN** no folder takes a temporary file, and the pictures kept while the file is read need more memory
+  than is set aside for them
+- **THEN** the oldest are dropped and read from the file again after the analysis, and the HTML report is the
+  same as with more memory
+
 #### Scenario: A failure longer than a second
 
 - **WHEN** a user checks with `--html` an animated PNG at 20 frames per second whose square over
