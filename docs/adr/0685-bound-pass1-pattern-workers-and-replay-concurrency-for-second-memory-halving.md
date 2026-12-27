@@ -17,9 +17,9 @@ swap down to 8.27 GiB (glibc) and 7.28 GiB (static musl archive at version 0.7.0
 then set a follow-up goal to cut feature-film memory footprint toward half of ADR 0642's 8.27 GiB
 (`<= 4.13` GiB RSS with zero swap) while preserving bit-exact JSON and HTML output and keeping
 full-film analysis within a target of under 16 minutes for all six rule sets and under 15 minutes
-for Ofcom Annex 1 on a 24-core Linux machine (a goal not yet met by the 19m35s pre-change musl
-build, and beyond the 15-minute goal named in
-[ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md)).
+for Ofcom Annex 1 on a 24-core Linux machine (the pre-change musl build already met the Ofcom
+target at 14m30.57s and missed only the all-six target at 19m35.36s;
+[ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) names 15 minutes).
 
 Profiling full 1080p *Dominion* and multi-stretch excerpts after version 0.7.0 showed two separate
 peaks:
@@ -50,8 +50,8 @@ losing analysis speed?
 * Preserve bit-exact JSON and HTML reports and identical exit codes across every rule set and
   thread count.
 * Avoid regressing wall-clock time or CPU work (core-seconds) on *Dominion* passages, working
-  toward the under-16-minute all-six and under-15-minute Ofcom full-film goals (not yet met by the
-  pre-change musl build and not measured on the full film here).
+  toward the under-16-minute all-six goal (missed by the 19m35.36s pre-change musl build; Ofcom
+  alone was already under 15 minutes at 14m30.57s; neither full-film time was measured here).
 * Keep `seizurecheck-core` free of `unsafe` code (`#![forbid(unsafe_code)]`) and keep deterministic
   verdict modules free of floating-point arithmetic.
 * Keep the `film_speed` peak-RSS CI ceilings in `docs/performance-baseline.toml` at or below their
@@ -75,10 +75,11 @@ matches or improves elapsed wall time and CPU work on warmed alternating compari
 peak RSS by 49.9% on the 580-second multi-stretch passage (`7.22 -> 3.62` GiB, where the base
 peaked during replay) with byte-identical JSON output, lowers the full *Dominion* musl peak from
 `7.28` GiB to `4.34` GiB (`40%` less; the `4.13` GiB goal was not reached in that run and its
-elapsed time was excluded due to external load) with byte-identical JSON output, and cuts a further
-`138` MiB on the 21m30s to 24m30s spike passage and `66` MiB on the 111m40s to 116m40s red-flash
-and uncounted-pattern passage (the full film has not yet been measured with those final three
-Pass-1 fixes).
+elapsed time was excluded due to external load) with byte-identical JSON output, and a later build
+containing three further Pass-1 fixes (alongside intervening lazy red-share, counting and batching
+changes, so the three fixes were not isolated in that comparison) lowered the 21m30s to 24m30s
+passage by `138` MiB and the 111m40s to 116m40s passage by `66` MiB (the full film has not yet been
+measured with that build).
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
 (capping parallel replay workers to 2 instead of up to 4), narrows
@@ -96,8 +97,9 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
    - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
      `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
      `current_batch_cap` in `replay.rs` drops to `threads.clamp(4, 6)` for every resolution and
-     also for a single worker (was `16` for one worker, `threads.clamp(4, 12)` at 1080p, and
-     `threads.clamp(4, 8)` above 1080p) with `shared_worker_pool` sized to
+     also for a single worker (was `16` for one worker on `>= 16` threads up to 1080p,
+     `threads.clamp(4, 12)` on fewer threads or multi-worker 1080p, and `threads.clamp(4, 8)` above
+     1080p) with `shared_worker_pool` sized to
      `(photometries * 6).min(total_threads)` (`12` on all six at 24 cores),
      `batch_replay_chunk_size` caps at `clamp(2, 4)`, and each worker keeps its own `MapBufferPool`
      (`MAX_POOLED = 8`) rather than sharing one across workers.
@@ -120,8 +122,9 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
    - `P1B_SYNC_SCRATCH_POOL_CAP` drops from `8` to `6` (`flash/admission.rs`),
      `P1B_INTEGRAL_POOL_CAP` drops from `12` to `6` (`batch_all6.rs`), and `packed_u64_cap` drops
      from `(12288 / bands).clamp(32, 160)` to `(5440 / bands).clamp(64, 80)`.
-   - `plan_parallel_schedule` in `run.rs` caps `recent_budget` to `pixels * 96` (`190` MiB, 64
-     frames at 1080p) for HD+ frames (`pixels > 500_000`) while keeping `pixels * 6 * 256` on
+   - `plan_parallel_schedule` in `run.rs` caps `recent_budget` to `pixels * 96` (`190` MiB, about
+     64 tightly packed 8-bit 4:2:0 frames at 1080p, or 63 including 128 bytes of metadata per
+     frame) for HD+ frames (`pixels > 500_000`) while keeping `pixels * 6 * 256` on
      small frames so low-resolution 256-picture checkpoint tests stay unchanged, and `replay.rs`
      defers in-pass `AsyncWindowReplay` for every rule-set selection above `500_000` pixels
      (`replay_recent` runs once at end of Pass 1) while slicing in-window replay snapshots to the
@@ -160,14 +163,17 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
   120-second passage are slightly faster in wall time, user time, system time and page faults than
   the unmodified base.
 * Good, because paired `film_speed` peak RSS drops below the prior base at both 4 and 24 threads
-  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom; those 24-thread
-  figures were measured while `film_speed` still ran 4 replay workers before it was aligned to 2
-  workers and `release_flash_on_feed_end`) without raising the ADR 0642 CI ceilings.
+  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom; the CI gate runs
+  on 4 threads where the old formula already used 2 workers, so only the 24-thread figures were
+  measured before `film_speed` was aligned to 2 workers and `release_flash_on_feed_end`) without
+  raising the ADR 0642 CI ceilings.
 * Bad, because capping `replay_worker_count` to `2` and `current_batch_cap` to `6` limits maximum
-  concurrent stretch parallelism when a video has four or more simultaneous long stretches; an
-  earlier full-film experiment logged in [Performance](../performance.md) measured `+468` core-s
-  and `+14.0` s wall time for `2 x 12t` against `4 x 6t` replay, so 2 versus 3 versus 4 workers
-  with 6-frame batches must be compared directly against the full-film time target.
+  concurrent stretch parallelism when a video has four or more simultaneous long stretches, and the
+  full-film speed impact of 2 replay workers remains open: an earlier full-film experiment logged
+  in [Performance](../performance.md) with batches of up to 12 frames measured `+468` core-s and
+  `+14.0` s wall time for `2 x 12t` against `4 x 6t` replay, whereas on the 580-second passage with
+  6-frame batches 2 workers took `2,731.6` s of user time against `2,739.9` s for the base with 4
+  workers; direct 2 versus 3 versus 4 worker measurements with 6-frame batches are still needed.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
 * Neutral, because the per-pixel memory estimates in `memory.rs`
