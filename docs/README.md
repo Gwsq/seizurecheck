@@ -785,6 +785,8 @@ Platform, language and decoding:
   builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
+- [ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md): explicit vector
+  instructions come from the crate `wide`, on x86-64 only, next to the plain loop
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a
