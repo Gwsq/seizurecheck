@@ -125,6 +125,53 @@ impl Drop for GivesBackAtOnce {
     }
 }
 
+/// TRIAL, never merged. What freed memory does in the replay after the full parallel pass, from
+/// `SEIZURECHECK_TRIAL_REPLAY`: `wait100`, `wait25`, `from4m` or `atonce`. Anything else ends the program.
+#[cfg(target_env = "musl")]
+pub fn trial_in_the_replay() {
+    use mimalloc::sys::{mi_option_arena_purge_immediate_size as size, mi_option_arena_purge_mult as mult};
+    let name = std::env::var("SEIZURECHECK_TRIAL_REPLAY").unwrap_or_default();
+    match name.as_str() {
+        "wait100" => {}
+        "wait25" => mimalloc::option_set(mult, 1),
+        "from4m" => mimalloc::option_set(size, 4 * 1024),
+        "atonce" => mimalloc::option_set(size, 0),
+        _ => {
+            eprintln!("SEIZURECHECK_TRIAL_REPLAY={name:?}: not wait100, wait25, from4m or atonce");
+            std::process::exit(9);
+        }
+    }
+    trial_says(&format!("replay after the full pass, {name}"));
+}
+
+/// TRIAL, never merged: the factor of the delay goes back to that of the program.
+#[cfg(target_env = "musl")]
+pub fn trial_after_the_replay() {
+    mimalloc::option_set(mimalloc::sys::mi_option_arena_purge_mult, 4);
+    trial_says("after the replay");
+}
+
+/// TRIAL, never merged: reads mimalloc's settings back and the page faults so far.
+#[cfg(target_env = "musl")]
+pub fn trial_says(when: &str) {
+    use mimalloc::sys;
+    let faults = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let faults = faults.rsplit(')').next().and_then(|rest| rest.split_whitespace().nth(7)).unwrap_or("?").to_owned();
+    eprintln!(
+        "\nTRIAL {when}: delay {} ms x {}, at once from {} KiB, {faults} page faults",
+        mimalloc::option_get(sys::mi_option_purge_delay),
+        mimalloc::option_get(sys::mi_option_arena_purge_mult),
+        mimalloc::option_get(sys::mi_option_arena_purge_immediate_size),
+    );
+}
+
+#[cfg(not(target_env = "musl"))]
+pub fn trial_in_the_replay() {}
+#[cfg(not(target_env = "musl"))]
+pub fn trial_after_the_replay() {}
+#[cfg(not(target_env = "musl"))]
+pub fn trial_says(_: &str) {}
+
 /// The bytes an analysis holds whatever the size of its pictures: the program, FFmpeg and the
 /// decoder's threads. The fingerprint beside the analysis holds three blocks of 1 MiB, and 32 bytes
 /// for each MiB of the file (ADR 0503).

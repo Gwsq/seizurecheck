@@ -946,6 +946,9 @@ fn check_using(
     // The replay holds the most memory of a check. Only the full parallel pass has some to spare.
     if ran_the_small_pass(&analyzer) {
         gives_back_at_once.nothing_waits_any_more();
+        memory::trial_says("replay after the small pass");
+    } else if analyzer.uses_bounds_pass() {
+        memory::trial_in_the_replay();
     }
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
@@ -1266,6 +1269,7 @@ fn check_using(
     };
     // An analysis of the fields or for another display is in one pass.
     gives_back_at_once.nothing_waits_any_more();
+    memory::trial_after_the_replay();
     options.plane_pool.clear();
     memory::reclaim_heap();
     // Every later reading of a video whose colours, picture sizes or crop change says so, and so never seeks past
