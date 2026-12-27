@@ -936,10 +936,27 @@ pub(super) struct PreScanOut {
 }
 
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
+/// Consecutive frames a pattern worker may run without touching `CompactPlanes` (16.6 MiB at
+/// 1080p) before releasing it, preventing calm video from pinning ~150 MiB across 9 workers
+/// while avoiding reallocation churn during active stripe bursts.
+const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
+
 struct WorkerScratch {
     bands: Bands,
     prescan: PreScanScratch,
     skip_scratch: GroupSkipMasks,
+    compact_idle: u32,
+}
+
+impl WorkerScratch {
+    fn new(width: usize) -> Self {
+        Self {
+            bands: Bands::new(width),
+            prescan: PreScanScratch::default(),
+            skip_scratch: empty_skip_masks(),
+            compact_idle: 0,
+        }
+    }
 }
 
 /// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
@@ -1005,11 +1022,7 @@ impl SharedState {
                 Some(sc)
             } else if work.burst_created < self.max_burst {
                 work.burst_created += 1;
-                Some(WorkerScratch {
-                    bands: Bands::new(self.width),
-                    prescan: PreScanScratch::default(),
-                    skip_scratch: empty_skip_masks(),
-                })
+                Some(WorkerScratch::new(self.width))
             } else {
                 None
             };
@@ -1051,11 +1064,7 @@ impl SharedState {
                     Some(sc)
                 } else if work.burst_created < self.max_burst {
                     work.burst_created += 1;
-                    Some(WorkerScratch {
-                        bands: Bands::new(self.width),
-                        prescan: PreScanScratch::default(),
-                        skip_scratch: empty_skip_masks(),
-                    })
+                    Some(WorkerScratch::new(self.width))
                 } else {
                     None
                 };
@@ -1132,20 +1141,26 @@ impl AsyncPatternBounds {
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
             1
+        } else if max_concurrent >= 6 {
+            threads.saturating_sub(max_concurrent + 2).min(1)
         } else {
             threads
                 .saturating_sub(max_concurrent + 2)
-                .min((threads / 3).max(2))
+                .min((threads / 6).clamp(1, 2))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
-        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
-        // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without
-        // exceeding L3-friendly burst limits on large machines.
-        let flush_max_burst = threads
-            .saturating_sub(max_concurrent + 1)
-            .min(4)
-            .max(max_burst);
-        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
+        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
+        // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
+        // workers already drain the <=18-frame tail without spawning extra 100+ MiB scratch sets.
+        let flush_max_burst = if max_concurrent >= 6 {
+            0
+        } else {
+            threads
+                .saturating_sub(max_concurrent + 1)
+                .min(2)
+                .max(max_burst)
+        };
+        let max_in_flight = (max_concurrent * 4).clamp(20, 24);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1160,11 +1175,7 @@ impl AsyncPatternBounds {
                 work: Mutex::new(Work {
                     jobs: VecDeque::with_capacity(max_in_flight),
                     idle: (0..max_concurrent)
-                        .map(|_| WorkerScratch {
-                            bands: Bands::new(width),
-                            prescan: PreScanScratch::default(),
-                            skip_scratch: empty_skip_masks(),
-                        })
+                        .map(|_| WorkerScratch::new(width))
                         .collect(),
                     burst_idle: Vec::with_capacity(flush_max_burst),
                     burst_created: 0,
@@ -1178,11 +1189,7 @@ impl AsyncPatternBounds {
                 tx: done_tx,
             }),
             rx: done_rx,
-            caller_scratch: WorkerScratch {
-                bands: Bands::new(width),
-                prescan: PreScanScratch::default(),
-                skip_scratch: empty_skip_masks(),
-            },
+            caller_scratch: WorkerScratch::new(width),
             max_in_flight,
             in_flight: 0,
             next_apply: 1,
@@ -1391,7 +1398,18 @@ impl AsyncPatternBounds {
             if let Some(ready) = self.pending.remove(&self.next_apply) {
                 self.next_apply += 1;
                 self.in_flight -= 1;
+                if self.in_flight == 0 {
+                    self.caller_scratch.prescan.trim_cold();
+                }
                 return Some(ready);
+            }
+            if self.shared.max_concurrent >= 6 {
+                let Ok(done) = self.rx.recv() else {
+                    self.in_flight = 0;
+                    return None;
+                };
+                self.pending.insert(done.number, done);
+                continue;
             }
             let (queued, burst_scratches) = {
                 let mut work = self
@@ -1413,11 +1431,7 @@ impl AsyncPatternBounds {
                         scratches.push(sc);
                     } else if work.burst_created < burst_cap {
                         work.burst_created += 1;
-                        scratches.push(WorkerScratch {
-                            bands: Bands::new(self.shared.width),
-                            prescan: PreScanScratch::default(),
-                            skip_scratch: empty_skip_masks(),
-                        });
+                        scratches.push(WorkerScratch::new(self.shared.width));
                     } else {
                         break;
                     }
@@ -1436,7 +1450,7 @@ impl AsyncPatternBounds {
                     .spawn(move || drain_burst_worker(&shared, &bands, scratch));
             }
             if let Some(job) = queued {
-                pre_scan_job(&self.shared, job, &mut self.caller_scratch);
+                run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
                 continue;
             }
             let Ok(done) = self.rx.recv() else {
@@ -1467,7 +1481,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
         };
         job
     };
-    pre_scan_job(shared, job, &mut scratch);
+    run_pre_scan_job(shared, job, &mut scratch);
     let more = {
         let mut work = shared
             .work
@@ -1499,7 +1513,8 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            scratch.prescan.trim_cold();
+            scratch.prescan.trim_for_idle_ledger();
+            scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
                 work.burst_idle.push(scratch);
             } else {
@@ -1510,14 +1525,15 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
         };
         job
     };
-    pre_scan_job(shared, job, &mut scratch);
+    run_pre_scan_job(shared, job, &mut scratch);
     let more = {
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            scratch.prescan.trim_cold();
+            scratch.prescan.trim_for_idle_ledger();
+            scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
                 work.burst_idle.push(scratch);
             } else {
@@ -1535,6 +1551,20 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
     }
 }
 
+fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
+    let uses_before = scratch.prescan.compact_uses();
+    pre_scan_job(shared, job, scratch);
+    if scratch.prescan.compact_uses() != uses_before {
+        scratch.compact_idle = 0;
+    } else if scratch.prescan.has_compact() {
+        scratch.compact_idle = scratch.compact_idle.saturating_add(1);
+        if scratch.compact_idle >= COMPACT_IDLE_TRIM_FRAMES {
+            scratch.prescan.trim_compact();
+            scratch.compact_idle = 0;
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the single and paired scans share one scratch area and send one result"
@@ -1545,6 +1575,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         bands: local_bands,
         prescan: scratch,
         skip_scratch,
+        compact_idle: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -1934,7 +1965,7 @@ mod tests {
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((48..=80).contains(&pool.max_in_flight));
+        assert!((20..=24).contains(&pool.max_in_flight));
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);
@@ -2039,6 +2070,27 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 24);
+
+        // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
+        // cap in-flight at 24, and drain cleanly without touching `caller_scratch`.
+        let large_bands = Arc::new(
+            Bands::with_threads(width, core::num::NonZeroUsize::new(24).unwrap()).unwrap(),
+        );
+        let mut large_pool = AsyncPatternBounds::new(8, width, large_bands);
+        assert_eq!(large_pool.shared.max_burst, 1);
+        assert_eq!(large_pool.shared.flush_max_burst, 0);
+        assert_eq!(large_pool.max_in_flight, 24);
+        for n in 1..=20 {
+            while large_pool.is_full() {
+                assert!(large_pool.take_next_blocking().is_some());
+            }
+            large_pool.submit(make_job(n));
+        }
+        while large_pool.take_next_blocking().is_some() {}
+        assert!(
+            large_pool.caller_scratch.prescan.bound_lines.is_none(),
+            "large pool must not allocate caller_scratch during flush"
+        );
     }
 
     #[test]

@@ -334,9 +334,9 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 /// The bytes per pixel the small parallel pass may hold above one pass.
 const SMALL_PASS_PER_PIXEL: u64 = 145;
 
-/// Lookahead frame buffer for parallel replay stretch readers when 3+ readers run concurrently
-/// (stays a full batch ahead of the 8..16-frame multi-worker batch cap while trimming replay RSS).
-const REPLAY_FRAMES_AHEAD: usize = 16;
+/// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
+/// concurrently (stays ahead of the 6-frame replay batch cap while keeping replay RSS bounded).
+const REPLAY_FRAMES_AHEAD: usize = 8;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
@@ -1109,8 +1109,8 @@ fn check_using(
                     return;
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
-                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 2 {
-                    24
+                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
+                    16
                 } else {
                     REPLAY_FRAMES_AHEAD
                 };
@@ -1206,6 +1206,7 @@ fn check_using(
             progress,
         );
     };
+    options.plane_pool.clear();
     memory::reclaim_heap();
     // Every later reading of a video whose colours, picture sizes or crop change says so, and so never seeks past
     // the headers of a part. The replay above may do so: it compares each frame with the one analysed before.
@@ -1727,8 +1728,10 @@ fn held_in_decoding(
 }
 
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
+/// Capped at 2 so each worker receives up to half the thread pool (12 threads on a 24-core
+/// machine) while halving concurrent replay-analyzer and double-buffered batch memory.
 fn replay_worker_count(threads: usize) -> Option<usize> {
-    (threads >= 8).then(|| (threads / 6).clamp(2, 4))
+    (threads >= 8).then_some(2)
 }
 
 /// The most pictures that decoders with several threads hold at once in a check on `threads`
@@ -1883,10 +1886,15 @@ fn plan_parallel_schedule(
             spare = spare.saturating_sub(per_worker.saturating_mul(extra as u64));
         }
     }
+    let recent_cap = if pixels > 500_000 {
+        pixels.saturating_mul(96)
+    } else {
+        pixels.saturating_mul(6 * 256)
+    };
     let recent_budget = if parallel && has_patterns && rule_sets_len >= 6 && threads >= 12 {
-        usize::try_from(pixels.saturating_mul(6 * 256)).ok()
+        usize::try_from(recent_cap).ok()
     } else if parallel && has_patterns && threads >= 8 && spare > 0 {
-        let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 256));
+        let half_spare = (spare / 2).min(recent_cap);
         spare = spare.saturating_sub(half_spare);
         usize::try_from(half_spare).ok()
     } else {
@@ -2922,6 +2930,7 @@ fn decode(
                 presentation = state;
                 frame
             }));
+        analyzer.release_flash_on_feed_end();
         let offered = analyzer
             .feed_with_arc_pictures(
                 |worker| offer(frames, worker, map_frame_at, listener),
@@ -3310,8 +3319,8 @@ mod tests {
         assert_eq!(super::pictures_in_decoding(4, 2), 4);
         // Two replay readers with 4 threads, of which the last one left can open again with 8.
         assert_eq!(super::pictures_in_decoding(8, 2), 12);
-        // Four of them: 3 times 4 and 8.
-        assert_eq!(super::pictures_in_decoding(24, 5), 20);
+        // Two of them: 4 and 8.
+        assert_eq!(super::pictures_in_decoding(24, 5), 12);
         // After the analysis the replay readers are gone: 6 readers of stills with 2 threads.
         assert_eq!(super::pictures_in_decoding_for_stills(24, 1), 0);
         assert_eq!(super::pictures_in_decoding_for_stills(8, 2), 4);
@@ -3516,13 +3525,16 @@ mod tests {
             // A pass that is not parallel has nothing to lose.
             assert_eq!(run(one_thread, false), (2, None));
         }
-        // From 24 threads on 20 pictures take 160 bytes per pixel, more than the 145 of the small pass.
+        // With 2 replay workers (`8 + 4 = 12` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
+        // 5 decoder threads hold 12 pictures (`96` B/px), while 20 decoder threads hold 20 pictures
+        // (`160` B/px, more than the 145 of the small pass).
+        assert_eq!(super::pictures_in_decoding(24, 5), 12);
         let pictures = 160 * 128;
-        let run = |memory, parallel| run_on(24, 5, memory, parallel);
+        let run = |memory, parallel| run_on(24, 20, memory, parallel);
         assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));
         assert_eq!(run(small + pictures - 1, true), (1, Some(4)));
-        assert_eq!(run(small + pictures, true), (5, Some(4)));
-        assert_eq!(run(160_065_280 + pictures, false), (5, None));
+        assert_eq!(run(small + pictures, true), (20, Some(4)));
+        assert_eq!(run(160_065_280 + pictures, false), (20, None));
     }
 
     /// How many frames can wait in a parallel pass, 4 in the small one and at least 16 in the full
@@ -4395,7 +4407,7 @@ mod tests {
     #[test]
     fn cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p() {
         let (format, info) = fixture_1080p25_info();
-        let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
+        let window = usize::try_from(1920_u64 * 1080 * 96).expect("window fits");
         let cases = [
             // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB).
             ScheduleExpect {
@@ -4474,7 +4486,7 @@ mod tests {
         for expect in &cases {
             assert_cli_schedule(format, &info, expect);
         }
-        assert_eq!(super::replay_worker_count(24), Some(4));
+        assert_eq!(super::replay_worker_count(24), Some(2));
         assert_eq!(super::replay_worker_count(12), Some(2));
         assert_eq!(super::replay_worker_count(4), None);
     }

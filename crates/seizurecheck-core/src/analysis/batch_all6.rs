@@ -8139,7 +8139,7 @@ fn fill_coarse_level_from_fused(
 static P1B_INTEGRAL_POOL: std::sync::Mutex<Vec<crate::flash::window::Integral>> =
     std::sync::Mutex::new(Vec::new());
 
-const P1B_INTEGRAL_POOL_CAP: usize = 12;
+const P1B_INTEGRAL_POOL_CAP: usize = 6;
 
 fn drain_p1b_integral_pool_inner() {
     let mut guard = P1B_INTEGRAL_POOL
@@ -11081,7 +11081,7 @@ fn run_all6_p1b_parts(
 impl Analyzer {
     #[inline]
     fn packed_u64_cap(&self) -> usize {
-        (12288 / self.packed_u64_pool.len().max(1)).clamp(32, 160)
+        (5440 / self.packed_u64_pool.len().max(1)).clamp(64, 80)
     }
 
     #[inline]

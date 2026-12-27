@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Parallel pattern replay with shared grey planes and LPT scheduling
 
+Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
+`replay_worker_count` is capped at 2 concurrent replay workers (down from up to 4) and multi-worker
+1080p replay batches are capped at 6 frames to keep post-Pass-1 replay memory bounded.
+
 ## Context and Problem Statement
 
 [ADR 0391](0391-replay-patterns-from-an-empty-map.md) and

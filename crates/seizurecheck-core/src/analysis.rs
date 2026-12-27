@@ -579,6 +579,9 @@ impl Analyzer {
         if self.patterns.is_empty() {
             return;
         }
+        // Pass-1 bound application runs sequentially on the analyzer thread, so pooling 2
+        // full-frame maps suffices without retaining 8 x 16.6 MiB idle maps through Pass 1.
+        self.map_pool = Arc::new(MapBufferPool::with_cap(2));
         for stage in &mut self.patterns {
             if let Some(det) = stage.detector.as_mut() {
                 det.set_bound_map_pool(Arc::clone(&self.map_pool));
@@ -1015,6 +1018,10 @@ struct ExactDroppedReq<'a> {
 /// Evaluates `exact_dropped_for_stage` over `reqs`, deduplicating identical `(plane, stage params)`
 /// keys, reusing pooled `PreScanScratch` instances, and running distinct keys in parallel across
 /// `bands`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "deduplicates exact dropped requests and evaluates them across a bounded scratch pool"
+)]
 fn eval_exact_dropped_batch(
     reqs: &[ExactDroppedReq<'_>],
     width: usize,
@@ -1023,6 +1030,8 @@ fn eval_exact_dropped_batch(
     scratch_pool: &mut Vec<crate::pattern::PreScanScratch>,
     exceeds: &(impl Fn(u64) -> bool + Sync),
 ) -> Vec<crate::pattern::Dropped> {
+    const MAX_BOUND_SCRATCHES: usize = 2;
+    const MAX_EXACT_CONCURRENT: usize = 4;
     if reqs.is_empty() {
         return Vec::new();
     }
@@ -1049,44 +1058,57 @@ fn eval_exact_dropped_batch(
         }
         impl Drop for ScratchGuard<'_> {
             fn drop(&mut self) {
-                if let Some(sc) = self.scratch.take() {
-                    self.pool
+                if let Some(mut sc) = self.scratch.take() {
+                    sc.trim_cold();
+                    let mut guard = self
+                        .pool
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(sc);
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.len() < MAX_EXACT_CONCURRENT {
+                        guard.push(sc);
+                    }
                 }
             }
         }
         let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
-        let out = par_bands.run(unique_indices, |i| {
-            let req = &reqs[i];
-            let checked_out = pool_mtx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop()
-                .unwrap_or_default();
-            let mut guard = ScratchGuard {
-                pool: &pool_mtx,
-                scratch: Some(checked_out),
-            };
-            let per_item_bands = Bands::new(width);
-            crate::pattern::exact_dropped_for_stage(
-                req.luminance,
-                width,
-                req.key.critical,
-                &req.key.band,
-                req.key.least_pairs,
-                req.key.checkerboards_exempt,
-                req.block_ranges,
-                req.range,
-                &per_item_bands,
-                guard.scratch.as_mut().expect("checked out"),
-                exceeds,
-            )
-        });
-        *scratch_pool = pool_mtx
+        let mut out = Vec::with_capacity(unique_indices.len());
+        for chunk in unique_indices.chunks(MAX_EXACT_CONCURRENT) {
+            let chunk_out = par_bands.run(chunk.to_vec(), |i| {
+                let req = &reqs[i];
+                let checked_out = pool_mtx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_default();
+                let mut guard = ScratchGuard {
+                    pool: &pool_mtx,
+                    scratch: Some(checked_out),
+                };
+                let per_item_bands = Bands::new(width);
+                crate::pattern::exact_dropped_for_stage(
+                    req.luminance,
+                    width,
+                    req.key.critical,
+                    &req.key.band,
+                    req.key.least_pairs,
+                    req.key.checkerboards_exempt,
+                    req.block_ranges,
+                    req.range,
+                    &per_item_bands,
+                    guard.scratch.as_mut().expect("checked out"),
+                    exceeds,
+                )
+            });
+            out.extend(chunk_out);
+        }
+        let mut returned = pool_mtx
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        returned.truncate(MAX_BOUND_SCRATCHES);
+        for sc in &mut returned {
+            sc.trim_for_idle_ledger();
+        }
+        *scratch_pool = returned;
         out
     } else {
         let mut scratch = scratch_pool.pop().unwrap_or_default();
@@ -1109,7 +1131,10 @@ fn eval_exact_dropped_batch(
                 )
             })
             .collect();
-        scratch_pool.push(scratch);
+        scratch.trim_for_idle_ledger();
+        if scratch_pool.len() < MAX_BOUND_SCRATCHES {
+            scratch_pool.push(scratch);
+        }
         out
     };
     req_to_unique
@@ -1839,6 +1864,13 @@ impl Analyzer {
     /// Chooses which stages this worker measures.
     fn measure_part(&mut self, pass: MeasurementPass) {
         self.pass = pass;
+        if pass.uses_bounds() {
+            for stage in &mut self.patterns {
+                if let Some(det) = stage.detector.as_mut() {
+                    det.release_bound_maps();
+                }
+            }
+        }
     }
 
     /// Drops the states that measure HDR content with the numbers for SDR
@@ -2510,8 +2542,8 @@ impl Analyzer {
         })
     }
 
-    /// Target frame count per parallel replay batch, sized to saturate worker cores while
-    /// keeping returned batch luminance buffers bounded at 1080p.
+    /// Target frame count per in-window parallel replay batch, bounded to keep Pass-1
+    /// concurrent `AsyncWindowReplay` memory overhead low at 1080p.
     fn batch_replay_chunk_size(&self) -> usize {
         let mut num_photos = 0_usize;
         for pi in 0..self.photometries.len() {
@@ -2520,14 +2552,13 @@ impl Analyzer {
             }
         }
         let threads = self.bands.thread_count();
-        (threads / num_photos.max(1)).clamp(2, 16)
+        (threads / num_photos.max(1)).clamp(2, 4)
     }
 
-    /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
-    /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
-    /// and `timeline` intact for in-window pattern replay.
-    pub(super) fn release_pass1_flash_buffers(&mut self) {
-        self.flush_async_pattern_bounds();
+    /// Releases dead Pass-1 flash, detection, counting, tier, and batch buffers before
+    /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
+    /// does not peak on top of dead Pass-1 flash state.
+    pub(super) fn release_pass1_flash_only(&mut self) {
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2544,12 +2575,7 @@ impl Analyzer {
             }
         }
         let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
-        self.async_pattern = None;
         self.code_values.clear();
-        for photo in &mut self.photometries {
-            photo.lum_q_spares = Vec::new();
-        }
-        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
         self.all6_static = None;
         self.last_batch_frame = None;
         self.packed_u64_pool = Vec::new();
@@ -2557,6 +2583,13 @@ impl Analyzer {
         for (ci, stage) in self.countings.iter_mut().enumerate() {
             if !keep_counting[ci] {
                 stage.release_pass1_buffers();
+            }
+        }
+        for rule in &mut self.rules {
+            if !keep_counting[rule.kinds[0].counting]
+                && let Some(tier) = rule.tier.as_mut()
+            {
+                tier.release_pass1_buffers();
             }
         }
         for det in &mut self.detections {
@@ -2569,6 +2602,35 @@ impl Analyzer {
             cohort.release_pass1_buffers();
         }
         crate::flash::admission::drain_sync_scratch_pool();
+    }
+
+    /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
+    /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
+    /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
+    /// intact for in-window pattern replay.
+    ///
+    /// Flash, counting, detection, tier, and batch pools are freed *before*
+    /// `flush_async_pattern_bounds` so end-of-stream pattern draining does not peak on top of
+    /// dead Pass-1 flash state.
+    pub(super) fn release_pass1_flash_buffers(&mut self) {
+        self.release_pass1_flash_only();
+        self.flush_async_pattern_bounds();
+        self.async_window = None;
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.bound_scratches = Vec::new();
+            let _ = ledger.flush_sampled_pending();
+        }
+        self.async_pattern = None;
+        for photo in &mut self.photometries {
+            photo.release_pass1_buffers();
+        }
+        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+        self.pattern_staging = Staging::default();
+        for stage in &mut self.patterns {
+            if let Some(det) = stage.detector.as_mut() {
+                det.release_pass1_buffers();
+            }
+        }
     }
 
     /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
@@ -2605,6 +2667,13 @@ impl Analyzer {
             .as_deref()
             .is_some_and(lazy_red_share::LazyRedShare::is_settled);
 
+        for rule in &mut self.rules {
+            if !keep_counting[rule.kinds[0].counting]
+                && let Some(tier) = rule.tier.as_mut()
+            {
+                tier.release_pass1_buffers();
+            }
+        }
         if self.bands.thread_count() >= 4 {
             enum ReleaseTask<'a> {
                 AsyncPattern(Box<AsyncPatternBounds>),
@@ -2621,7 +2690,7 @@ impl Analyzer {
                 Detection(&'a mut DetectionStage),
                 RedDetection(&'a mut RedDetectionStage),
                 RedCohort(&'a mut red_cohorts::Cohorts),
-                LazyRed(Box<lazy_red_share::LazyRedShare>),
+                LazyRed(&'a mut lazy_red_share::LazyRedShare),
                 Pattern(&'a mut PatternDetector),
             }
 
@@ -2678,10 +2747,10 @@ impl Analyzer {
             for cohort in &mut self.red_cohorts {
                 tasks.push(ReleaseTask::RedCohort(cohort));
             }
-            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.take() {
+            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
                 tasks.push(ReleaseTask::LazyRed(lazy));
             }
-            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.take() {
+            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
                 tasks.push(ReleaseTask::LazyRed(lazy));
             }
             for stage in &mut self.patterns {
@@ -2704,7 +2773,7 @@ impl Analyzer {
                 ReleaseTask::Detection(v) => v.release_pass1_buffers(clear_transitions),
                 ReleaseTask::RedDetection(v) => v.release_pass1_buffers(clear_transitions),
                 ReleaseTask::RedCohort(v) => v.release_pass1_buffers(),
-                ReleaseTask::LazyRed(v) => drop(v),
+                ReleaseTask::LazyRed(v) => v.release_pass1_buffers(),
                 ReleaseTask::Pattern(v) => v.release_pass1_buffers(),
             });
             crate::flash::admission::drain_sync_scratch_pool();
@@ -2737,11 +2806,11 @@ impl Analyzer {
         for cohort in &mut self.red_cohorts {
             cohort.release_pass1_buffers();
         }
-        if drop_lazy_primary {
-            self.lazy_red_share = None;
+        if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
+            lazy.release_pass1_buffers();
         }
-        if drop_lazy_extra {
-            self.lazy_red_share_extra = None;
+        if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
+            lazy.release_pass1_buffers();
         }
         for stage in &mut self.patterns {
             if let Some(det) = stage.detector.as_mut() {
@@ -3167,6 +3236,8 @@ impl Analyzer {
                                 }
                                 if prev.capacity() > worker.lum_q.capacity() {
                                     worker.lum_q = prev;
+                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
+                                    worker.witness_lum_q_b = prev;
                                 }
                                 groups_a
                             },
@@ -3211,6 +3282,8 @@ impl Analyzer {
                                 }
                                 if prev.capacity() > worker.lum_q.capacity() {
                                     worker.lum_q = prev;
+                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
+                                    worker.witness_lum_q_b = prev;
                                 }
                                 groups_b
                             },
@@ -4028,7 +4101,7 @@ impl Analyzer {
             Some((pool, cap)) => (pool, cap),
             None => (
                 local_worker_pool.as_ref().expect("initialized above"),
-                self.bands.thread_count().max(1),
+                self.bands.thread_count().clamp(1, 2),
             ),
         };
         let pre =
@@ -5252,7 +5325,7 @@ mod tests {
             Analyzer::new_patterns_only(&RULE_SETS, ViewingCondition::Default, format, par_bands)
                 .expect("par analyzer");
         assert!(par.can_batch_pattern_replay());
-        assert_eq!(par.batch_replay_chunk_size(), 8);
+        assert_eq!(par.batch_replay_chunk_size(), 4);
 
         let mut seq_kept = Vec::new();
         for (i, frame) in frames.iter().enumerate() {

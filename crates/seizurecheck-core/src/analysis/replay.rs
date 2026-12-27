@@ -1278,6 +1278,9 @@ impl Analyzer {
         end: WindowEnd,
         capture: &mut dyn FnMut(u64, &Frame),
     ) {
+        if matches!(end, WindowEnd::Reading { .. }) && frame_pixels(self.frame) > 500_000 {
+            return;
+        }
         let mut last_captured: Option<u64> = None;
         let mut emit = |frame_idx: u64, frame: &Frame| {
             if last_captured != Some(frame_idx) {
@@ -1331,6 +1334,9 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
+                if lazy.is_settled() {
+                    lazy.release_pass1_buffers();
+                }
                 self.lazy_red_share = Some(lazy);
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
@@ -1342,6 +1348,9 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
+                if extra.is_settled() {
+                    extra.release_pass1_buffers();
+                }
                 self.lazy_red_share_extra = Some(extra);
             }
         }
@@ -3613,6 +3622,15 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
         });
     }
 
+    if let Some(run) = job.run.as_mut() {
+        run.analyzer.trim_replay_spares(2);
+        run.analyzer.pattern_staging.trim_cold();
+        run.analyzer.map_pool.trim(2);
+    }
+    if let Some(phase) = job.phase.as_mut() {
+        phase.scratch.trim_cold();
+    }
+
     WindowOut {
         phase: job.phase,
         run: job.run,
@@ -3744,7 +3762,11 @@ impl Analyzer {
         reason = "poll, eviction guard, and snapshot dispatch share window range computations"
     )]
     pub(super) fn step_async_window(&mut self, window: Option<&super::parallel::ReplayWindow>) {
-        if !self.use_async_window() || self.ledger.is_none() || !self.pattern_bounds_resolved() {
+        if !self.use_async_window()
+            || self.ledger.is_none()
+            || !self.pattern_bounds_resolved()
+            || frame_pixels(self.frame) > 500_000
+        {
             return;
         }
         let active_window = window.filter(|w| w.budget > 0 && !w.pictures.is_empty());
@@ -3925,7 +3947,26 @@ impl Analyzer {
             return;
         }
 
-        let mut eviction_guard_oldest = oldest.saturating_add((buffered * 7 / 8).max(64));
+        let (slice_oldest, slice_last) = if !needs_roll && let Some(s) = &stretch0 {
+            let first = s.from.saturating_sub(1).max(1);
+            let start = ledger.run.as_ref().map_or(first, |r| r.expected);
+            let lo = first.min(start).saturating_sub(16).max(oldest);
+            let hi = s.snap_last.min(frames).max(lo);
+            (lo, hi)
+        } else {
+            (oldest, frames)
+        };
+        let slice_start = (slice_oldest - oldest) as usize;
+        let slice_end = ((slice_last - oldest) as usize + 1).min(w.pictures.len());
+        let snap_pictures: Vec<Arc<Frame>> = w
+            .pictures
+            .iter()
+            .skip(slice_start)
+            .take(slice_end.saturating_sub(slice_start))
+            .map(Arc::clone)
+            .collect();
+
+        let mut eviction_guard_oldest = slice_oldest.saturating_add(64);
         if let Some(s) = &stretch0
             && !s.was_closed
         {
@@ -3973,8 +4014,8 @@ impl Analyzer {
                 .iter()
                 .map(|p| Arc::clone(&p.photometer))
                 .collect(),
-            pictures: w.pictures.iter().map(Arc::clone).collect(),
-            snap_oldest: oldest,
+            pictures: snap_pictures,
+            snap_oldest: slice_oldest,
             near_eviction: needs_roll,
             roll_from,
             roll_trial_cap,
@@ -5826,12 +5867,16 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share = Some(lazy);
                 if !ok {
+                    self.lazy_red_share = Some(lazy);
                     self.unresolved = true;
                     self.ledger = Some(ledger);
                     return true;
                 }
+                if lazy.is_settled() {
+                    lazy.release_pass1_buffers();
+                }
+                self.lazy_red_share = Some(lazy);
             }
             if let Some(mut extra) = self.lazy_red_share_extra.take() {
                 let ok = extra.resolve_with_reader(
@@ -5843,12 +5888,16 @@ impl Analyzer {
                     self.gate,
                     &self.bands,
                 );
-                self.lazy_red_share_extra = Some(extra);
                 if !ok {
+                    self.lazy_red_share_extra = Some(extra);
                     self.unresolved = true;
                     self.ledger = Some(ledger);
                     return true;
                 }
+                if extra.is_settled() {
+                    extra.release_pass1_buffers();
+                }
+                self.lazy_red_share_extra = Some(extra);
             }
         }
         if ledger.stretches.is_empty() {
@@ -5865,7 +5914,7 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = total_threads;
+        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
@@ -6145,7 +6194,7 @@ impl Analyzer {
                 .and_then(|offset| backlog.get(usize::try_from(offset).ok()?))
                 .is_some_and(|entry| entry.number == number && entry.bounds.is_none())
         };
-        let pretrial_cap: usize = if frame_px <= 2_100_000 { 128 } else { 32 };
+        let pretrial_cap: usize = if frame_px <= 2_100_000 { 32 } else { 16 };
         let record_presence = |local_presence: &mut BTreeMap<u32, u16>,
                                results: Vec<(u32, usize, bool)>| {
             for (k, i, found) in results {
@@ -6912,6 +6961,11 @@ impl Analyzer {
                     }
                     fresh.pattern_staging = pattern_staging;
                     fresh.map_pool = map_pool;
+                    for stage in &mut fresh.patterns {
+                        if let Some(det) = stage.detector.as_mut() {
+                            det.set_bound_map_pool(Arc::clone(&fresh.map_pool));
+                        }
+                    }
                 }
                 if trial.is_some()
                     && first > plan.from
@@ -6993,17 +7047,7 @@ impl Analyzer {
                     }
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
-                    if frame_px <= 2_100_000 {
-                        if worker_count > 1 {
-                            threads.clamp(4, 12)
-                        } else if threads >= 16 {
-                            16
-                        } else {
-                            threads.clamp(4, 12)
-                        }
-                    } else {
-                        threads.clamp(4, 8)
-                    }
+                    threads.clamp(4, 6)
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
@@ -8151,8 +8195,9 @@ impl Analyzer {
                             .map(crate::pattern::PatternDetector::take_replay_scratch)
                     })
                     .collect();
-                let pattern_staging = core::mem::take(&mut fresh.pattern_staging);
-                let map_pool = core::mem::take(&mut fresh.map_pool);
+                let mut pattern_staging = core::mem::take(&mut fresh.pattern_staging);
+                pattern_staging.trim_cold();
+                let map_pool = Arc::clone(&fresh.map_pool);
                 drop(fresh);
                 reuse.recycled = Some(RecycledReplayScratch {
                     scratches,
