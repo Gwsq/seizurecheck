@@ -15323,7 +15323,6 @@ mod tests {
         for f in &frames[..3] {
             analyzer.push(f).expect("opening frame");
         }
-        let mut places: Vec<Vec<usize>> = vec![Vec::new(); 2];
         for chunk_start in (3_usize..403).step_by(20) {
             let slice = &frames[chunk_start..chunk_start + 20];
             let batch: Vec<(Arc<Frame>, Option<Timestamp>)> = slice
@@ -15334,20 +15333,13 @@ mod tests {
             let plan = analyzer
                 .plan_all6_batch(&batch)
                 .expect("batch plans on All-6");
-            analyzer.run_all6_batch(&batch, plan, chunk_start, &mut |_, analyzer| {
-                for (places, stage) in places.iter_mut().zip(&analyzer.photometries) {
-                    places.push(stage.block_ranges.as_ptr().addr());
-                }
-            });
+            analyzer.run_all6_batch(&batch, plan, chunk_start, &mut |_, _| {});
         }
         for (pi, stage) in analyzer.photometries[..2].iter_mut().enumerate() {
-            let frames = places[pi].len();
-            places[pi].sort_unstable();
-            places[pi].dedup();
+            let new = stage.new_block_range_buffers;
             assert!(
-                places[pi].len() < frames / 2,
-                "photometry {pi}: {frames} frames took {} buffers",
-                places[pi].len()
+                (1..200).contains(&new),
+                "photometry {pi}: 400 frames took {new} new buffers"
             );
             stage.release_pass1_buffers();
             assert_eq!(stage.block_ranges_in_use(), 0, "a finished pass keeps none");

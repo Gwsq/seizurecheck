@@ -185,7 +185,7 @@ impl Levels {
 }
 
 /// A rectangle of cells, its last column and row included.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cells {
     left: usize,
     top: usize,
@@ -616,6 +616,11 @@ mod tests {
                 assert_eq!(area.highest, plain.highest, "frame {number}");
                 assert_eq!(area.turns, plain.turns, "frame {number}");
                 assert_eq!(area.lit, plain.lit, "frame {number}");
+                assert_eq!(area.oldest, plain.oldest, "frame {number}");
+                assert_eq!(area.can_rise, plain.can_rise, "frame {number}");
+                assert_eq!(area.can_fall, plain.can_fall, "frame {number}");
+                assert_eq!(area.turned_up, plain.turned_up, "frame {number}");
+                assert_eq!(area.turned_down, plain.turned_down, "frame {number}");
             }
             assert!(
                 area.turns.iter().any(|&number| number > 0),

@@ -2429,9 +2429,10 @@ sampled every millisecond on 2026-12-27 on 8 reserved processors, one run of eac
 The last seconds of each passage, where frames are checked one at a time, are left out. The build after also
 held three changes to other parts, which don't touch this file.
 
-Following the luminance of each sample from frame to frame got cheaper too. Most samples change by less
-than the least change that counts, in either direction. One comparison now finds these before the closer
-look at a sample. The times stand under [the small buffers](#planes-and-small-buffers-that-are-used-again).
+Following the luminance of the samples got cheaper too. Groups of 32 samples in which none can turn were
+already skipped. In the other groups one comparison now finds the samples that changed too little since their
+last turn, before the closer look at a sample. The times stand under
+[the small buffers](#planes-and-small-buffers-that-are-used-again).
 
 ### The relaxed tier under all six
 
@@ -2589,25 +2590,30 @@ under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed
 
 The buffers for the least and the most luminance of each block of 16 by 16 pixels were meant to be used
 again as well, but nearly every frame took new ones. The pattern check still read a buffer when it was
-handed back, because it looks back over the last 32 frames. The buffers now wait in a queue until the last
-reader is done.
+handed back, because it looks back over the last 32 frames. The buffers now wait until their last reader is
+done, and a new frame takes the first free one.
 
-This work runs on one thread, in the parts of a batch where nothing else runs beside it. In the same place
-the analysis compared the saturated red of two photometric models anew for every batch, and now does it once
-a check. Together with [the cheaper look at a sample](#flashes-that-move), this was measured on 2026-12-27 on
-hosted Linux runners with `--threads 4` and all six rule sets: twelve public clips with 2,176 frames in all,
-four runs of each program in turn. The figures add up the twelve clips for one run:
+Taking and handing back these buffers runs on one thread, and so does the step that enters the results of a
+batch frame by frame, which holds [the cheaper look at a sample](#flashes-that-move). Nothing else runs beside
+them. Both were timed on 2026-12-27 in programs of 4dd7f5df and f433fd8c with clocks added, with all six rule
+sets and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in these
+figures. Twelve public clips with 2,176 frames in all ran on four hosted Linux runners, each clip four times
+with each program in the order before, after, after, before. The figures are the mean time for all twelve:
 
-| | Before | After |
+| Step | Before | After |
 | --- | ---: | ---: |
-| Taking the measured batch over, with the look at the samples | 425.6 ms | 399.7 ms |
-| Getting the buffers of a batch | 44.5 ms | 22.1 ms |
+| Entering the results, with the look at the samples | 425.6 ms | 399.7 ms |
+| Taking the buffers | 44.5 ms | 22.1 ms |
 
 Each frame needs two buffers. Of 4,352, the check took 4,254 new ones before and 1,630 after. The start of a
 clip always needs new ones, and most of these clips are short. The parallel work took 0.4% longer and
 preparing the frames 3.7%, between 8% less and 21% more on the four runners, so neither shows a clear
-difference. Reading the next frames waits for the decoder, so its time says nothing here. The time of a
-whole check was not measured. The most memory of a check stayed the same.
+difference.
+
+The analysis also compared the saturated red of two photometric models anew for every batch, and now does it
+once a check. That belongs to the planning of a batch, which was only timed together with the wait for the
+decoder, so its gain is not known. The time of a whole check was not measured either. The most memory of a
+check stayed the same.
 
 ### Fine patterns under WCAG at other sizes than 1080p
 
