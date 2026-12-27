@@ -15,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "lint", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
-          - {issue: head, what: "core-pattern", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
-          - {issue: head, what: "core-rest", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
-          - {issue: head, what: "par,tears-of-steel-bridge-daylight.mov", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
-          - {issue: head, what: "par,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
-          - {issue: head, what: "program-pairstripes", ref: 4041d4f8b397d98bf0ebcf3686c5613ee87fcfb3}
+          - {issue: plain1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: plain2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: none1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: none2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: calls1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: calls2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -44,7 +44,7 @@ jobs:
           cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           case "${{ matrix.issue }}" in cachegrind*) echo "--tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null" > target/zz/tool;; none*) echo "--tool=none" > target/zz/tool;; esac
-          case "$WHAT" in program-pair*|again,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; par,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
+          case "$WHAT" in refused,*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; M="${{ matrix.issue }}"; echo "${M%%[0-9]*}" > target/zz/mode;; program-pair*|again,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; par,*) git archive b083ce050fd9e0011891240fb536f9e5365c5b90 | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
