@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..cd637b5b2 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -6889,7 +6889,7 @@ fn share_pair_todo_dark_wake_soa(
+             } else {
+                 hot_blk[offset].phase = PHASE_BEFORE_NOT_RED;
+                 let q_base = if r == g && g == bl {
+-                    stored_grey(steps)
++                    stored_grey(None)
+                 } else {
+                     let s_r = u64::from(table[usize::from(r)]);
+                     let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);

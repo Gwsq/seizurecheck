@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/code_share.rs b/crates/seizurecheck-core/src/flash/code_share.rs
+index ab38f2dce..3d2f83bf3 100644
+--- a/crates/seizurecheck-core/src/flash/code_share.rs
++++ b/crates/seizurecheck-core/src/flash/code_share.rs
+@@ -16,7 +16,7 @@ use crate::photometry::CodeSteps;
+ /// Bits after the point of a stored step.
+ const STEP_BITS: u32 = 13;
+ /// `(m, n)` of the chords `(m * larger + n * smaller) / 128` over the norm of green and blue.
+-const CHORDS: [(u16, u16); 3] = [(128, 11), (119, 41), (99, 72)];
++const CHORDS: [(u16, u16); 3] = [(128, 11), (119, 36), (99, 72)];
+ /// Bits after the point of a red code when it is compared.
+ const COMPARED_BITS: u32 = 5;
+ /// What the compared red must be above the bound, in 1/32 of a code. Without it, rounding in the

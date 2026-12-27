@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..98a015bc3 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -4064,7 +4064,7 @@ fn share_pair_slow_one(
+         }
+         if band.hot[i] != first {
+             let q_base = if current[0] == current[1] && current[1] == current[2] {
+-                stored_grey(steps)
++                stored_grey(None)
+             } else {
+                 stored_ratio(s_r, s_o, steps)
+             };

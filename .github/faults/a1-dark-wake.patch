@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..5686f1849 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -6893,7 +6893,7 @@ fn share_pair_todo_dark_wake_soa(
+                 } else {
+                     let s_r = u64::from(table[usize::from(r)]);
+                     let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);
+-                    stored_ratio(s_r, s_o, steps)
++                    stored_ratio(s_r, s_o, None)
+                 };
+                 if q_base < SHARE_EXTREME_UV_BIT {
+                     q_base | SHARE_WAS_TURNING_BIT

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..266e28cad 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -4846,7 +4846,7 @@ fn compute_clamped_red_tables(
+                 }
+                 // A step below the step of `lo + 1` belongs to a ratio below `lo + 1`.
+                 q_far_excl[r] = match photometer.code_steps() {
+-                    Some(steps) if lo + 1 < SHARE_EXTREME_UV_BIT => steps.of(lo + 1),
++                    Some(steps) if lo + 1 < SHARE_EXTREME_UV_BIT => steps.of(lo + 1).saturating_add(600),
+                     _ => lo + 1,
+                 };
+             }

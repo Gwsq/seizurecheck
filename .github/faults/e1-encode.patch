@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..9c3af3ffa 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -3037,7 +3037,7 @@ fn encode_min_ratio(
+             let tr = u64::from(table[usize::from(h.turning[0])]);
+             let to = u64::from(table[usize::from(h.turning[1])])
+                 + u64::from(table[usize::from(h.turning[2])]);
+-            stored_ratio(tr, to, steps)
++            stored_ratio(tr, to, None)
+         };
+         return if q < SHARE_EXTREME_UV_BIT && seen == h.turning {
+             q | SHARE_WAS_TURNING_BIT

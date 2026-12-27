@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..38da8eaa0 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -3032,7 +3032,7 @@ fn encode_min_ratio(
+     }
+     if base_phase == PHASE_BEFORE_NOT_RED {
+         let q = if h.turning[0] == h.turning[1] && h.turning[1] == h.turning[2] {
+-            stored_grey(steps)
++            stored_grey(None)
+         } else {
+             let tr = u64::from(table[usize::from(h.turning[0])]);
+             let to = u64::from(table[usize::from(h.turning[1])])
