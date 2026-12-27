@@ -162,7 +162,7 @@ pub fn compare_against_ref(
         for (from, to) in [(&base, "prof-base"), (&head, "prof-head")] {
             fs::copy(from, kept.join(to)).map_err(|error| format!("cannot keep it: {error}"))?;
         }
-        compare(&base, &head, clip)
+        Err(format!("kept both, no comparison of {}", clip.display()))
     })
 }
 
