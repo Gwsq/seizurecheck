@@ -6432,7 +6432,9 @@ mod tests {
                     };
                     let bar = match across / 32 {
                         0 if along < 92 => along / 4,
-                        1 if across >= 48 && along < 16 => return [90, 99][usize::from(pts % 2 == 0)],
+                        1 if across >= 48 && along < 16 => {
+                            return [90, 99][usize::from(pts % 2 == 0)];
+                        }
                         1 => uneven(along),
                         2 if along < 92 && pts >= first => along / 4,
                         _ => return 90,
