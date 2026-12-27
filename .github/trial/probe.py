@@ -32,6 +32,9 @@ pub(super) fn probe(at: usize, since: std::time::Instant) {
 /// photometric model.
 ''', 1),
     ('        vec![(u32::MAX, 0_u32); len]\n    }\n', '        count(6, 1);\n        vec![(u32::MAX, 0_u32); len]\n    }\n', 1),
-    ('-> Vec<(u32, u32)> {\n        while let Some(buf) = self.block_range_spares.pop() {\n', '-> Vec<(u32, u32)> {\n        count(5, 1);\n        while let Some(buf) = self.block_range_spares.pop() {\n', 1),
-    ('ranges: Arc<Vec<(u32, u32)>>) {\n', 'ranges: Arc<Vec<(u32, u32)>>) {\n        if ranges.is_empty() { count(7, 1); } else if self.block_range_spares.len() >= 48 { count(8, 1); } else if Arc::strong_count(&ranges) > 1 { count(9, 1); } else { count(10, 1); }\n', 1),
+    ('pub(super) fn take_block_range_buffer(&mut self, len: usize) -> Vec<(u32, u32)> {\n', 'pub(super) fn take_block_range_buffer(&mut self, len: usize) -> Vec<(u32, u32)> {\n        count(5, 1);\n', 1),
+])
+edit(C + 'analysis/batch_all6.rs', [
+    ('    let mut block_outs: [Vec<Vec<(u32, u32)>>; 2] = [\n', '    let t = std::time::Instant::now();\n    let mut block_outs: [Vec<Vec<(u32, u32)>>; 2] = [\n', 1),
+    ('            .map(|_| photometries[1].take_block_range_buffer(block_len))\n            .collect(),\n    ];\n', '            .map(|_| photometries[1].take_block_range_buffer(block_len))\n            .collect(),\n    ];\n    super::stages::probe(7, t);\n', 1),
 ])

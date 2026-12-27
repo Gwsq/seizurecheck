@@ -2,13 +2,13 @@
 name: Serial work trial
 on:
   push:
-    branches: ['tmp/900-serial']
+    branches: ['tmp/900-serial-2']
 permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  NEW: d78db83a9d9d804b16f3a5f11b544cc5e2f23685
+  NEW: f433fd8ced294fb0012dda789d8d3a51cb8102d8
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -20,8 +20,8 @@ jobs:
           - { name: clippy, run: "cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && exit $f" }
           - { name: tests moving, run: "cargo test --locked -p seizurecheck-core --lib -- flash::moving photometry" }
           - { name: tests batch, run: "cargo test --locked -p seizurecheck-core --lib -- analysis::batch analysis::parallel analysis::stages" }
-          - { name: fault over the least change, run: "sed -i 's/if rise.max(fall) >= least_change {/if rise.max(fall) > least_change {/' crates/seizurecheck-core/src/flash/moving.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- flash::moving" }
-          - { name: fault falls left out, run: "sed -i 's/if rise.max(fall) >= least_change {/if rise >= least_change {/' crates/seizurecheck-core/src/flash/moving.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- flash::moving" }
+          - { name: fault buffers never come back, run: "sed -i 's/self.block_ranges_in_use.push_back(ranges);/drop(ranges);/' crates/seizurecheck-core/src/analysis/stages.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- block_range all6_p1" }
+          - { name: fault rows not reset, run: "sed -i 's/row.fill((u32::MAX, 0_u32));/let _ = row;/' crates/seizurecheck-core/src/analysis/batch_all6.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- analysis::batch" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
