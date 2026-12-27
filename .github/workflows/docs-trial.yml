@@ -1,0 +1,22 @@
+# Experiment: the checks of one commit. Never merged.
+name: Commit checks
+on:
+  push:
+    branches: [tmp/900-fl1-docs]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          bad=0; r() { "$@"; e=$?; echo "RESULT $* $e"; [ $e = 0 ] || bad=1; }; set +e
+          r cargo fmt --all --check
+          r cargo xtask check-wording
+          r cargo xtask check-adr
+          r cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
+          r cargo test --locked -p seizurecheck-core --lib photometry
+          exit $bad
