@@ -1550,7 +1550,8 @@ mod tests {
                     // Some frames are left out, so that a tally goes on over a gap. For one window
                     // the gap is longer than the ring, and the tally has to begin again. The others
                     // go on while blocks go back to the parent.
-                    if index % 11 == 4 || longest == 9 && (60..130).contains(&index) {
+                    let long_gap = 60..130;
+                    if index % 11 == 4 || longest == 25 && long_gap.contains(&index) {
                         continue;
                     }
                     let [of_itself, of_both] = &mut tallies;
@@ -1558,6 +1559,13 @@ mod tests {
                     of_both.advance(twin, shared, now, from, None, 7, &bands);
                     check(of_itself, &of_parent[..=index], "of itself");
                     check(of_both, &of_twin[..=index], "of both");
+                    // The tallies hold counts on both sides of the long gap. Frame 59 is left out
+                    // anyway.
+                    if longest == 25 && [58, 130].contains(&index) {
+                        for tally in [&*of_itself, &*of_both] {
+                            assert!(tally.bands[0].taken.is_some(), "frame {index}");
+                        }
+                    }
                 }
                 done = batch.end;
             }
