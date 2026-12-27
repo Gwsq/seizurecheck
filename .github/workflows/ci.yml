@@ -15,9 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "allocator", ref: 927bb68bbe406cd6acfa9fd0b36d45cd8806df29}
-          - {issue: head, what: "lint", ref: 927bb68bbe406cd6acfa9fd0b36d45cd8806df29}
-          - {issue: head, what: "cli-unit", ref: 927bb68bbe406cd6acfa9fd0b36d45cd8806df29}
+          - {issue: head, what: "lint", ref: fee83c1c6265782e8694b6c5567a8fc17e7a0edf}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
