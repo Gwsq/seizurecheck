@@ -38,7 +38,9 @@ that addition left out of the digested text.
 [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
 the reason.
 
-A new lookup table gets its digest in that test file in the same change. Compute the digest
+A new lookup table gets its digest in that test file in the same change. A table that only the crate
+itself can read gets it in a unit test, as `the_steps_have_their_pinned_digest` in
+`crates/seizurecheck-core/src/flash/code_share.rs` does. Compute the digest
 outside the code base, from the table's formula in decimal arithmetic of at least 50 digits, so
 that the pinned value does not come from the code it checks.
 
