@@ -10032,11 +10032,6 @@ fn prepare_fused_snaps_band_plan<'a>(
     }
     for (j_idx, bjob) in bounds_jobs.iter().enumerate() {
         bounds_by_frame[bjob.f].push(j_idx);
-        let fbit = 1_u32 << (bjob.f & 31);
-        ci_frame_mask[bjob.ci] |= fbit;
-        if let Some(pi) = bjob.parent_ci {
-            ci_frame_mask[pi] |= fbit;
-        }
         let c_st = &*p1_countings[ctx.ci_to_p1[bjob.ci].expect("bounds counting in p1_countings")];
         let p_st = bjob
             .parent_ci
@@ -10051,6 +10046,8 @@ fn prepare_fused_snaps_band_plan<'a>(
             }
         }
     }
+    // Bounds alone start no walker: they need the few blocks at the edge of the area, each counted
+    // back by itself, and a walker steps every block of the band.
     let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
     FusedSnapsBandPlan {
         ctx,
