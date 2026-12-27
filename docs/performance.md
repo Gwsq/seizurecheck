@@ -3447,6 +3447,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     surviving/striped windows, and inlining bloats `probe_and_collect_*` past L1I (`14.7 -> 23.3 KiB`).
   * *Revisit criteria:* Keep the compact single-pass inline right-to-left Boyer-Moore prober intact;
     never add eager pre-bucket sweeps or two-pass window helpers.
+  * *Since then:* Comparing many brackets at once in vectors made the search along a line faster in a
+    timing program, see "Comparing the brackets of up to 64 edges at once" below.
 
 * **Fewer or earlier reads while looking for the exact place of an edge.**
   * *Counted and timed, not built:* The search checks whether two neighbouring periods fit, and for that
@@ -3485,21 +3487,39 @@ future work does not repeat dead ends unless the listed assumptions change.
 * **Comparing the brackets of up to 64 edges at once before a line is searched.**
   * *Tried:* The places that an edge can still have, its bracket, are known without a lookup in the
     picture. Before the probes of a line, vectors compared the brackets of its next 16, 32, 48 or 64
-    edges, and the search went only to places where no bracket breaks a step. The runs it finds stay the
-    same. The nine variants in "Eager/two-pass window bracket pre-filters" above looked at one bracket
-    after the other instead.
-  * *Measured outcome:* On ten one-minute passages of a feature film in HD with all six rule sets. In a
-    timing program that ran both ways in turn on blocks of 64 lines, the search along a line took 90.0%
-    of its time (84.4% to 94.3% by passage), about 18 of 181 core-seconds, and lookups per edge fell from
-    0.288 to 0.218. The drawing of the map stayed the same. The whole program showed no gain: over 20
-    pairs with two runs of each program, 16 threads on 16 reserved processors, the processor time changed
-    by +0.03% and the elapsed time by +0.06%, with standard errors of 0.53% and 0.66%. The reports were
-    the same in all 80 runs.
-  * *Outcome:* Not taken, because the whole program had to show at least 70 core-seconds less on the
-    film, about 0.4%. The spread of these runs is too wide to rule out a gain of that size.
-  * *Root cause:* Not known. The time of each function in the whole program was not sampled.
-  * *Revisit criteria:* A quieter measurement of the whole program, or samples by function that show the
-    gain. The code with its tests is on the branch `perf/filter-windows-by-brackets`, commit 2d472c232.
+    edges, and the search went only to places where no bracket breaks a step. The runs of stripes it
+    finds stay the same. The nine variants in "Eager/two-pass window bracket pre-filters" above are
+    earlier attempts at the same aim.
+  * *Measured in a timing program:* It drew the way of searching at random for each block of 64 lines, on
+    ten one-minute passages of a feature film in HD with all six rule sets. The search along a line took
+    90.0% of the time it takes today (84.4% to 94.3% by passage). That is about 18 of 181 core-seconds,
+    or 1.0% of the whole program. Lookups per edge fell from 0.288 to 0.218. The drawing of the map took
+    the same time.
+  * *Measured in the whole program:* The passages gave no clear answer, in 20 blocks of base, new, new,
+    base with 16 threads on 16 reserved processors. The median block took 0.72% less processor time and
+    0.47% less elapsed time. The mean changed by +0.03% and +0.06%, with standard errors of 0.53% and
+    0.66%, because three blocks took 2.6% to 6.4% more processor time. Five public clips ran on hosted
+    machines with 4 threads and a 12 GB allowance, 17 pairs each:
+
+    | Clip | Processor time, mean | Standard error |
+    | --- | ---: | ---: |
+    | `tears-of-steel-credits-crawl` | -3.04% | 0.11% |
+    | `big-buck-bunny-fast-cuts` | -1.31% | 0.21% |
+    | `big-buck-bunny-fade-to-black` | -0.28% | 0.08% |
+    | `tears-of-steel-street-pan` | -0.16% | 0.08% |
+    | `sintel-cave-dark` | +0.16% | 0.11% |
+
+    The reports of both programs were the same on all of these clips and passages.
+  * *Outcome:* Not taken for now, because the whole program had to show at least 70 core-seconds less on
+    the film, about 0.4%, and the passages don't show that reliably. They don't rule it out either, nor
+    the 1.0% of the timing program.
+  * *Root cause:* Not known why the passages vary more than the clips. The time of each function in the
+    whole program was not sampled. The timing program named the processor's instructions directly, and
+    the code on the branch uses the crate `wide`.
+  * *Revisit criteria:* A measurement of the whole program on the film's passages with a standard error
+    of at most 0.15%, or samples by function that show the gain. The code with its tests is on the
+    branch `perf/filter-windows-by-brackets`, commit 2d472c232. It was measured against its parent
+    9c2cf4e74.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
