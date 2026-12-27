@@ -14001,14 +14001,15 @@ mod tests {
     }
 
     /// 24 frames of tiles that flash by different amounts, in luminance or red. Some skip a change.
-    /// The tiles lean, so that the rows of an area end at different columns.
+    /// The tiles at the top lean, so that the rows of an area end at different columns there.
     fn tiles_that_flash_differently(width: usize, height: usize) -> (FrameFormat, Vec<Frame>) {
         let format = test_format(width, height);
         let time_base = TimeBase::new(1, 24).expect("24fps");
         let frames = (0..24_i64)
             .map(|pts| {
                 make_ycbcr_frame(format, pts, time_base, |row, col| {
-                    let tile = (row / 24) * 31 + ((col + row % 8) / 40) * 5;
+                    let lean = if row < BAND_ROWS { row % 8 } else { 0 };
+                    let tile = (row / 24) * 31 + ((col + lean) / 40) * 5;
                     let bright = pts % 2 == 0;
                     match (pts, tile % 7) {
                         // Weak changes that turn strong late in the batch, after the tile is
