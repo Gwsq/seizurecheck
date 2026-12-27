@@ -22,7 +22,9 @@ use seizurecheck::EXIT_UNFINISHED;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    guarded(|| command::main(&arguments))
+    let code = guarded(|| command::main(&arguments));
+    seizurecheck_core::dbg_count::dump();
+    code
 }
 
 /// Runs `command` and gives its exit code. A panic is a mistake in seizurecheck, and it ends the
