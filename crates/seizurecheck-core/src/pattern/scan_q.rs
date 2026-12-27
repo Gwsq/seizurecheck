@@ -25,11 +25,14 @@
 //!   and `2*u(s) + 2 <= S` proves `2*s < before+after`; any `2*u(s) in {S, S+1}` tie or candidate
 //!   run returns `ProbeQ::NeedExact` to run exact `u32` refinement on that single line.
 
+mod open_windows;
+
 use std::borrow::Borrow;
 use std::iter;
 use std::ops::{BitXor, Range, RangeInclusive};
 use std::sync::Arc;
 
+use self::open_windows::OpenWindows;
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::scan::{ChainLimits, Direction, SHORTEST_PERIOD_STEPS, within};
 use super::scan_fast::{FastEdge, FastLaneLimits};
@@ -2976,7 +2979,17 @@ fn probe_runs_q(
     let mut ok_bits: u32 = 0;
     let mut w = 3_usize;
     let mut emitted_through = 0_usize;
+    let mut open = OpenWindows::new();
     while w + w_len - 1 <= m {
+        // A window of one step has nothing to pass over: that step looks at its brackets itself.
+        if w_len > 1 {
+            let Some(next) = open.next(edges, w, m + 1 - w_len, w_len, longest) else {
+                break;
+            };
+            let passed = next - w;
+            ok_bits = if passed < 32 { ok_bits >> passed } else { 0 };
+            w = next;
+        }
         let end_w = w + w_len - 1;
         if let Some(next) = window_failing_q(
             edges,
@@ -8008,6 +8021,125 @@ mod tests {
                 "{label}: PreScanned variant mismatch:\n  quantized = {a:?}\n  exact     = {b:?}"
             ),
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        reason = "one random line after the other, of small numbers"
+    )]
+    fn the_window_search_finds_the_runs_of_a_line_with_every_edge_refined() {
+        let mut rng = 0x57E9_0F7A_11E5_0001_u64;
+        let mut next = move |below: usize| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((rng >> 33) as usize) % below
+        };
+        let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let dark = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let of_the_band = ChainLimits::new(Direction::Rows, &band);
+        let (mut lines, mut found, mut out_of_band) = (0_usize, 0_usize, 0_usize);
+        for case in 0..6_000_usize {
+            let width = 64 + next(700);
+            let limits = if case.is_multiple_of(4) {
+                of_the_band
+            } else {
+                let longest = 8 + next(40);
+                ChainLimits {
+                    longest,
+                    coarsest: longest as u64 * of_the_band.step,
+                    ..of_the_band
+                }
+            };
+            // Stripes of a width that stays for a while, with single ones that are too wide, and
+            // ramps between them so that the search has edges to refine.
+            let mut plane = Vec::with_capacity(width + 128);
+            let mut stripe = 1 + next(12);
+            let mut bright = false;
+            while plane.len() < width {
+                match next(12) {
+                    0 => stripe = 1 + next(12),
+                    1 => stripe = 1 + next(limits.longest.min(100)),
+                    _ => {}
+                }
+                let wide = if next(9) == 0 {
+                    limits.longest.min(100)
+                } else {
+                    stripe
+                };
+                let level = if bright { 150 + next(40) } else { 5 + next(40) };
+                let level = (level as u32) << 16;
+                let ramp = next(4).min(wide - 1);
+                let from = plane.last().copied().unwrap_or(level);
+                for step in 1..=ramp {
+                    let part = step as u32;
+                    let whole = ramp as u32 + 1;
+                    plane.push(from / whole * (whole - part) + level / whole * part);
+                }
+                plane.extend(core::iter::repeat_n(level, wide - ramp + next(2)));
+                bright = !bright;
+            }
+            plane.truncate(width);
+            let mut plane_q = vec![0_i16; width];
+            quantize_row(&plane, &mut plane_q);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: Some(&plane_q),
+            };
+            let quantized = FastLaneLimitsQ::try_new(
+                FastLaneLimits::new(change, dark, u32::MAX),
+                width,
+                16,
+                true,
+            )
+            .unwrap();
+            let mut lane = HotLaneQ::default();
+            let ends =
+                scan_row_q::<false>(view, 0, width, None, quantized, &mut lane, &mut Vec::new());
+            if lane.ambig || lane.edges.len() < 2 {
+                continue;
+            }
+            lines += 1;
+            let mut refined = lane.edges.clone();
+            close_edges_q(&mut refined, width, (ends.0, ends.1));
+            finish_unrefined_q(&mut refined, view, 0, 1);
+            out_of_band += (2..refined.len())
+                .filter(|&at| period_q(&refined, at) > limits.longest)
+                .count();
+            for least in 2..=6_u8 {
+                let mut expected = Vec::new();
+                regular_runs_q(&refined, limits, |start, end, cut| {
+                    if let Some((pairs, fine)) =
+                        in_band_fine_q(&refined, start, end, cut, limits, band.finest)
+                        && pairs >= least
+                    {
+                        let fine = if fine { 0x8000 } else { 0 };
+                        expected
+                            .push((refined[start].at() as u16, refined[end].at() as u16 | fine));
+                    }
+                });
+                let mut runs = Vec::new();
+                probe_and_collect_strong_pixels_q(
+                    &mut lane.edges.clone(),
+                    view,
+                    0,
+                    1,
+                    width,
+                    (ends.0, ends.1),
+                    limits,
+                    least,
+                    band.finest,
+                    &mut runs,
+                );
+                assert_eq!(runs, expected, "case {case}, {least} pairs: {plane:?}");
+                found += runs.len();
+            }
+        }
+        assert!(
+            lines > 4_000 && found > 4_000 && out_of_band > 4_000,
+            "{lines} lines, {found} runs, {out_of_band} periods out of the band"
+        );
     }
 
     #[test]
