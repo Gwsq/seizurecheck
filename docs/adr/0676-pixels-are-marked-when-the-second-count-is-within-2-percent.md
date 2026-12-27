@@ -59,7 +59,9 @@ analysis measured, or of the frame's width and height for a rectangle:
 
 A red flash can have a third reading, from the second red test. Only the two largest are compared. That is enough,
 because the red flashes with marks are counted within 66 ms, so they depend on no frame older than the second count
-reads. Red turning points can be older, but they only find areas that change together, which get no marks.
+reads. Red turning points can be older, but in a red flash they only find areas that change together, which get no
+marks. Under NHK/JBA they can also deny a luminance flash the relaxed tier. That decides whether it fails, not which
+pixels are marked.
 
 **The outline.** It is the rectangle of the analysis, as on the still frames, so that all pictures of a failure show the
 same place. A marked pixel can lie a little outside it. In 5 of the 52 failures the two rectangles differed.
@@ -80,7 +82,9 @@ the same pixels, so the caption says that they may not be.
 * Bad, because a white pixel can be one that the check did not count, and the picture does not show which one.
 * Bad, because the comparison uses numbers and rectangles, not pixels. A part of the picture that was lost goes unseen
   when the second count marks as many other pixels inside the same rectangle, and under WCAG the window hides what
-  changed outside it. The rule of ADR 0511 had the same gap. The measurement below has the size of this.
+  changed outside it. On a stated screen WCAG has one reading for each field and distance. Only the two largest are
+  compared, so a part that only a smaller one finds can be lost unseen. The rule of ADR 0511 had the same gaps. The
+  measurement below has their size on a screen that is not stated.
 * Bad, because every failure keeps the area and rectangle of two readings.
 * Neutral, because a second count that finds no failure at that frame still gives no marks and no second number.
 
@@ -88,6 +92,7 @@ the same pixels, so the caption says that they may not be.
 
 * `a_second_count_is_close_up_to_2_percent`, `a_smaller_reading_may_grow_within_the_pixels_of_the_largest_one`,
   `a_smaller_reading_that_is_somewhere_else_is_not_close`,
+  `the_marked_pixels_are_compared_with_the_largest_reading_of_the_whole_frame`,
   `the_rectangle_of_a_reading_holds_its_pixels_less_2_percent` and
   `two_readings_of_nearly_the_same_size_may_change_places` in `crates/seizurecheck-core/src/analysis/marking.rs` test
   each part of the bound at its limit.
