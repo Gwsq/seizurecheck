@@ -4330,11 +4330,13 @@ fn run_all6_p1_parts(
                                     let rising = &mut turns.rising[t_blk0..t_blk1];
                                     let falling = &mut turns.falling[t_blk0..t_blk1];
                                     let mut pixels = 0;
+                                    // The words start at zero, and no pixel rises and falls at once.
                                     for (block, &strong) in strong.iter().enumerate() {
-                                        rising[block] = strong & r_tall[block];
-                                        falling[block] = strong & f_tall[block];
-                                        pixels += rising[block].count_ones()
-                                            + falling[block].count_ones();
+                                        if strong != 0 {
+                                            rising[block] = strong & r_tall[block];
+                                            falling[block] = strong & f_tall[block];
+                                            pixels += (rising[block] | falling[block]).count_ones();
+                                        }
                                     }
                                     fo.strong_turn_pixels += u64::from(pixels);
                                 }
@@ -4412,15 +4414,10 @@ fn run_all6_p1_parts(
                             if has_nz64 {
                                 for di in 0..7 {
                                     if det_any[di] {
-                                        let mut nz = 0_u64;
-                                        let r = &scratch.tr_rise[di][..t_blocks];
-                                        let fl = &scratch.tr_fall[di][..t_blocks];
-                                        for blk in 0..t_blocks {
-                                            if (r[blk] | fl[blk]) != 0 {
-                                                nz |= 1_u64 << blk;
-                                            }
-                                        }
-                                        det_nz_blocks[di] = nz;
+                                        det_nz_blocks[di] = blocks_with_turns(
+                                            &scratch.tr_rise[di][..t_blocks],
+                                            &scratch.tr_fall[di][..t_blocks],
+                                        );
                                     }
                                 }
                             }
@@ -12436,6 +12433,75 @@ fn split_ring_3<T>(
 }
 
 /// Merges one tile's per-16-pixel-column `(min, max)` luminance ranges into the band envelope.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn merge_block_ranges(src: &[(u32, u32)], dst: &mut [(u32, u32)]) {
+    use wide::i32x4;
+    // Turns the order of the highest values round, so that one signed minimum does for both.
+    let turn = i32x4::from([i32::MIN, i32::MAX, i32::MIN, i32::MAX]);
+    let load = |pair: &[(u32, u32); 2]| -> i32x4 {
+        let [a, b] = pair;
+        i32x4::from([a.0, a.1, b.0, b.1].map(u32::cast_signed)) ^ turn
+    };
+    let len = src.len().min(dst.len());
+    let (src, src_rest) = src[..len].as_chunks::<2>();
+    let (dst, dst_rest) = dst[..len].as_chunks_mut::<2>();
+    for (src, dst) in src.iter().zip(dst) {
+        let [a, b, c, d] = (load(src).min(load(dst)) ^ turn).to_array().map(i32::cast_unsigned);
+        *dst = [(a, b), (c, d)];
+    }
+    for (&(slo, shi), (dlo, dhi)) in src_rest.iter().zip(dst_rest) {
+        *dlo = (*dlo).min(slo);
+        *dhi = (*dhi).max(shi);
+    }
+}
+
+/// One bit for each of at most 64 blocks that has a turn.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn blocks_with_turns(rise: &[u64], fall: &[u64]) -> u64 {
+    use bytemuck::cast;
+    use wide::{i8x16, i16x8, i32x4, u64x2};
+    let (rise, rise_rest) = rise.as_chunks::<8>();
+    let (fall, fall_rest) = fall.as_chunks::<8>();
+    let mut blocks = 0_u64;
+    let mut place = 0;
+    for (rise, fall) in rise.iter().zip(fall) {
+        let empty = |at: usize| -> i32x4 {
+            let words = u64x2::from([rise[at], rise[at + 1]]) | u64x2::from([fall[at], fall[at + 1]]);
+            cast::<u64x2, i32x4>(words).simd_eq(i32x4::ZERO)
+        };
+        let low = i16x8::from_i32x8_saturate(cast([empty(0), empty(2)]));
+        let high = i16x8::from_i32x8_saturate(cast([empty(4), empty(6)]));
+        // Two bits for each block, both set where all 64 pixels are quiet.
+        let halves = !i8x16::from_i16x16_saturate(cast([low, high])).to_bitmask();
+        let mut some = u64::from((halves | halves >> 1) & 0x5555);
+        some = (some | some >> 1) & 0x3333;
+        some = (some | some >> 2) & 0x0F0F;
+        some = (some | some >> 4) & 0x00FF;
+        blocks |= some << place;
+        place += 8;
+    }
+    for (rise, fall) in rise_rest.iter().zip(fall_rest) {
+        blocks |= u64::from(rise | fall != 0) << place;
+        place += 1;
+    }
+    blocks
+}
+
+/// One bit for each of at most 64 blocks that has a turn.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+fn blocks_with_turns(rise: &[u64], fall: &[u64]) -> u64 {
+    let mut blocks = 0_u64;
+    for (place, (rise, fall)) in rise.iter().zip(fall).enumerate() {
+        blocks |= u64::from(rise | fall != 0) << place;
+    }
+    blocks
+}
+
+/// Merges one tile's per-16-pixel-column `(min, max)` luminance ranges into the band envelope.
+#[cfg(not(target_arch = "x86_64"))]
 #[inline]
 fn merge_block_ranges(src: &[(u32, u32)], dst: &mut [(u32, u32)]) {
     for (&(slo, shi), (dlo, dhi)) in src.iter().zip(dst.iter_mut()) {
