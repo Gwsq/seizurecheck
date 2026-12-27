@@ -4735,38 +4735,20 @@ fn run_all6_p1_parts(
                                                     } else {
                                                         None
                                                     };
-                                                    let need_ns_pn = if let Some(ts) = tier_slot {
-                                                        let tmeta = &tier_metas_ref[ts];
-                                                        if !det_any[tmeta.det_idx] {
-                                                            false
-                                                        } else if tmeta.det_idx == d_tall
-                                                            && turns_strong_limit == Some(tmeta.limit)
-                                                            && let All6TierBand::BitSliced(
-                                                                bs_band,
-                                                                _,
-                                                            ) = &job.tiers[ts]
-                                                        {
-                                                            scratch.strong_turns_dirty
-                                                                || bs_band
-                                                                    .has_run_strong_in(t_blk0, t_blk1)
-                                                        } else {
-                                                            true
-                                                        }
-                                                    } else {
-                                                        false
-                                                    };
-                                                    let out_ns_pn = if need_ns_pn {
-                                                        let ts = tier_slot
-                                                            .expect("need_ns_pn implies tier_slot");
-                                                        Some((
-                                                            &mut scratch.tier_ns_buf.0[ts]
-                                                                [..t_blocks],
-                                                            &mut scratch.tier_pn_buf.0[ts]
-                                                                [..t_blocks],
-                                                        ))
-                                                    } else {
-                                                        None
-                                                    };
+                                                    // The tier keeps every start, also those in tiles
+                                                    // without a strong change.
+                                                    let out_ns_pn = tier_slot
+                                                        .filter(|&ts| {
+                                                            det_any[tier_metas_ref[ts].det_idx]
+                                                        })
+                                                        .map(|ts| {
+                                                            (
+                                                                &mut scratch.tier_ns_buf.0[ts]
+                                                                    [..t_blocks],
+                                                                &mut scratch.tier_pn_buf.0[ts]
+                                                                    [..t_blocks],
+                                                            )
+                                                        });
                                                     let populated = parent_ring
                                                         .record_twin_pair_bits_into_with_ns_pn(
                                                             parent_rise,
@@ -5242,13 +5224,6 @@ fn run_all6_p1_parts(
                                 if tc.is_bitsliced() {
                                     let same_origin =
                                         tmeta.det_idx == d_tall && strong_bits_arg.is_some();
-                                    if same_origin
-                                        && !scratch.strong_turns_dirty
-                                        && let All6TierBand::BitSliced(bs_band, _) = &*t_slots
-                                        && !bs_band.has_run_strong_in(t_blk0, t_blk1)
-                                    {
-                                        continue;
-                                    }
                                     let p_bs_arg = tmeta.twin_parent_pos.map(|ppos| {
                                         let p_ring = tile_counts[ppos]
                                             .as_ref()
@@ -15611,9 +15586,9 @@ mod tests {
 
     #[test]
     fn wave228d_rank56_tier0_gate_and_changed_bounds_match_direct() {
-        // Differential parity test vs direct `Analyzer` exercising Wave 228d dead-work elimination:
+        // Differential parity test vs direct `Analyzer`:
         // 1. Phase A (pts 0..18): weak below-cutoff flashes (Y=16 <-> Y=140) with
-        //    `!strong_turns_dirty && !has_run_strong_in` (Tier-0 `WRITE_NS_PN = false` gate).
+        //    `!strong_turns_dirty && !has_run_strong_in`, where the tier only notes the starts.
         // 2. Phase B (pts 18..38): strong flashes setting `strong_turns_dirty` & `has_run_strong_in`,
         //    followed by weak transitions while `has_run_strong_in` is still true; bright >160 cd/m²
         //    oscillation and reconvergence.

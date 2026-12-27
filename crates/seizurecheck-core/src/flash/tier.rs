@@ -57,6 +57,60 @@ pub(crate) struct BitSlicedStrengthBlock {
     pub(crate) run_strong: u64,
 }
 
+/// Where the current runs of 64 pixels started, for those that started weak. A run that grows strong
+/// later needs its start, and the counter's ring would have to be searched back for it, frame by
+/// frame.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WeakStarts {
+    /// 6-bit `(start - epoch + 1)` per pixel, or `0` for a start that is not known: it lies before
+    /// `epoch`, or in a frame that was not taken in here.
+    off: [u64; 6],
+    /// The pixels whose run started after a pause.
+    after_pause: u64,
+    /// Each block has its own, so that a new epoch of the band costs nothing here.
+    epoch: FrameNumber,
+}
+
+impl WeakStarts {
+    /// The runs of `pixels` start at `now`, those in `paused` after a pause. `band_epoch` is that
+    /// of the band, at most 62 frames back.
+    #[inline]
+    fn start(&mut self, pixels: u64, paused: u64, now: FrameNumber, band_epoch: FrameNumber) {
+        if self.epoch == 0 {
+            self.epoch = band_epoch;
+        } else if now - self.epoch >= 63 {
+            self.off = self.counted_from(band_epoch);
+            self.epoch = band_epoch;
+        }
+        set_const_u6(&mut self.off, pixels, now - self.epoch + 1);
+        self.after_pause = (self.after_pause & !pixels) | (paused & pixels);
+    }
+
+    /// The starts counted from `epoch`, which is not before that of the block.
+    #[inline]
+    fn counted_from(&self, epoch: FrameNumber) -> [u64; 6] {
+        let mut off = self.off;
+        if self.epoch != 0 {
+            saturating_sub_const_u6(&mut off, epoch - self.epoch);
+        }
+        off
+    }
+}
+
+/// The largest of the numbers of the pixels in `mask`, which holds at least one.
+#[inline]
+fn largest_u6(planes: &[u64; 6], mut mask: u64) -> u32 {
+    let mut largest = 0;
+    for (bit, plane) in planes.iter().enumerate().rev() {
+        if plane & mask != 0 {
+            mask &= plane;
+            largest |= 1 << bit;
+        }
+    }
+    largest
+}
+
 /// Rare historical strong-run block overwrite log entry (pushed only when `need_undo` is true
 /// and a write overwrites an existing strong run or a weak continuation writes `run <= target`).
 #[derive(Clone, Copy, Debug)]
@@ -150,6 +204,7 @@ pub(crate) struct BitSlicedStrengthBand {
     /// 1 bit per 64-pixel block: set iff `blocks[blk].run_strong != 0`.
     /// Lets `SAME_ORIGIN_RUN` skip an entire tile in 1 branch when `!any_strong_turns`.
     pub(crate) run_strong_nz: Vec<u64>,
+    weak_starts: Vec<WeakStarts>,
 }
 
 impl BitSlicedStrengthBand {
@@ -160,6 +215,7 @@ impl BitSlicedStrengthBand {
             band_newest_strong: 0,
             undo: StrengthUndo::new(num_blocks),
             run_strong_nz: vec![0_u64; num_blocks.div_ceil(64)],
+            weak_starts: vec![WeakStarts::default(); num_blocks],
         }
     }
 
@@ -489,7 +545,27 @@ fn record_newly_strong_block<const HAS_UNDO: bool>(
     undo: &mut StrengthUndo,
     bs_counter: &BitSlicedBand,
     parent_counter: Option<(&BitSlicedBand, &[u64])>,
+    weak_starts: &WeakStarts,
 ) {
+    let starts = weak_starts.counted_from(ep);
+    let known = newly_strong & ge_u6(&starts, 1);
+    if known != 0 {
+        let differs = (0..6).fold(0, |differs, bit| differs | (sblk.off[bit] ^ starts[bit]));
+        let write = known & differs;
+        if write != 0 {
+            if HAS_UNDO && !undo_pushed {
+                undo.push(g_blk, now, ep, sblk);
+                undo_pushed = true;
+            }
+            set_masks_u6(&mut sblk.off, write, &starts);
+            sblk.after_pause = (sblk.after_pause & !write) | (weak_starts.after_pause & write);
+            *newest_strong = (*newest_strong).max(ep + largest_u6(&starts, write) - 1);
+        }
+    }
+    let newly_strong = newly_strong & !known;
+    if newly_strong == 0 {
+        return;
+    }
     let src = match parent_counter {
         Some((p, det)) if (det[g_blk >> 6] >> (g_blk & 63)) & 1 == 0 => p,
         _ => bs_counter,
@@ -647,6 +723,7 @@ impl RunStrengths {
                 band.band_newest_strong = 0;
                 band.undo.clear();
                 band.run_strong_nz.fill(0);
+                band.weak_starts.fill(WeakStarts::default());
                 for (blk_idx, sblk) in band.blocks.iter_mut().enumerate() {
                     let g_blk = blk_base + blk_idx;
                     sblk.off = [0; 6];
@@ -776,10 +853,19 @@ impl RunStrengths {
         parent_counter: Option<(&BitSlicedBand, &[u64])>,
     ) {
         let n_blocks = rise.len().min(fall.len());
-        if SAME_ORIGIN_RUN
+        let nothing_strong = SAME_ORIGIN_RUN
             && !any_strong_turns
-            && !bs_band.has_run_strong_in(t_blk0, t_blk0 + n_blocks)
-        {
+            && !bs_band.has_run_strong_in(t_blk0, t_blk0 + n_blocks);
+        let now_cm = bs_band.ensure_band_epoch(now, new_wf);
+        let ep = bs_band.band_epoch;
+        let weak_starts = &mut bs_band.weak_starts[t_blk0..t_blk0 + n_blocks];
+        if nothing_strong {
+            for (block, starts) in weak_starts.iter_mut().enumerate() {
+                // The words of the other blocks are left over from an earlier tile.
+                if (rise[block] | fall[block]) != 0 && new_start_words[block] != 0 {
+                    starts.start(new_start_words[block], paused_new_words[block], now, ep);
+                }
+            }
             return;
         }
         let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
@@ -790,8 +876,6 @@ impl RunStrengths {
         } else {
             change_u32
         };
-        let now_cm = bs_band.ensure_band_epoch(now, new_wf);
-        let ep = bs_band.band_epoch;
         let s_blocks = &mut bs_band.blocks[t_blk0..t_blk0 + n_blocks];
         let run_strong_nz = &mut bs_band.run_strong_nz;
         let mut newest_strong = bs_band.band_newest_strong;
@@ -834,6 +918,10 @@ impl RunStrengths {
                     let bw = g_blk >> 6;
                     let bbit = 1_u64 << (g_blk & 63);
                     let sbw = sb[block];
+                    let weak = ns_words[block] & !sbw;
+                    if weak != 0 {
+                        weak_starts[block].start(weak, pn_words[block], now, ep);
+                    }
                     if sbw == 0 {
                         if (run_strong_nz[bw] & bbit) != 0 {
                             let ns = ns_words[block];
@@ -899,6 +987,7 @@ impl RunStrengths {
                             undo,
                             bs_counter,
                             parent_counter,
+                            &weak_starts[block],
                         );
                     }
                 }
@@ -990,6 +1079,7 @@ impl RunStrengths {
                         }
                     }
                     if weak_new != 0 {
+                        weak_starts[block].start(weak_new, pn_words[block], now, ep);
                         copy_masked_u32_64(
                             &mut before_chunks[block],
                             &orig_chunks[block],
@@ -1019,6 +1109,7 @@ impl RunStrengths {
                             undo,
                             bs_counter,
                             parent_counter,
+                            &weak_starts[block],
                         );
                     }
                 }
@@ -2358,6 +2449,131 @@ mod tests {
                 assert_eq!(got, expected, "thresh={thresh} mask={mask:#x}");
             }
         }
+    }
+
+    /// The band that keeps the starts of weak runs against one that forgets them before each frame
+    /// and so searches the counter's ring for every run that grows strong.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one random loop over windows, batches, frames and blocks"
+    )]
+    fn a_run_that_grows_strong_has_the_start_a_search_of_the_ring_finds() {
+        const BLOCKS: usize = 5;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut searched = 0;
+        for round in 0..40 {
+            // Windows from 3 to 42 frames, and batches of up to 16.
+            let window = 3 + round % 42;
+            let mut counters = [(); 2].map(|()| BitSlicedBand::new(BLOCKS * 64));
+            let detached = [random() & 0b11111];
+            let mut kept = BitSlicedStrengthBand::new(BLOCKS);
+            let mut forgets = BitSlicedStrengthBand::new(BLOCKS);
+            let (mut now, mut before_from) = (1, 1);
+            while now < 400 {
+                let length = 1 + u32::try_from(random() % 16).expect("a batch");
+                let from = |frame: FrameNumber| frame.saturating_sub(window - 1).max(1);
+                let last = now + length - 1;
+                for counter in &mut counters {
+                    counter.begin_batch_frames(now, last, from(now));
+                }
+                for band in [&mut kept, &mut forgets] {
+                    band.begin_batch_frames(from(now), last);
+                }
+                for frame in now..=last {
+                    let mut words = [[0_u64; BLOCKS]; 5];
+                    for block in 0..BLOCKS {
+                        // Few transitions at some times, so that pixels pause.
+                        let busy = if frame / 50 % 3 == 2 {
+                            random() & random() & random() & random() & random()
+                        } else {
+                            random() & random()
+                        };
+                        // Most pixels go on in their direction, so runs get long.
+                        let counter = &mut counters[usize::from(detached[0] >> block & 1 == 0)];
+                        let falls = counter.core[block].last_dir ^ (random() & random() & random());
+                        let (rise, fall) = (busy & !falls, busy & falls);
+                        let (new, paused, _) = counter.record_block::<11>(
+                            block,
+                            rise,
+                            fall,
+                            frame,
+                            before_from,
+                            from(frame),
+                            &mut [0; 11],
+                        );
+                        words[0][block] = rise;
+                        words[1][block] = fall;
+                        // What is left over where nothing changed must not be read.
+                        words[2][block] = if busy == 0 { random() } else { new };
+                        words[3][block] = if busy == 0 { random() } else { paused };
+                        words[4][block] = busy & random() & random() & random();
+                    }
+                    if random() % 4 == 0 {
+                        words[4] = [0; BLOCKS];
+                    }
+                    before_from = from(frame);
+                    for counter in &mut counters {
+                        counter.cur_wf = from(frame);
+                        counter.last_now = frame;
+                    }
+                    let [child, parent] = &counters;
+                    let [rise, fall, new, paused, strong] = &words;
+                    let any_strong = strong.iter().any(|&word| word != 0);
+                    forgets.weak_starts.fill(WeakStarts::default());
+                    for band in [&mut kept, &mut forgets] {
+                        RunStrengths::record_tile_bs_simple::<true, true>(
+                            limit,
+                            band,
+                            &mut [],
+                            0,
+                            rise,
+                            fall,
+                            None,
+                            new,
+                            paused,
+                            Some(strong),
+                            any_strong,
+                            &[],
+                            &[],
+                            frame,
+                            from(frame),
+                            child,
+                            Some((parent, &detached)),
+                        );
+                    }
+                    // Nobody asks whether a run paused once its start has left the window, and the
+                    // counter forgets it then.
+                    let state = |band: &BitSlicedStrengthBand| {
+                        let first = from(frame).saturating_sub(band.band_epoch) + 1;
+                        let mut blocks = band.blocks.clone();
+                        for block in &mut blocks {
+                            block.after_pause &= ge_u6(&block.off, first);
+                        }
+                        (blocks, band.band_epoch, band.band_newest_strong)
+                    };
+                    assert_eq!(
+                        state(&kept),
+                        state(&forgets),
+                        "window {window}, frame {frame}"
+                    );
+                    searched += usize::from(any_strong);
+                }
+                now = last + 1;
+            }
+        }
+        assert!(searched > 5_000, "{searched} frames with a strong change");
     }
 
     #[test]
