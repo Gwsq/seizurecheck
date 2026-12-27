@@ -1,0 +1,32 @@
+# Experiment: checks and programs of one change. Never merged.
+name: Red beside the counts, trial
+on:
+  push:
+    branches: ['tmp/900-lazy-red-check']
+permissions:
+  contents: read
+jobs:
+  part:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: clippy
+            run: "cargo fmt --all --check; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings"
+          - name: tests
+            run: "cargo test --locked -p seizurecheck-core --lib -- analysis::lazy_red_share"
+          - name: tests-batch
+            run: "cargo test --locked -p seizurecheck-core --lib -- analysis::batch analysis::parallel analysis::replay analysis::counting"
+    name: ${{ matrix.name }}
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - env:
+          PART: ${{ matrix.run }}
+        run: ci/run bash -c "export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_TARGET_DIR=/var/cache/seizurecheck/target-rc1; git config --global --add safe.directory /work; $PART"
