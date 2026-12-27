@@ -497,11 +497,11 @@ pub(super) mod tests {
             let mut begun = self.begun.lock().expect("no panic");
             *begun += 1;
             self.changed.notify_all();
-            let (_, waited) = self
+            let waited = self
                 .changed
                 .wait_timeout_while(begun, Duration::from_secs(20), |begun| *begun < 2)
                 .expect("no panic");
-            !waited.timed_out()
+            !waited.1.timed_out()
         }
     }
 
