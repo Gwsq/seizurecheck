@@ -2729,6 +2729,158 @@ fn window_failing_q(
     None
 }
 
+/// The windows of a line that can hold by the brackets of their edges, found for many windows at once.
+///
+/// A window that isn't open fails in [`probe_step_q`] too, whatever its edges turn out to be. The
+/// search would find that out only after it refined the edges of its last steps.
+struct OpenWindows {
+    /// The first window of `bits`.
+    from: usize,
+    /// Behind the last window of `bits`.
+    to: usize,
+    /// Bit `i` says that the window from edge `from + i` on is open.
+    bits: u64,
+}
+
+impl OpenWindows {
+    /// The edges that one look reads.
+    const EDGES: usize = 72;
+    /// The brackets it takes from them, eight lanes at a time: each needs the edges beside its own.
+    const BRACKETS: usize = 64;
+    /// The steps between these: each compares four brackets.
+    const STEPS: usize = Self::BRACKETS - 3;
+    /// The longest period up to which `8 * period` fits 16 bits.
+    const LONGEST: i16 = 4095;
+    const SHORTEST: i16 = {
+        assert!(SHORTEST_PERIOD_STEPS == 2);
+        2
+    };
+
+    const fn new() -> Self {
+        Self {
+            from: 0,
+            to: 0,
+            bits: 0,
+        }
+    }
+
+    /// The first open window from `w` on, of those that start at `last` or before.
+    #[inline]
+    fn next(
+        &mut self,
+        edges: &[EdgeQ],
+        mut w: usize,
+        last: usize,
+        w_len: usize,
+        longest: usize,
+    ) -> Option<usize> {
+        let Some(longest) = i16::try_from(longest)
+            .ok()
+            .filter(|&longest| longest <= Self::LONGEST && w_len <= 32)
+        else {
+            return (w <= last).then_some(w);
+        };
+        while w <= last {
+            if !(self.from..self.to).contains(&w) {
+                self.look(edges, w, w_len, longest);
+            }
+            let left = self.bits >> (w - self.from);
+            if left != 0 {
+                let open = w + left.trailing_zeros() as usize;
+                return (open <= last).then_some(open);
+            }
+            w = self.to;
+        }
+        None
+    }
+
+    #[inline(never)]
+    fn look(&mut self, edges: &[EdgeQ], w: usize, w_len: usize, longest: i16) {
+        // The step at `w` reads the brackets from edge `w - 3` on, and that one the edge before it,
+        // which edge 0 doesn't have. It is refined and doesn't look there.
+        let mut block = [EdgeQ::sentinel_start(); Self::EDGES];
+        let (skipped, first) = (usize::from(w == 3), w.saturating_sub(4));
+        let near = &edges[first..edges.len().min(w + Self::EDGES - 4)];
+        block[skipped..skipped + near.len()].copy_from_slice(near);
+        let mut bits = Self::open_steps(&block, longest);
+        let mut held = 1;
+        while held < w_len {
+            let more = held.min(w_len - held);
+            bits &= bits >> more;
+            held += more;
+        }
+        *self = Self {
+            from: w,
+            to: w + Self::STEPS + 1 - w_len,
+            bits,
+        };
+    }
+
+    /// The steps that [`probe_step_q_bracket`] doesn't break before it refines an edge, but for its
+    /// two rules on the ends of a line. Bit `i` is the step at edge `i + 4` of the block.
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "a lazy `&&` would keep the loop from running in vectors"
+    )]
+    fn open_steps(block: &[EdgeQ; Self::EDGES], longest: i16) -> u64 {
+        const N: usize = OpenWindows::EDGES;
+        const B: usize = OpenWindows::BRACKETS;
+        let (mut flags, mut extreme) = ([0_i16; N], [0_i16; N]);
+        let (mut cur, mut prev) = ([0_i16; N], [0_i16; N]);
+        for i in 0..N {
+            flags[i] = block[i].at_and_flags.cast_signed();
+            extreme[i] = block[i].extreme;
+            cur[i] = block[i].cur;
+            prev[i] = block[i].prev;
+        }
+        let at = flags.map(|flags| flags & AT_MASK_Q.cast_signed());
+        // The brackets of `fast_edge_bracket_q`. A falling edge is read as a rising one of the
+        // inverted samples: `!v` is `-v - 1`, which turns the order around and never overflows.
+        let (mut low, mut high) = ([0_i16; B], [0_i16; B]);
+        for i in 0..B {
+            let (f, own) = (flags[i + 1], at[i + 1]);
+            let falling = !(f >> 15);
+            let (before, after) = (extreme[i] ^ falling, extreme[i + 1] ^ falling);
+            let (cur, prev) = (cur[i + 1] ^ falling, prev[i + 1] ^ falling);
+            // Half of the sum of both extremes, rounded down and up, without the sum.
+            let half = (before ^ after) >> 1;
+            let (down, up) = ((before & after) + half, (before | after) - half);
+            let refined = (f << 1) >> 15;
+            let cur_after = -i16::from(cur > up);
+            let cur_before = -i16::from(cur < down) & !refined;
+            let prev_before = -i16::from(prev < down);
+            let prev_after = -i16::from(prev > up) & !refined;
+            let near = cur_before | prev_before | refined;
+            low[i] = ((own - cur_before) & near) | ((at[i] + 1) & !near);
+            let near = cur_after | refined;
+            high[i] = ((own + prev_after) & near) | ((at[i + 2] - 1) & !near);
+        }
+        // The least and the most that the period between a bracket and the one two before can be.
+        let (mut least, mut most) = ([0_i16; B], [0_i16; B]);
+        for i in 0..B - 2 {
+            least[i] = low[i + 2] - high[i];
+            most[i] = (high[i + 2] - low[i]).clamp(0, Self::LONGEST);
+        }
+        let mut open = [false; B];
+        for i in 0..Self::STEPS {
+            let (p_min, p_max, k_min, k_max) = (least[i], most[i], least[i + 1], most[i + 1]);
+            let in_band = (k_min <= longest)
+                & (p_min <= longest)
+                & (k_max >= Self::SHORTEST)
+                & (p_max >= Self::SHORTEST);
+            // `within_3_8_interval`. A period above `longest` may wrap here and is out already.
+            let fits = ((k_min <= p_max + 1) | (k_min.wrapping_mul(5) <= 8 * p_max))
+                & ((p_min <= k_max + 1) | (p_min.wrapping_mul(5) <= 8 * k_max));
+            open[i] = in_band & fits;
+        }
+        let mut bits = 0;
+        for (i, open) in open.as_chunks::<16>().0.iter().enumerate() {
+            bits |= u64::from(pack_16_bools(*open)) << (16 * i);
+        }
+        bits
+    }
+}
+
 /// Exact Boyer-Moore probe + full interior refinement over non-ambiguous `EdgeQ` (ZERO rescan!).
 #[expect(
     clippy::too_many_arguments,
@@ -2976,7 +3128,11 @@ fn probe_runs_q(
     let mut ok_bits: u32 = 0;
     let mut w = 3_usize;
     let mut emitted_through = 0_usize;
-    while w + w_len - 1 <= m {
+    let mut open = OpenWindows::new();
+    while let Some(next) = open.next(edges, w, m + 1 - w_len, w_len, longest) {
+        let passed = next - w;
+        ok_bits = if passed < 32 { ok_bits >> passed } else { 0 };
+        w = next;
         let end_w = w + w_len - 1;
         if let Some(next) = window_failing_q(
             edges,
@@ -8218,6 +8374,185 @@ mod tests {
                 assert_eq!(e_u32, e_i16, "{name}: refined edges mismatch");
             }
         }
+    }
+
+    /// The search over windows of a line against the runs of the line with every edge refined.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        reason = "one random line after the other, of small numbers"
+    )]
+    fn the_window_search_finds_the_runs_of_a_line_with_every_edge_refined() {
+        let mut rng = 0x57E9_0F7A_11E5_0001_u64;
+        let mut next = move |below: usize| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((rng >> 33) as usize) % below
+        };
+        let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let dark = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let of_the_band = ChainLimits::new(Direction::Rows, &band);
+        let (mut lines, mut found, mut out_of_band) = (0_usize, 0_usize, 0_usize);
+        for case in 0..6_000_usize {
+            let width = 64 + next(700);
+            let limits = if case.is_multiple_of(4) {
+                of_the_band
+            } else {
+                let longest = 8 + next(40);
+                ChainLimits {
+                    longest,
+                    coarsest: longest as u64 * of_the_band.step,
+                    ..of_the_band
+                }
+            };
+            // Stripes of a width that stays for a while, with single ones that are too wide, and
+            // ramps between them so that the search has edges to refine.
+            let mut plane = Vec::with_capacity(width + 128);
+            let mut stripe = 1 + next(12);
+            let mut bright = false;
+            while plane.len() < width {
+                match next(12) {
+                    0 => stripe = 1 + next(12),
+                    1 => stripe = 1 + next(limits.longest.min(100)),
+                    _ => {}
+                }
+                let wide = if next(9) == 0 {
+                    limits.longest.min(100)
+                } else {
+                    stripe
+                };
+                let level = if bright { 150 + next(40) } else { 5 + next(40) };
+                let level = (level as u32) << 16;
+                let ramp = next(4).min(wide - 1);
+                let from = plane.last().copied().unwrap_or(level);
+                for step in 1..=ramp {
+                    let part = step as u32;
+                    let whole = ramp as u32 + 1;
+                    plane.push(from / whole * (whole - part) + level / whole * part);
+                }
+                plane.extend(core::iter::repeat_n(level, wide - ramp + next(2)));
+                bright = !bright;
+            }
+            plane.truncate(width);
+            let mut plane_q = vec![0_i16; width];
+            quantize_row(&plane, &mut plane_q);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: Some(&plane_q),
+            };
+            let quantized = FastLaneLimitsQ::try_new(
+                FastLaneLimits::new(change, dark, u32::MAX),
+                width,
+                16,
+                true,
+            )
+            .unwrap();
+            let mut lane = HotLaneQ::default();
+            let ends =
+                scan_row_q::<false>(view, 0, width, None, quantized, &mut lane, &mut Vec::new());
+            if lane.ambig || lane.edges.len() < 2 {
+                continue;
+            }
+            lines += 1;
+            let mut refined = lane.edges.clone();
+            close_edges_q(&mut refined, width, (ends.0, ends.1));
+            finish_unrefined_q(&mut refined, view, 0, 1);
+            out_of_band += (2..refined.len())
+                .filter(|&at| period_q(&refined, at) > limits.longest)
+                .count();
+            for least in 2..=6_u8 {
+                let mut expected = Vec::new();
+                regular_runs_q(&refined, limits, |start, end, cut| {
+                    if let Some((pairs, fine)) =
+                        in_band_fine_q(&refined, start, end, cut, limits, band.finest)
+                        && pairs >= least
+                    {
+                        let fine = if fine { 0x8000 } else { 0 };
+                        expected
+                            .push((refined[start].at() as u16, refined[end].at() as u16 | fine));
+                    }
+                });
+                let mut runs = Vec::new();
+                probe_and_collect_strong_pixels_q(
+                    &mut lane.edges.clone(),
+                    view,
+                    0,
+                    1,
+                    width,
+                    (ends.0, ends.1),
+                    limits,
+                    least,
+                    band.finest,
+                    &mut runs,
+                );
+                assert_eq!(runs, expected, "case {case}, {least} pairs: {plane:?}");
+                found += runs.len();
+            }
+        }
+        assert!(
+            lines > 4_000 && found > 4_000 && out_of_band > 4_000,
+            "{lines} lines, {found} runs, {out_of_band} periods out of the band"
+        );
+    }
+
+    #[test]
+    fn open_steps_are_those_that_no_bracket_breaks() {
+        let mut rng = 0x0FE7_57E9_B1A5_ED01_u64;
+        let mut next = move |below: usize| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((rng >> 33) as usize) % below
+        };
+        let mut open = 0_u32;
+        for case in 0..20_000_usize {
+            let wide = [4, 30, 200][case % 3];
+            let anywhere = case.is_multiple_of(7);
+            let (mut at, mut rising) = (next(3), case.is_multiple_of(2));
+            let mut block = [EdgeQ::sentinel_start(); OpenWindows::EDGES];
+            for edge in &mut block {
+                at += 1 + next(wide);
+                rising ^= next(40) != 0;
+                let mut sample = |from: usize, below: usize| {
+                    let light = if anywhere {
+                        next(65_280)
+                    } else {
+                        from + next(below)
+                    };
+                    i16::try_from(i32::try_from(light).unwrap() - 32_767).unwrap()
+                };
+                let extreme = sample(if rising { 20_000 } else { 2_000 }, 8_000);
+                *edge = EdgeQ::new(at, rising, sample(1_000, 28_000), sample(1_000, 28_000));
+                edge.extreme = extreme;
+                if next(6) == 0 {
+                    edge.mark_refined();
+                }
+            }
+            let longest = [2, 40, 200, 4_095][next(4)];
+            let bits = OpenWindows::open_steps(&block, i16::try_from(longest).unwrap());
+            let mut edges = block;
+            for step in 0..OpenWindows::STEPS {
+                let k = step + 4;
+                let [now, before, two_before, three_before] =
+                    [0, 1, 2, 3].map(|back| fast_edge_bracket_q(&mut edges, k - back));
+                let own = (now.0.saturating_sub(two_before.1), now.1 - two_before.0);
+                let earlier = (
+                    before.0.saturating_sub(three_before.1),
+                    before.1 - three_before.0,
+                );
+                let expected = [own, earlier]
+                    .iter()
+                    .all(|&(least, most)| least <= longest && most >= SHORTEST_PERIOD_STEPS)
+                    && within_3_8_interval(own.0, own.1, earlier.0, earlier.1);
+                assert_eq!(
+                    (bits >> step) & 1 == 1,
+                    expected,
+                    "case {case}, step {step}"
+                );
+                open += u32::from(expected);
+            }
+            assert_eq!(bits >> OpenWindows::STEPS, 0);
+        }
+        assert!((200_000..1_000_000).contains(&open), "{open} open steps");
     }
 
     #[test]
