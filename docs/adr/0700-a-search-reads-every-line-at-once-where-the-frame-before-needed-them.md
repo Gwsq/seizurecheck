@@ -119,13 +119,13 @@ Every search starts with half of the lines.
 ## More Information
 
 Instructions of the whole command with all six rule sets on four threads, counted with Valgrind on a
-hosted Linux runner, in thousand millions. Without the change is 7ba44d08a, with it e1fda6748. The
+hosted Linux runner, in thousand millions. Without the change is 7ba44d08a, with it 0b24d86d8. The
 JSON reports of both are the same:
 
 | Clip | Without | With | |
 | --- | ---: | ---: | ---: |
 | `tears-of-steel-bridge-daylight.mov` | 65.5 | 58.2 | -11.2% |
-| `big-buck-bunny-fast-cuts-1080p30.mp4` | 149.0 | 140.2 | -5.9% |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | 149.1 | 139.7 | -6.3% |
 | `tears-of-steel-street-pan.mov` | 73.5 | 71.9 | -2.2% |
 | `sintel-credits-slow-fade.mkv` | 44.9 | 44.9 | 0.0% |
 
