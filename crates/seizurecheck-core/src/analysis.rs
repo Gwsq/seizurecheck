@@ -25,7 +25,7 @@ use crate::bands::Bands;
 use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, Edge, FIRST_FRAME_NUMBER, FrameNumber};
-use crate::flash::moving::{Levels, LitArea, Samples};
+use crate::flash::moving::{Levels, LitArea, MovingFlashState, Samples};
 use crate::frame::{Frame, FrameFormat, StripeLines, Timestamp};
 use crate::pattern::{
     Band, DetectorKey, GreyCodes, MapBufferPool, MotionPeerDiverge, PatternDetector, SharedPeer,
@@ -1614,6 +1614,42 @@ fn apply_prescanned_pattern_parts(
     to_recycle
 }
 
+/// Takes the frame `number`, whose `samples` have the luminance `levels`, into the lit areas and
+/// into the warnings of `states` for a possible flash on a moving object. `is_repeated` tells
+/// whether the frame has the luminance of the one before it under a photometric model.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a batch lends these parts of the analyzer one by one"
+)]
+fn track_moving_flashes<'a>(
+    samples: &Samples,
+    lit_areas: &mut [LitArea],
+    states: impl Iterator<Item = &'a mut MovingFlashState>,
+    levels: &Levels,
+    is_repeated: impl Fn(usize) -> bool,
+    (number, at): (FrameNumber, FrameTime),
+    window_from: FrameNumber,
+    gate: Gate,
+) {
+    for lit_area in lit_areas.iter_mut() {
+        if is_repeated(lit_area.photometry) && lit_area.is_initialized() {
+            lit_area.repeat();
+        } else {
+            lit_area.advance(samples, levels, number);
+        }
+    }
+    for state in states {
+        state.track(
+            &lit_areas[state.lit_area],
+            samples,
+            (number, at),
+            window_from,
+            gate.reports(at),
+            |at| gate.clip(at),
+        );
+    }
+}
+
 impl Analyzer {
     /// Runs Flash detection/admission/counting concurrently with `check_pattern_bounds`
     /// on the shared thread pool, or via the asynchronous frame-parallel pattern workers
@@ -2123,31 +2159,19 @@ impl Analyzer {
         let Some(samples) = &self.samples else {
             return;
         };
-        for lit_area in &mut self.lit_areas {
-            if self.photometries[lit_area.photometry].same_luminance_as_before
-                && lit_area.is_initialized()
-            {
-                lit_area.repeat();
-            } else {
-                lit_area.advance(samples, levels, number);
-            }
-        }
-        let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-        let gate = self.gate;
-        for state in self
-            .rules
-            .iter_mut()
-            .filter_map(|rule| rule.moving.as_mut())
-        {
-            state.track(
-                &self.lit_areas[state.lit_area],
-                samples,
-                (number, at),
-                window_from,
-                gate.reports(at),
-                |at| gate.clip(at),
-            );
-        }
+        let photometries = &self.photometries;
+        track_moving_flashes(
+            samples,
+            &mut self.lit_areas,
+            self.rules
+                .iter_mut()
+                .filter_map(|rule| rule.moving.as_mut()),
+            levels,
+            |photometry| photometries[photometry].same_luminance_as_before,
+            (number, at),
+            self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside),
+            self.gate,
+        );
     }
 
     /// The oldest frame the newest frame is compared with by any detection

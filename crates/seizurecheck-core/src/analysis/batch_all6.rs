@@ -219,7 +219,7 @@ use crate::flash::detection::{
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::map::{Grid, Started, Tally};
-use crate::flash::moving::{Levels, Samples};
+use crate::flash::moving::{Levels, LitArea, MovingFlashState, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
 use crate::flash::scene::{BandTurns, SceneChanges, StrongTurns};
@@ -7465,6 +7465,11 @@ impl Analyzer {
             Vec::new()
         };
         let frames_committed = self.frames;
+        let mut moving_flashes: Vec<Option<MovingFlashState>> = self
+            .rules
+            .iter_mut()
+            .map(|rule| rule.moving.take())
+            .collect();
         let next_static_tables = next
             .as_ref()
             .map(|(_, next_plan)| self.get_or_init_all6_static(&next_plan.share_pairs));
@@ -7571,6 +7576,7 @@ impl Analyzer {
                 let sample_photo_read: [bool; 2] = core::array::from_fn(|pi| {
                     self.lit_areas.iter().any(|area| area.photometry == pi)
                 });
+                let lit_areas = &mut self.lit_areas;
                 let patterns_mut = &mut self.patterns;
                 let pattern_staging_mut = &mut self.pattern_staging;
                 let need_clean_mut = &mut self.pattern_need_clean_checkpoint;
@@ -7601,155 +7607,171 @@ impl Analyzer {
                 let tier_metas_ref = &prep.tier_metas;
                 let reduced_ref = &prep.reduced_frames;
 
-                let ((fused_out, next_raw), ((recycled, win_replayed), p1b_out)) = bands.join(
-                    || {
-                        let fused_ctx = fused_snaps.as_ref().map(|fs| All6FusedSnapsContext {
-                            fs,
-                            k_prev: plan_frames.len(),
-                            ci_to_p1: &ci_to_p1,
-                            tier_metas_prev: tier_metas_ref,
-                            wcag_packed_ref: packed_ref,
-                            reduced_ref,
-                        });
-                        let (raw_next, fused_res) = run_all6_p1_parts(
-                            bands,
-                            frame_size,
-                            boxes_val,
-                            &static_tables,
-                            code_values,
-                            photometries,
-                            detections,
-                            red_detections,
-                            tier_red,
-                            &mut p1_countings,
-                            rules,
-                            packed_u64_pool,
-                            samples_ref,
-                            sample_photo_read,
-                            &counting_for_next,
-                            &ci_to_batch_next,
-                            prev_num_next,
-                            prev_frame_next,
-                            Some((pre_prev_red, pre_older_red)),
-                            fused_ctx,
-                            next_batch,
-                            next_plan,
-                        );
-                        let fused_out = fused_snaps.zip(fused_res);
-                        (fused_out, raw_next)
-                    },
-                    || {
-                        let run_window_work =
-                            sync_window.is_some() && ledger_mut.is_some() && timeline_ref.is_some();
-                        if ready_pattern.is_empty() && !run_window_work {
-                            let out = run_all6_p1b_parts(
+                let phases = || {
+                    bands.join(
+                        || {
+                            let fused_ctx = fused_snaps.as_ref().map(|fs| All6FusedSnapsContext {
+                                fs,
+                                k_prev: plan_frames.len(),
+                                ci_to_p1: &ci_to_p1,
+                                tier_metas_prev: tier_metas_ref,
+                                wcag_packed_ref: packed_ref,
+                                reduced_ref,
+                            });
+                            let (raw_next, fused_res) = run_all6_p1_parts(
                                 bands,
                                 frame_size,
-                                gate_val,
                                 boxes_val,
-                                plan_frames,
-                                sparse_ref,
-                                merge_ref,
-                                cohorts_mut,
-                                wcag_stage_opt,
-                                wcag_red_stage_opt,
-                                trace_stage_opt,
-                                trace_red_stage_opt,
-                                packed_ref,
-                                gradual_ref,
-                                both_ref,
-                                any_ref,
-                                wcag_red_sparse_ref,
-                                rec_plans_ref,
-                                trace_sync_ref,
-                                trace_rej_ref,
-                                trace_counts_ref,
-                                trace_packed_mut,
-                                trace_span_open_init,
-                                trace_red_sparse_ref,
-                                trace_red_sync_ref,
-                                trace_red_rej_ref,
-                                trace_red_span_open_init,
+                                &static_tables,
+                                code_values,
+                                photometries,
+                                detections,
+                                red_detections,
+                                tier_red,
+                                &mut p1_countings,
+                                rules,
+                                packed_u64_pool,
+                                samples_ref,
+                                sample_photo_read,
+                                &counting_for_next,
+                                &ci_to_batch_next,
+                                prev_num_next,
+                                prev_frame_next,
+                                Some((pre_prev_red, pre_older_red)),
+                                fused_ctx,
+                                next_batch,
+                                next_plan,
                             );
-                            ((Vec::new(), None), out)
-                        } else {
-                            let ledger =
-                                ledger_mut.expect("deferred ready_pattern/window requires ledger");
-                            let timeline = timeline_ref.expect("timeline holds submitted frames");
-                            bands.join(
-                                || {
-                                    let recycled = if ready_pattern.is_empty() {
-                                        Vec::new()
-                                    } else {
-                                        super::apply_prescanned_pattern_parts(
-                                            ready_pattern,
-                                            patterns_mut,
-                                            pattern_staging_mut,
-                                            need_clean_mut,
-                                            ledger,
-                                            timeline,
-                                            format,
+                            let fused_out = fused_snaps.zip(fused_res);
+                            (fused_out, raw_next)
+                        },
+                        || {
+                            let run_window_work = sync_window.is_some()
+                                && ledger_mut.is_some()
+                                && timeline_ref.is_some();
+                            if ready_pattern.is_empty() && !run_window_work {
+                                let out = run_all6_p1b_parts(
+                                    bands,
+                                    frame_size,
+                                    gate_val,
+                                    boxes_val,
+                                    plan_frames,
+                                    sparse_ref,
+                                    merge_ref,
+                                    cohorts_mut,
+                                    wcag_stage_opt,
+                                    wcag_red_stage_opt,
+                                    trace_stage_opt,
+                                    trace_red_stage_opt,
+                                    packed_ref,
+                                    gradual_ref,
+                                    both_ref,
+                                    any_ref,
+                                    wcag_red_sparse_ref,
+                                    rec_plans_ref,
+                                    trace_sync_ref,
+                                    trace_rej_ref,
+                                    trace_counts_ref,
+                                    trace_packed_mut,
+                                    trace_span_open_init,
+                                    trace_red_sparse_ref,
+                                    trace_red_sync_ref,
+                                    trace_red_rej_ref,
+                                    trace_red_span_open_init,
+                                );
+                                ((Vec::new(), None), out)
+                            } else {
+                                let ledger = ledger_mut
+                                    .expect("deferred ready_pattern/window requires ledger");
+                                let timeline =
+                                    timeline_ref.expect("timeline holds submitted frames");
+                                bands.join(
+                                    || {
+                                        let recycled = if ready_pattern.is_empty() {
+                                            Vec::new()
+                                        } else {
+                                            super::apply_prescanned_pattern_parts(
+                                                ready_pattern,
+                                                patterns_mut,
+                                                pattern_staging_mut,
+                                                need_clean_mut,
+                                                ledger,
+                                                timeline,
+                                                format,
+                                                frame_size,
+                                                gate_val,
+                                                bands,
+                                                &pat_limits,
+                                                pat_can_probe,
+                                            )
+                                        };
+                                        let win_rep = if let Some(w) = sync_window
+                                            && (w.near_eviction() || ledger.has_stretches())
+                                        {
+                                            super::replay::use_window_parts(
+                                                ledger,
+                                                timeline,
+                                                patterns_mut,
+                                                &photo_arcs,
+                                                format,
+                                                &bands_arc,
+                                                frames_committed,
+                                                &w.pictures,
+                                                w.near_eviction(),
+                                            )
+                                        } else {
+                                            None
+                                        };
+                                        (recycled, win_rep)
+                                    },
+                                    || {
+                                        run_all6_p1b_parts(
+                                            bands,
                                             frame_size,
                                             gate_val,
-                                            bands,
-                                            &pat_limits,
-                                            pat_can_probe,
+                                            boxes_val,
+                                            plan_frames,
+                                            sparse_ref,
+                                            merge_ref,
+                                            cohorts_mut,
+                                            wcag_stage_opt,
+                                            wcag_red_stage_opt,
+                                            trace_stage_opt,
+                                            trace_red_stage_opt,
+                                            packed_ref,
+                                            gradual_ref,
+                                            both_ref,
+                                            any_ref,
+                                            wcag_red_sparse_ref,
+                                            rec_plans_ref,
+                                            trace_sync_ref,
+                                            trace_rej_ref,
+                                            trace_counts_ref,
+                                            trace_packed_mut,
+                                            trace_span_open_init,
+                                            trace_red_sparse_ref,
+                                            trace_red_sync_ref,
+                                            trace_red_rej_ref,
+                                            trace_red_span_open_init,
                                         )
-                                    };
-                                    let win_rep = if let Some(w) = sync_window
-                                        && (w.near_eviction() || ledger.has_stretches())
-                                    {
-                                        super::replay::use_window_parts(
-                                            ledger,
-                                            timeline,
-                                            patterns_mut,
-                                            &photo_arcs,
-                                            format,
-                                            &bands_arc,
-                                            frames_committed,
-                                            &w.pictures,
-                                            w.near_eviction(),
-                                        )
-                                    } else {
-                                        None
-                                    };
-                                    (recycled, win_rep)
-                                },
-                                || {
-                                    run_all6_p1b_parts(
-                                        bands,
-                                        frame_size,
-                                        gate_val,
-                                        boxes_val,
-                                        plan_frames,
-                                        sparse_ref,
-                                        merge_ref,
-                                        cohorts_mut,
-                                        wcag_stage_opt,
-                                        wcag_red_stage_opt,
-                                        trace_stage_opt,
-                                        trace_red_stage_opt,
-                                        packed_ref,
-                                        gradual_ref,
-                                        both_ref,
-                                        any_ref,
-                                        wcag_red_sparse_ref,
-                                        rec_plans_ref,
-                                        trace_sync_ref,
-                                        trace_rej_ref,
-                                        trace_counts_ref,
-                                        trace_packed_mut,
-                                        trace_span_open_init,
-                                        trace_red_sparse_ref,
-                                        trace_red_sync_ref,
-                                        trace_red_rej_ref,
-                                        trace_red_span_open_init,
-                                    )
-                                },
-                            )
-                        }
-                    },
-                );
+                                    },
+                                )
+                            }
+                        },
+                    )
+                };
+                let track = || {
+                    track_moving_flashes_of_a_batch(
+                        samples_ref,
+                        lit_areas,
+                        &mut moving_flashes,
+                        plan_frames,
+                        reduced_ref,
+                        gate_val,
+                    );
+                };
+                let (((fused_out, next_raw), ((recycled, win_replayed), p1b_out)), ()) =
+                    bands.join(phases, track);
                 self.last_batch_frame = next_last_frame;
                 (p1b_out, Some(next_raw), recycled, win_replayed, fused_out)
             } else {
@@ -7808,125 +7830,143 @@ impl Analyzer {
                 let packed_ref = &prep.wcag_packed_all_frames;
                 let reduced_ref = &prep.reduced_frames;
                 let k_cur = prep.plan.frames.len();
-                let ((p1b_out, recycled), fused_out) = bands.join(
-                    || {
-                        if ready_pattern.is_empty() {
-                            let out = run_all6_p1b_parts(
-                                bands,
-                                frame_size,
-                                gate_val,
-                                boxes_val,
-                                &prep.plan.frames,
-                                &prep.all_sparse_cohorts,
-                                &prep.merge_froms,
-                                cohorts_mut,
-                                wcag_stage_opt,
-                                wcag_red_stage_opt,
-                                trace_stage_opt,
-                                trace_red_stage_opt,
-                                packed_ref,
-                                &prep.wcag_gradual_all_frames,
-                                &prep.wcag_both_dirs_frames,
-                                &prep.wcag_any_frames,
-                                &prep.wcag_red_sparse,
-                                &prep.rec_plans,
-                                &prep.trace_sync_froms,
-                                &prep.trace_single_reject,
-                                &prep.trace_counts_frames,
-                                trace_packed_mut,
-                                prep.trace_span_open_init,
-                                &prep.trace_red_sparse,
-                                &prep.trace_red_sync_froms,
-                                &prep.trace_red_single_reject,
-                                prep.trace_red_span_open_init,
-                            );
-                            (out, Vec::new())
-                        } else {
-                            let patterns_mut = &mut self.patterns;
-                            let pattern_staging_mut = &mut self.pattern_staging;
-                            let need_clean_mut = &mut self.pattern_need_clean_checkpoint;
-                            let ledger = self
-                                .ledger
-                                .as_deref_mut()
-                                .expect("deferred ready_pattern requires ledger");
-                            let timeline = self
-                                .timeline
-                                .as_ref()
-                                .expect("timeline holds submitted frames");
-                            bands.join(
-                                || {
-                                    run_all6_p1b_parts(
-                                        bands,
-                                        frame_size,
-                                        gate_val,
-                                        boxes_val,
-                                        &prep.plan.frames,
-                                        &prep.all_sparse_cohorts,
-                                        &prep.merge_froms,
-                                        cohorts_mut,
-                                        wcag_stage_opt,
-                                        wcag_red_stage_opt,
-                                        trace_stage_opt,
-                                        trace_red_stage_opt,
-                                        packed_ref,
-                                        &prep.wcag_gradual_all_frames,
-                                        &prep.wcag_both_dirs_frames,
-                                        &prep.wcag_any_frames,
-                                        &prep.wcag_red_sparse,
-                                        &prep.rec_plans,
-                                        &prep.trace_sync_froms,
-                                        &prep.trace_single_reject,
-                                        &prep.trace_counts_frames,
-                                        trace_packed_mut,
-                                        prep.trace_span_open_init,
-                                        &prep.trace_red_sparse,
-                                        &prep.trace_red_sync_froms,
-                                        &prep.trace_red_single_reject,
-                                        prep.trace_red_span_open_init,
-                                    )
-                                },
-                                || {
-                                    super::apply_prescanned_pattern_parts(
-                                        ready_pattern,
-                                        patterns_mut,
-                                        pattern_staging_mut,
-                                        need_clean_mut,
-                                        ledger,
-                                        timeline,
-                                        format,
-                                        frame_size,
-                                        gate_val,
-                                        bands,
-                                        &pat_limits,
-                                        pat_can_probe,
-                                    )
-                                },
-                            )
-                        }
-                    },
-                    || {
-                        fused_snaps.map(|fs| {
-                            let res = run_all6_fused_snaps(
-                                bands,
-                                frame_size,
-                                boxes_val,
-                                &p1_countings,
-                                rules,
-                                All6FusedSnapsContext {
-                                    fs: &fs,
-                                    k_prev: k_cur,
-                                    ci_to_p1: &ci_to_p1,
-                                    tier_metas_prev: tier_metas_ref,
-                                    wcag_packed_ref: packed_ref,
-                                    reduced_ref,
-                                },
-                            );
-                            (fs, res)
-                        })
-                    },
-                );
+                let samples_ref = self.samples.as_deref();
+                let lit_areas = &mut self.lit_areas;
+                let phases = || {
+                    bands.join(
+                        || {
+                            if ready_pattern.is_empty() {
+                                let out = run_all6_p1b_parts(
+                                    bands,
+                                    frame_size,
+                                    gate_val,
+                                    boxes_val,
+                                    &prep.plan.frames,
+                                    &prep.all_sparse_cohorts,
+                                    &prep.merge_froms,
+                                    cohorts_mut,
+                                    wcag_stage_opt,
+                                    wcag_red_stage_opt,
+                                    trace_stage_opt,
+                                    trace_red_stage_opt,
+                                    packed_ref,
+                                    &prep.wcag_gradual_all_frames,
+                                    &prep.wcag_both_dirs_frames,
+                                    &prep.wcag_any_frames,
+                                    &prep.wcag_red_sparse,
+                                    &prep.rec_plans,
+                                    &prep.trace_sync_froms,
+                                    &prep.trace_single_reject,
+                                    &prep.trace_counts_frames,
+                                    trace_packed_mut,
+                                    prep.trace_span_open_init,
+                                    &prep.trace_red_sparse,
+                                    &prep.trace_red_sync_froms,
+                                    &prep.trace_red_single_reject,
+                                    prep.trace_red_span_open_init,
+                                );
+                                (out, Vec::new())
+                            } else {
+                                let patterns_mut = &mut self.patterns;
+                                let pattern_staging_mut = &mut self.pattern_staging;
+                                let need_clean_mut = &mut self.pattern_need_clean_checkpoint;
+                                let ledger = self
+                                    .ledger
+                                    .as_deref_mut()
+                                    .expect("deferred ready_pattern requires ledger");
+                                let timeline = self
+                                    .timeline
+                                    .as_ref()
+                                    .expect("timeline holds submitted frames");
+                                bands.join(
+                                    || {
+                                        run_all6_p1b_parts(
+                                            bands,
+                                            frame_size,
+                                            gate_val,
+                                            boxes_val,
+                                            &prep.plan.frames,
+                                            &prep.all_sparse_cohorts,
+                                            &prep.merge_froms,
+                                            cohorts_mut,
+                                            wcag_stage_opt,
+                                            wcag_red_stage_opt,
+                                            trace_stage_opt,
+                                            trace_red_stage_opt,
+                                            packed_ref,
+                                            &prep.wcag_gradual_all_frames,
+                                            &prep.wcag_both_dirs_frames,
+                                            &prep.wcag_any_frames,
+                                            &prep.wcag_red_sparse,
+                                            &prep.rec_plans,
+                                            &prep.trace_sync_froms,
+                                            &prep.trace_single_reject,
+                                            &prep.trace_counts_frames,
+                                            trace_packed_mut,
+                                            prep.trace_span_open_init,
+                                            &prep.trace_red_sparse,
+                                            &prep.trace_red_sync_froms,
+                                            &prep.trace_red_single_reject,
+                                            prep.trace_red_span_open_init,
+                                        )
+                                    },
+                                    || {
+                                        super::apply_prescanned_pattern_parts(
+                                            ready_pattern,
+                                            patterns_mut,
+                                            pattern_staging_mut,
+                                            need_clean_mut,
+                                            ledger,
+                                            timeline,
+                                            format,
+                                            frame_size,
+                                            gate_val,
+                                            bands,
+                                            &pat_limits,
+                                            pat_can_probe,
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                        || {
+                            fused_snaps.map(|fs| {
+                                let res = run_all6_fused_snaps(
+                                    bands,
+                                    frame_size,
+                                    boxes_val,
+                                    &p1_countings,
+                                    rules,
+                                    All6FusedSnapsContext {
+                                        fs: &fs,
+                                        k_prev: k_cur,
+                                        ci_to_p1: &ci_to_p1,
+                                        tier_metas_prev: tier_metas_ref,
+                                        wcag_packed_ref: packed_ref,
+                                        reduced_ref,
+                                    },
+                                );
+                                (fs, res)
+                            })
+                        },
+                    )
+                };
+                let track = || {
+                    track_moving_flashes_of_a_batch(
+                        samples_ref,
+                        lit_areas,
+                        &mut moving_flashes,
+                        &prep.plan.frames,
+                        reduced_ref,
+                        gate_val,
+                    );
+                };
+                let (((p1b_out, recycled), fused_out), ()) = bands.join(phases, track);
                 (p1b_out, None, recycled, None, fused_out)
             };
+        for (rule, moving) in self.rules.iter_mut().zip(moving_flashes) {
+            rule.moving = moving;
+        }
         if let Some((fs, (mut merged_tasks, bounds_out))) = fused_results {
             for (f, bpos, is_near, src_idx) in fs.bounds_aliases {
                 let bounds = bounds_out[src_idx];
@@ -10755,6 +10795,48 @@ fn fold_fused_band_outs(
     (merged_tasks, merged_bounds)
 }
 
+/// Takes the frames of a batch into the warnings for a possible flash on a moving object, as
+/// [`Analyzer::track_moving_flashes`] does with one frame. It needs only the luminance of the
+/// samples, so it runs beside the counts instead of holding up the commit. `states` has an entry
+/// for each rule set.
+fn track_moving_flashes_of_a_batch(
+    samples: Option<&Samples>,
+    lit_areas: &mut [LitArea],
+    states: &mut [Option<MovingFlashState>],
+    frames: &[All6FramePlan],
+    reduced: &[ReducedBatchFrame],
+    gate: super::Gate,
+) {
+    let Some(samples) = samples else {
+        return;
+    };
+    #[cfg(test)]
+    std::thread::sleep(
+        states
+            .iter()
+            .flatten()
+            .map(|state| state.batches_wait)
+            .max()
+            .unwrap_or_default(),
+    );
+    for (planned, reduced) in frames.iter().zip(reduced) {
+        let at = FrameTime {
+            frame: planned.position,
+            timestamp: planned.timestamp,
+        };
+        super::track_moving_flashes(
+            samples,
+            lit_areas,
+            states.iter_mut().flatten(),
+            &reduced.levels,
+            |photometry| reduced.same_lum[photometry],
+            (planned.number, at),
+            planned.window_from,
+            gate,
+        );
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -11260,7 +11342,6 @@ impl Analyzer {
                 strong_turn_pixels,
                 moving,
                 tier_red_cells,
-                levels,
                 packed_last_lum_all,
                 started,
                 ..
@@ -11639,7 +11720,6 @@ impl Analyzer {
             if !self.unresolved && self.ledger.is_none() {
                 self.drain_async_pattern_bounds(false);
             }
-            self.track_moving_flashes(&levels, number, at);
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {
@@ -12854,6 +12934,13 @@ mod tests {
         (analyzer, prepared)
     }
 
+    /// Lets each batch start its work on moving flashes late.
+    fn hold_back_moving_flashes(analyzer: &mut Analyzer) {
+        for state in analyzer.rules.iter_mut().flat_map(|rule| &mut rule.moving) {
+            state.batches_wait = core::time::Duration::from_millis(5);
+        }
+    }
+
     fn run_direct_and_parallel(
         format: FrameFormat,
         frames: &[Frame],
@@ -12865,17 +12952,28 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
+        let actual = run_parallel(format, frames, 4, |_| {});
+        (expected, actual)
+    }
 
+    /// Analyses `frames` in batches on `threads` threads, after `prepare` has seen the analyzer.
+    fn run_parallel(
+        format: FrameFormat,
+        frames: &[Frame],
+        threads: usize,
+        prepare: impl FnOnce(&mut Analyzer),
+    ) -> super::super::Analysis {
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
             ViewingCondition::Default,
             format,
-            NonZeroUsize::new(4).expect("4 threads"),
+            NonZeroUsize::new(threads).expect("at least one thread"),
             true,
             1 << 22,
         )
         .expect("parallel")
         .map_flashes();
+        prepare(parallel.primary_mut());
         parallel.keep_recent(1 << 24);
         parallel
             .feed_with_pictures(
@@ -12894,11 +12992,10 @@ mod tests {
                 parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
             }
         }
-        let actual = parallel
+        parallel
             .finish(None)
             .expect("parallel finish")
-            .expect("parallel resolved");
-        (expected, actual)
+            .expect("parallel resolved")
     }
 
     fn gentle_flashes_with_red(
@@ -16012,6 +16109,57 @@ mod tests {
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
         }
+    }
+
+    /// A batch takes its frames into the warnings beside the next batch, before it is committed.
+    #[test]
+    fn all6_batches_warn_of_a_flash_on_a_moving_object_like_single_frames() {
+        let (width, height) = (160_usize, 90_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 30).expect("30 fps");
+        // An object over 30% of the frame flashes 7.5 times a second and jumps past its own width
+        // before each flash. It stands still, lit, while a second passes in the middle.
+        let object = 48;
+        let frames: Vec<Frame> = (0..150_usize)
+            .map(|idx| {
+                let moment = if idx < 60 { idx } else { idx.max(90) - 30 };
+                let left = (moment / 4 * (object + 4)) % (width + object);
+                make_ycbcr_frame(
+                    format,
+                    i64::try_from(idx).expect("pts fits"),
+                    time_base,
+                    |_, col| {
+                        let shown = (left..left + object).contains(&(col + object));
+                        let lit = shown && moment / 2 % 2 == 0;
+                        (if lit { 235 } else { 16 }, 126, 130)
+                    },
+                )
+            })
+            .collect();
+
+        let (expected, actual) = run_direct_and_parallel(format, &frames);
+        for result in &expected.results {
+            let warned = result
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::MovingFlash)
+                .count();
+            assert_eq!(warned, 2, "{:?}: {:?}", result.rule_set.id, result.warnings);
+        }
+        assert_eq!(actual, expected);
+
+        // Work that starts late changes nothing, because the batch waits for it.
+        for threads in [1, 4, 24] {
+            let late = run_parallel(format, &frames, threads, hold_back_moving_flashes);
+            assert_eq!(late, expected, "{threads} threads");
+        }
+
+        let (mut analyzer, mut prepared) = prepared_first_batch(format, &frames);
+        hold_back_moving_flashes(&mut analyzer);
+        let (counted, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prepared, None, None);
+        let before_the_commit = format!("{:?}", analyzer.lit_areas);
+        analyzer.commit_all6_p2(prepared, counted, 3, &mut |_, _| {});
+        assert_eq!(format!("{:?}", analyzer.lit_areas), before_the_commit);
     }
 
     /// The shared pattern scan serves two rule sets at once. The release check and the test of the

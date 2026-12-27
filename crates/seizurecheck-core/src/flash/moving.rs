@@ -401,6 +401,9 @@ pub(crate) struct MovingFlashState {
     swings: VecDeque<Swing>,
     open: Option<Warning>,
     closed: Vec<Warning>,
+    /// How long a batch waits before it takes its frames (tests only).
+    #[cfg(test)]
+    pub(crate) batches_wait: core::time::Duration,
 }
 
 impl MovingFlashState {
@@ -415,6 +418,8 @@ impl MovingFlashState {
             swings: VecDeque::new(),
             open: None,
             closed: Vec::new(),
+            #[cfg(test)]
+            batches_wait: core::time::Duration::ZERO,
         }
     }
 
