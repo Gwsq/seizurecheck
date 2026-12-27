@@ -2745,6 +2745,18 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Only if a vetted, faster stdlib/crate keyed hash becomes acceptable under
     the replay-integrity contract.
 
+* **Frame fingerprint in 4 or 8 states side by side instead of 2.**
+  * *Tried:* Each step of a state waits for the step before it, so `fingerprint_frame` carried 4 or 8
+    states with the same keyed step, to let the processor work on more of them at once.
+  * *Measured outcome:* `big-buck-bunny-fast-cuts-1080p30.mp4` (242 frames) with all six rule sets and 4
+    threads on six hosted runners of four types, 66 to 98 runs of each program on each: the whole check
+    took -0.18% to +0.56% processor time with 4 states and -0.13% to +0.29% with 8. The two fingerprint
+    threads took 0.33 to 0.57 ms a frame with 2 states, 0.45 to 0.59 ms with 4 and 0.29 to 0.60 ms with 8.
+    With 8 they were faster on one runner of six.
+  * *Root cause:* Not known. The machine code was not examined.
+  * *Revisit criteria:* Only if the two fingerprint threads themselves get at least twice as fast inside a
+    whole check.
+
 * **Overlapping pre-decode `input_file` SHA3-256 with decoding.**
   * *Tried:* Moved input-file SHA3-256 hashing off the startup critical path by overlapping it with
     frame decoding.
