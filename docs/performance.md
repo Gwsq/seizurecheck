@@ -3489,17 +3489,33 @@ future work does not repeat dead ends unless the listed assumptions change.
     picture. Before the probes of a line, vectors compared the brackets of its next 16, 32, 48 or 64
     edges, and the search went only to places where no bracket breaks a step. The runs of stripes it
     finds stay the same. The nine variants in "Eager/two-pass window bracket pre-filters" above are
-    earlier attempts at the same aim.
+    earlier attempts at the same aim. An earlier version that always compared 64 edges is in the entry "A
+    comparison of the brackets of a whole line before the window search" of
+    [#1115](https://github.com/martinfrancois/seizurecheck/pull/1115).
   * *Measured in a timing program:* It drew the way of searching at random for each block of 64 lines, on
     ten one-minute passages of a feature film in HD with all six rule sets. The search along a line took
     90.0% of the time it takes today (84.4% to 94.3% by passage). That is about 18 of 181 core-seconds,
     or 1.0% of the whole program. Lookups per edge fell from 0.288 to 0.218. The drawing of the map took
     the same time.
-  * *Measured in the whole program:* The passages gave no clear answer, in 20 blocks of base, new, new,
-    base with 16 threads on 16 reserved processors. The median block took 0.72% less processor time and
-    0.47% less elapsed time. The mean changed by +0.03% and +0.06%, with standard errors of 0.53% and
-    0.66%, because three blocks took 2.6% to 6.4% more processor time. Five public clips ran on hosted
-    machines with 4 threads and a 12 GB allowance, 17 pairs each:
+  * *Measured in the whole program, on the passages:* Each block is one passage run as base, new, new,
+    base on processors reserved for it. In the second ten blocks of the run with 16 threads the order was
+    new, base, base, new. The change is that of the two new runs together:
+
+    | Run | Blocks | Processor time, mean (standard error) | Median | Elapsed time, mean (standard error) | Median |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | 16 threads, 16 processors | 20 | +0.03% (0.53%) | -0.72% | +0.06% (0.66%) | -0.47% |
+    | 4 threads, 4 processors | 10 | +0.71% (1.09%) | -0.32% | +0.75% (1.13%) | -0.26% |
+
+    In the first run three blocks took 2.6% to 6.4% more processor time. In the second, the block of the
+    first passage took 10.40% more. Another job used nearly eight processors of the machine for one minute,
+    during about 50 seconds of its first new run and 10 seconds of its second. Whether that explains the
+    whole difference was not measured. The block counts, because no block was to be left out after its
+    result was known. The other nine lie between -1.15% and +0.94%. Their mean is -0.37% (0.21%) and their
+    median -0.53%. Both were worked out only afterwards and don't count for the rule. The peak memory in the
+    second run changed by +0.15% (0.20%).
+  * *Measured in the whole program, on public clips:* Five clips ran on hosted machines with 4 threads and
+    a 12 GB allowance, 17 pairs each. Two more were planned, but their download failed, so they have no
+    times:
 
     | Clip | Processor time, mean | Standard error |
     | --- | ---: | ---: |
@@ -3510,16 +3526,21 @@ future work does not repeat dead ends unless the listed assumptions change.
     | `sintel-cave-dark` | +0.16% | 0.11% |
 
     The reports of both programs were the same on all of these clips and passages.
-  * *Outcome:* Not taken for now, because the whole program had to show at least 70 core-seconds less on
-    the film, about 0.4%, and the passages don't show that reliably. They don't rule it out either, nor
-    the 1.0% of the timing program.
-  * *Root cause:* Not known why the passages vary more than the clips. The time of each function in the
-    whole program was not sampled. The timing program named the processor's instructions directly, and
-    the code on the branch uses the crate `wide`.
-  * *Revisit criteria:* A measurement of the whole program on the film's passages with a standard error
-    of at most 0.15%, or samples by function that show the gain. The code with its tests is on the
-    branch `perf/filter-windows-by-brackets`, commit 2d472c232. It was measured against its parent
-    9c2cf4e74.
+  * *Outcome:* Not taken. The rule was set before the run with 4 threads: the mean and the median of the
+    processor time at least 0.4% lower, and the mean at least two standard errors from zero. The run misses
+    it, also without that block. The rule allowed a second round of ten blocks, because the standard error
+    was above 0.25%. It was not run. It would have needed a mean of about -1.5% to bring both rounds to
+    -0.4%, and about -3.6% to bring them two standard errors from zero as well.
+  * *Root cause:* The search along a line is about a tenth of the program on the passages, so a tenth less
+    there is only 1.0% of the whole. Why the passages show less than that is not known. The runs vary too
+    much to rule out a small gain. The time of each function in the whole program was not sampled. The
+    timing program named the processor's instructions directly, and the code on the branch uses the crate
+    `wide`.
+  * *Revisit criteria:* When the search along a line takes a much larger share of the time, or with a
+    steadier measurement or samples by function that show at least 0.4% less processor time in the whole
+    program. The code with its proof and tests is on the branch `perf/filter-windows-by-brackets`, commit
+    e0aeddc8d. The measured program had the same code except for tests, comments and a check at compile
+    time. Its base was 9c2cf4e74.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
