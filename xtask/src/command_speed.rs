@@ -225,6 +225,9 @@ fn compare_runs(
     mut run: impl FnMut(Side, RuleSets) -> Result<Cost, String>,
 ) -> Result<Comparison, String> {
     let mut histories: BTreeMap<RuleSets, Vec<(Cost, Cost)>> = BTreeMap::new();
+    for line in fs::read_to_string("/proc/cpuinfo").unwrap_or_default().lines().filter(|line| line.starts_with("model name") || line.starts_with("cpu MHz")) {
+        eprintln!("THREADS {line}");
+    }
     // The first run of each program reads it and the clip from the disk.
     for side in [Side::Base, Side::Head] {
         run(side, RuleSets::Ofcom)?;
@@ -347,7 +350,8 @@ fn cost_of(mut command: Command) -> Result<Cost, String> {
         .spawn()
         .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
     let mut threads = BTreeMap::new();
-    let status = ended(&mut child, &mut threads)
+    let mut names = BTreeMap::new();
+    let status = ended(&mut child, &mut threads, &mut names)
         .map_err(|error| format!("cannot wait for {}: {error}", program.display()))?;
     let time = started.elapsed();
     if !status.success() {
@@ -358,6 +362,20 @@ fn cost_of(mut command: Command) -> Result<Cost, String> {
     }
     let processor = ticks_of_ended_children()? - ended_before;
     let busiest = threads.values().copied().max().unwrap_or(0);
+    let mut most: Vec<(u64, String)> = threads
+        .iter()
+        .map(|(id, &ran)| (ran / 1_000_000, names.get(id).cloned().unwrap_or_default()))
+        .collect();
+    most.sort_unstable();
+    most.reverse();
+    most.truncate(6);
+    eprintln!(
+        "THREADS {} {}ms {}ticks {} threads {most:?}",
+        program.display(),
+        time.as_millis(),
+        processor,
+        threads.len()
+    );
     Ok(Cost {
         time: u64::try_from(time.as_micros()).unwrap_or(u64::MAX),
         processor: microseconds(processor),
@@ -367,7 +385,11 @@ fn cost_of(mut command: Command) -> Result<Cost, String> {
 
 /// Waits for `child` and keeps the newest processor time of each of its threads in `threads`, in
 /// nanoseconds.
-fn ended(child: &mut Child, threads: &mut BTreeMap<u64, u64>) -> std::io::Result<ExitStatus> {
+fn ended(
+    child: &mut Child,
+    threads: &mut BTreeMap<u64, u64>,
+    names: &mut BTreeMap<u64, String>,
+) -> std::io::Result<ExitStatus> {
     let tasks = PathBuf::from(format!("/proc/{}/task", child.id()));
     loop {
         if let Some(status) = child.try_wait()? {
@@ -382,6 +404,9 @@ fn ended(child: &mut Child, threads: &mut BTreeMap<u64, u64>) -> std::io::Result
                 .and_then(|stat| stat.split_whitespace().next()?.parse().ok());
             if let (Some(id), Some(ran)) = (id, ran) {
                 threads.insert(id, ran);
+                if let Ok(name) = fs::read_to_string(task.path().join("comm")) {
+                    names.insert(id, name.trim().to_owned());
+                }
             }
         }
         thread::sleep(SAMPLED_EVERY);
