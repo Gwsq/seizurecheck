@@ -368,9 +368,18 @@ pub(super) struct EdgeQ {
 }
 
 /// The samples at an edge, before it and, if the scan had it at hand, after it, in ten bits each: the
-/// six lowest bits are left out. Bit 30 says whether the one after it is there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// six lowest bits are left out. Bit 30 says whether the one after it is there. Two edges are equal
+/// whether or not a scan had the sample after them at hand.
+#[derive(Clone, Copy, Debug)]
 struct Samples(u32);
+
+impl PartialEq for Samples {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 << 12 == other.0 << 12
+    }
+}
+
+impl Eq for Samples {}
 
 impl Samples {
     const HAS_NEXT: u32 = 1 << 30;
@@ -2074,7 +2083,7 @@ impl Ramp<i16> {
     )]
     fn in_q(edges: &[EdgeQ], k: usize, plane: &[i16], base: usize, stride: usize) -> Self {
         let edge = edges[k];
-        let place = base + edge.at() * stride;
+        let idx = base + edge.at() * stride;
         let sum = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
         let below = (sum >> 1) as i16;
         let above = ((sum + 3) >> 1) as i16;
@@ -2087,11 +2096,9 @@ impl Ramp<i16> {
             flip,
             high,
             low,
-            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || {
-                plane[place] ^ flip
-            }),
+            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || plane[idx] ^ flip),
             before_edge: edge.sample_for(edges[k - 1].extreme, 10, high, low - 1, || {
-                plane[place - stride] ^ flip
+                plane[idx - stride] ^ flip
             }),
         }
     }
@@ -2101,7 +2108,7 @@ impl Ramp<u32> {
     #[inline]
     fn in_u32(edges: &[EdgeQ], k: usize, plane: &[u32], base: usize, stride: usize) -> Self {
         let edge = edges[k];
-        let place = base + edge.at() * stride;
+        let idx = base + edge.at() * stride;
         let sum = from_q_u32(edges[k - 1].extreme) + from_q_u32(edge.extreme);
         let below = (sum >> 1) << 8;
         let above = u32::midpoint(sum, 3) << 8;
@@ -2114,11 +2121,9 @@ impl Ramp<u32> {
             flip,
             high,
             low,
-            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || {
-                plane[place] ^ flip
-            }),
+            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || plane[idx] ^ flip),
             before_edge: edge.sample_for(edges[k - 1].extreme, 10, high, low - 1, || {
-                plane[place - stride] ^ flip
+                plane[idx - stride] ^ flip
             }),
         }
     }
@@ -9624,6 +9629,100 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How many edges of a line hold the sample after them. Each has to be the picture's own.
+    fn next_samples_of_line(edges: &[EdgeQ], plane: &[u32], start: usize, stride: usize) -> usize {
+        let held = edges
+            .iter()
+            .filter(|edge| edge.samples.0 & Samples::HAS_NEXT != 0);
+        held.map(|edge| {
+            let next = to_q(plane[start + (edge.at() + 1) * stride]);
+            assert_eq!(
+                edge.samples.0 >> 20 & 0x3FF,
+                Samples::coarse(next),
+                "line from {start} by {stride}, edge at {}",
+                edge.at()
+            );
+        })
+        .count()
+    }
+
+    #[test]
+    fn every_sample_held_after_an_edge_is_the_pictures() {
+        let change = 20_u32 * LUMINANCE_UNITS_PER_CD_M2;
+        let dark = 200_u32 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let mut rng = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut draw = |below: u32| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (rng >> 40) as u32 % below
+        };
+        let mut held = [0_usize; 4];
+        for (width, height) in [(192, 108), (161, 113), (128, 96), (75, 131)] {
+            let plane: Vec<u32> = (0..width * height)
+                .map(|_| draw(250) * LUMINANCE_UNITS_PER_CD_M2 + draw(LUMINANCE_UNITS_PER_CD_M2))
+                .collect();
+            let mut quantized = vec![0_i16; plane.len()];
+            quantize_row(&plane, &mut quantized);
+            let limits = FastLaneLimitsQ::try_new(
+                FastLaneLimits::new(change, dark, u32::MAX),
+                width,
+                height,
+                true,
+            )
+            .expect("SDR limits");
+            let diagonals = width + height - 1;
+            let groups = |lines: usize| vec![true; lines.div_ceil(BAND_ROWS)];
+            for plane_q in [None, Some(quantized.as_slice())] {
+                let mut found = FastRowMajorQ::default();
+                scan_all4_q::<FullPass>(
+                    false,
+                    PlaneView {
+                        oracle: ExactLuminance::Plane(&plane),
+                        plane_q,
+                    },
+                    width,
+                    height,
+                    limits,
+                    None,
+                    0,
+                    true,
+                    true,
+                    true,
+                    true,
+                    &groups(height),
+                    &groups(width),
+                    &groups(diagonals),
+                    &groups(diagonals),
+                    false,
+                    &mut found,
+                );
+                for y in 0..height {
+                    held[0] +=
+                        next_samples_of_line(&found.row_lanes[y].edges, &plane, y * width, 1);
+                }
+                for x in 0..width {
+                    held[1] += next_samples_of_line(&found.col_lanes[x].edges, &plane, x, width);
+                }
+                for d in 0..diagonals {
+                    let start = if d < height {
+                        (height - 1 - d) * width
+                    } else {
+                        d + 1 - height
+                    };
+                    held[2] +=
+                        next_samples_of_line(&found.dr_lanes[d].edges, &plane, start, width + 1);
+                    let start = if d < width {
+                        d
+                    } else {
+                        (d + 2 - width) * width - 1
+                    };
+                    held[3] +=
+                        next_samples_of_line(&found.dl_lanes[d].edges, &plane, start, width - 1);
+                }
+            }
+        }
+        assert!(held.iter().all(|&count| count > 1000), "{held:?}");
     }
 
     #[test]
