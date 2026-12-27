@@ -7085,6 +7085,7 @@ impl BandRing<'_> {
         let blk1 = self.bs_blk1;
         let ring = self.bs_ring;
         let bs = self.bs.as_deref_mut().expect("bs mode");
+        crate::dbg_count::site(0);
         let (delta, paused_total, newest_mask) = record_bs_tile::<false>(
             bs,
             blk0,
@@ -7397,6 +7398,7 @@ impl BandRing<'_> {
                         && parent_fall[..n] == c_fall[..n]));
 
             if all_attached {
+                crate::dbg_count::site(1);
                 let (sd, sp, sn) = record_bs_tile_opt_ns_pn(
                     parent,
                     blk0,
@@ -7441,6 +7443,7 @@ impl BandRing<'_> {
 
             if all_detached {
                 if parent_any {
+                    crate::dbg_count::site(2);
                     (p_delta, p_paused, p_newest) = record_bs_tile::<false>(
                         parent,
                         blk0,
@@ -7461,6 +7464,7 @@ impl BandRing<'_> {
                     parent.expire_tile(blk0, blk1, old_wf, new_wf, p_ring, &mut p_delta);
                 }
                 if child_any {
+                    crate::dbg_count::site(3);
                     (c_delta, c_paused, c_newest) = record_bs_tile_opt_ns_pn(
                         child,
                         blk0,
@@ -7479,6 +7483,7 @@ impl BandRing<'_> {
                 {
                     child.expire_tile(blk0, blk1, old_wf, new_wf, c_ring, &mut c_delta);
                 }
+                if parent_any && child_any { for i in 0..n { if (c_rise[i] | c_fall[i]) != 0 && c_rise[i] == parent_rise[i] && c_fall[i] == parent_fall[i] { crate::dbg_count::add(440, 1); if parent.same_state(child, blk0 + i) { crate::dbg_count::add(441, 1); } } } }
             } else {
                 let (pd, pp, pn, cd, cp, cn, newly_det) = record_twin_pair_mixed_bs(
                     parent,
@@ -13867,6 +13872,7 @@ fn record_twin_pair_mixed_bs(
             }
         }
         if shared_tr != 0 {
+            crate::dbg_count::site(4);
             let em = p_em.as_ref().expect("p_em initialized when shared_tr != 0");
             if let Some((out_ns, out_pn)) = out_child_ns_pn.as_mut() {
                 run_bs_masked_tr::<true>(
@@ -13935,6 +13941,7 @@ fn record_twin_pair_mixed_bs(
             }
         }
         if p_det_tr != 0 {
+            crate::dbg_count::site(5);
             let em = p_em.as_ref().expect("p_em initialized when p_det_tr != 0");
             run_bs_masked_tr::<false>(
                 parent,
@@ -13974,6 +13981,7 @@ fn record_twin_pair_mixed_bs(
             }
         }
         if c_det_tr != 0 {
+            crate::dbg_count::site(6);
             let em = c_em.as_ref().expect("c_em initialized when c_det_tr != 0");
             if let Some((out_ns, out_pn)) = out_child_ns_pn.as_mut() {
                 run_bs_masked_tr::<true>(
@@ -14014,6 +14022,7 @@ fn record_twin_pair_mixed_bs(
             }
         }
         c_acc.flush_into(&mut c_delta, &mut c_paused);
+        let mut both = c_det_tr & p_tr_mask; while both != 0 { let i = both.trailing_zeros() as usize; both &= both - 1; if c_rise[i] == parent_rise[i] && c_fall[i] == parent_fall[i] { crate::dbg_count::add(440, 1); if parent.same_state(child, blk0 + i) { crate::dbg_count::add(441, 1); } } }
     }
 
     (

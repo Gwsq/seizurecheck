@@ -4589,6 +4589,7 @@ fn run_all6_p1_parts(
                             };
 
                             for &(bpos, children, n_children) in &plan_ref.twin_groups {
+                                crate::dbg_count::bpos(bpos, if n_children == 0 { 15 } else { children[0] });
                                 if n_children == 0 {
                                     match batch_count_dets_ref[bpos] {
                                         Detection::Luminance(di) => {
@@ -5037,6 +5038,7 @@ fn run_all6_p1_parts(
                                     }
                                 }
                             }
+                            crate::dbg_count::bpos(15, 15); crate::dbg_count::site(7);
 
                             // Where the `AdmitAll` counts start a run, for the maps.
                             for (map, &bpos) in mapped_counts_ref.iter().enumerate() {
@@ -5938,6 +5940,7 @@ fn run_all6_p1_parts(
                     .and_then(|np| counter.hist_total_at(np))
                     .unwrap_or(u64::MAX);
                 let active_fail = counter.hist_total_at(fail_p).unwrap_or(u64::MAX);
+                crate::dbg_count::frame(bpos, _rec_plan.now, _rec_plan.now + 1 - _rec_plan.window_from, &hist_totals);
                 let paused_ub = counter.hist_paused_total();
                 let newest_pause = counter.newest_after_a_pause();
                 per_f_stats.push(BposFrameStat {
@@ -7347,6 +7350,7 @@ impl Analyzer {
             self.whole_snapshots_asked_for +=
                 in_phase_1.filter(|&&asked| asked).count() + later.count();
         }
+        crate::dbg_count::FRAME_PX.store(u64::from(self.frame.width) * u64::from(self.frame.height), std::sync::atomic::Ordering::Relaxed);
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,

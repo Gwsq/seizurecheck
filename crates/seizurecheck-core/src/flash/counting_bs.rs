@@ -2207,6 +2207,11 @@ impl BitSlicedBand {
         self.band_epoch = new_epoch;
     }
 
+    pub(crate) fn same_state(&self, other: &Self, blk: usize) -> bool {
+        let (a, b) = (&self.core[blk], &other.core[blk]);
+        self.band_epoch == other.band_epoch && a.cnt == b.cnt && a.last_tr_off == b.last_tr_off && a.has_dir == b.has_dir && a.last_dir == b.last_dir
+    }
+
     /// Returns this band's current bit-sliced epoch (`0` if uninitialized).
     #[inline]
     pub(crate) fn band_epoch(&self) -> FrameNumber {
@@ -3059,6 +3064,7 @@ impl BitSlicedBand {
                 if need_ge == 0 {
                     if same_dir_tr == tr && exp == 0 {
                         set_masks_u6(&mut core.last_tr_off, tr, &em.now_cm);
+                        crate::dbg_count::word(now, tr, true, true, 0, 0, &core.cnt);
                         return (0, 0, false);
                     }
                     (tr & !same_dir_tr, 0_u64)
@@ -3105,6 +3111,7 @@ impl BitSlicedBand {
             self.record_paused_block(blk, paused_new, now, em, acc);
         }
 
+        crate::dbg_count::word(now, tr, false, (dec | inc) == 0, exp, new_start, &self.core[blk].cnt);
         (new_start, paused_new, may_be_ge6)
     }
 
