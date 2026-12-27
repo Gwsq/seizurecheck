@@ -532,22 +532,25 @@ impl RuleState {
     }
 
     /// Whether a kind of flash that reads the counting stage `counting_idx`
-    /// has at least one transition less than its rings can tell on enough
-    /// pixels, whose number at each count is in `hist_totals`. The tally
-    /// begins there.
+    /// has as many transitions as its rings can tell on enough pixels, whose
+    /// number at each count is in `hist_totals`. Without `slices` the tally
+    /// begins one transition earlier, so that it only has to go on when its
+    /// number is read.
     pub(super) fn needs_tally(
         &self,
         counting_idx: usize,
         counting_for: &[usize],
         hist_totals: &[u64; 12],
         frame_pixels: u64,
+        slices: bool,
     ) -> bool {
         let area = &self.rule_set.luminance_flash.area;
         self.kinds.iter().any(|state| {
             counting_for[state.counting] == counting_idx
                 && self.judges(state.kind)
                 && area.is_exceeded(
-                    hist_totals[self.count_and_cap(state.kind).1 as usize - 2],
+                    hist_totals
+                        [self.count_and_cap(state.kind).1 as usize - 2 + usize::from(slices)],
                     frame_pixels,
                 )
         })

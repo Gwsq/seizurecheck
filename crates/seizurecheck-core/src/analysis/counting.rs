@@ -614,9 +614,15 @@ impl CountingStage {
             number,
             window_from,
             merge_from,
-            runs_at(self.transition_limit),
+            self.tallied_from(),
             bands,
         );
+    }
+
+    /// The number of runs a tally begins at. One of bit slices takes the counts over whole, so it
+    /// needs no head start.
+    pub(super) fn tallied_from(&self) -> usize {
+        runs_at(self.transition_limit) + usize::from(self.counter.is_bitsliced())
     }
 
     /// Counts the admitted transitions of the next frame whose admission is

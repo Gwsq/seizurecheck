@@ -45,7 +45,11 @@ counting stage keeps already and leaves the counting itself alone.
   unpacked rings therefore writes down the starts it drops while they are inside the window. So the
   count does not depend on the frame at which the tally begins, nor on which rule sets run together
   or whether frames come in batches.
-* It runs only while the count of a rule set is at the limit or over it, and only for the bands of
+* Bit slices, which batches use, hold the whole count of up to 63 runs of each pixel already, as it
+  stands at the last frame of the batch. There a tally takes these counts over once and then steps
+  them from frame to frame. It keeps no starts of its own, and it begins only with a pixel over the
+  limit, because it can't miss a run by beginning later.
+* Everywhere else it runs only while the count of a rule set is at the limit or over it, and only for the bands of
   rows with a pixel that near the limit. It also runs in the frames read before a time range.
 * The count is the largest number of runs that enough pixels have, in the area or the window the
   rule set asks for. That is the reading the count over the whole video has already
@@ -76,8 +80,9 @@ a failure as a lower bound.
 
 * Good, because twelve flashes a second read "24 transitions a second (max 6)".
 * Good, because the chart of the HTML report shows how the count rises and falls above the limit.
-* Bad, because frames near the limit take longer and keep one bit per pixel for each frame with a
-  start in the window. On stripes that flash over the whole frame, in 10 bits at 60 frames a second,
+* Bad, because frames near the limit take longer. A tally that counts for itself keeps one bit per
+  pixel for each frame with a start in the window, and one that takes the counts of bit slices keeps
+  6 bits per pixel. On stripes that flash over the whole frame, in 10 bits at 60 frames a second,
   all six rule sets peaked at 1,506 bytes per pixel with this and the other flash changes of 0.6.0,
   and at 1,266 without them. [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md)
   raises the memory estimates for it.
