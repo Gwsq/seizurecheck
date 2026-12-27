@@ -2593,28 +2593,34 @@ again as well, but nearly every frame took new ones. The pattern check still rea
 handed back, because it looks back over the last 32 frames. The buffers now wait until their last reader is
 done, and a new frame takes the first free one.
 
-Taking and handing back these buffers runs on one thread, and so does the step that enters the results of a
-batch frame by frame, which holds [the cheaper look at a sample](#flashes-that-move). Other work can run beside
-them, such as pattern scans or the last step of the batch before, so a check may gain less than the figures
-below. Both were timed on 2026-12-27 in programs of 4dd7f5df and f433fd8c with clocks added, with all six rule
-sets and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in these
-figures. Twelve public clips with 2,176 frames in batches ran on four hosted Linux runners, each clip four times
-with each program in the order before, after, after, before. The figures are the mean time for all twelve:
+Taking these buffers runs on one thread. So does the step that enters the results of a batch frame by frame,
+which holds [the cheaper look at a sample](#flashes-that-move) and hands the buffers back. Pattern scans can
+run beside both, and the last parallel step of the batch before can run beside taking the buffers, so a check
+may gain less than the figures below.
+
+Both were timed on 2026-12-27 in programs of 4dd7f5df and f433fd8c with clocks added, with all six rule sets
+and `--threads 4`. The later choice of the first free buffer, in place of the oldest only, is not in these
+figures. Twelve public clips ran, each on one of four hosted Linux runners and in the order before, after,
+after, before, twice. In them 2,176 frames were checked in batches. The figures are the mean time for all
+twelve clips:
 
 | Step | Before | After |
 | --- | ---: | ---: |
 | Entering the results, with the look at the samples | 425.6 ms | 399.7 ms |
 | Taking the buffers | 44.5 ms | 22.1 ms |
+| The parallel work, which mostly includes taking the buffers | 32,884.6 ms | 33,019.2 ms |
 
-Each frame of a batch needs two buffers. Of 4,352, the check took 4,254 new ones before and 1,630 after. The start of a
-clip always needs new ones, and most of these clips are short. The parallel work took 0.4% longer and
-preparing the frames 3.7%, between 8% less and 21% more on the four runners, so neither shows a clear
-difference.
+The parallel work differs more from run to run than the two other steps gain together, so no gain shows
+there. Preparing the frames took 3.7% longer, between 8% less and 21% more on the four runners, which
+shows no clear difference either.
+
+Each frame of a batch needs two buffers. Of 4,352, the check took 4,254 new ones before and 1,630 after.
+The start of a clip always needs new ones, and most of these clips are short.
 
 The analysis also compared the saturated red of two photometric models anew for every batch, and now does it
-once a check. That belongs to the planning of a batch, which was only timed together with the wait for the
-decoder, so its gain is not known. The time of a whole check was not measured either. The most memory of a
-check stayed the same.
+once for each analysis. That belongs to the planning of a batch, which was only timed together with the wait
+for the decoder, so its gain is not known. The time of a whole check was not measured either. The most memory
+of a single clip differed by up to about 2% in both directions between the same two programs.
 
 ### Fine patterns under WCAG at other sizes than 1080p
 
