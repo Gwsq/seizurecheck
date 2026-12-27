@@ -2827,7 +2827,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     took between -0.71% and +0.24% processor time on nine hosted runners. The same clip ten times in a row
     took -0.60%, -0.91%, -0.53% and -0.03% on four of them and -1.62% and +1.41% on two whose runs varied
     more. The median peak rose by 81 to 98 MiB on the clip and by 39 to 59 MiB on the long one, from about
-    1.9 and 2.0 GiB.
+    1.8 and 2.0 GiB. Cuts of 24 s of the film with 8 threads, 4 runs each, took 1.4% and 3.3% more, within
+    the scatter of the runs, with a peak about 10 MiB lower.
   * *Root cause:* FFmpeg clears each new buffer. While frames hold its buffers it needs more of them, all
     in the first part of a video. On a short clip that costs what the copy cost.
   * *Revisit criteria:* When the higher peak is acceptable or gone. The change needs `unsafe` code that
