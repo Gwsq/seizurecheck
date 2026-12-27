@@ -2179,7 +2179,19 @@ fn refine_for_probe_q_walk(
 ) -> (usize, usize) {
     if let Some(pq) = view.plane_q {
         let ramp = Ramp::in_q(edges, k);
-        return refine_for_probe_on(edges, pq, ramp, base, stride, k, need_lo, need_hi);
+        let raw = edges[k].at();
+        let first = if ramp.at_edge >= ramp.high {
+            (ramp.before_edge >= ramp.high && raw > need_lo && raw >= 2).then(|| base + (raw - 2) * stride)
+        } else if ramp.at_edge < ramp.low {
+            (raw < need_hi).then(|| base + (raw + 1) * stride)
+        } else {
+            Some(base + raw.max(1) * stride - stride)
+        };
+        let address = first.and_then(|i| pq.get(i)).map(|x| std::ptr::from_ref(x) as usize);
+        let out = refine_for_probe_on(edges, pq, ramp, base, stride, k, need_lo, need_hi);
+        let e = edges[k];
+        crate::dbg_count::call(k, stride, address, e.is_refined(), (raw, e.at()));
+        return out;
     }
     let ExactLuminance::Plane(plane) = view.oracle else {
         unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
@@ -2574,13 +2586,57 @@ fn probe_step_q_bracket(
     )
 }
 
+/// Whether the brackets of the four edges alone refuse the step. `b` holds those of `k`, `k - 2`, `k - 1`, `k - 3`.
+fn dbg_refused(b: [(usize, usize); 4], k: usize, m: usize, longest: usize) -> bool {
+    let (pk_min, pk_max) = (b[0].0.saturating_sub(b[1].1), b[0].1.saturating_sub(b[1].0));
+    let (pp_min, pp_max) = (b[2].0.saturating_sub(b[3].1), b[2].1.saturating_sub(b[3].0));
+    pk_max < SHORTEST_PERIOD_STEPS || pk_min > longest || pp_max < SHORTEST_PERIOD_STEPS || pp_min > longest
+        || !within_3_8_interval(pk_min, pk_max, pp_min, pp_max)
+        || (k == 3 && pp_min > pk_max) || (k == m && pk_min > pp_max)
+}
+
+fn probe_step_q_refine(
+    edges: &mut [EdgeQ], view: PlaneView<'_>, base: usize, stride: usize, k: usize, m: usize, longest: usize,
+    lk: usize, rk: usize, lk2: usize, rk2: usize, lk1: usize, rk1: usize, lk3: usize, rk3: usize,
+    pk_min: usize, pk_max: usize, pp_min: usize, pp_max: usize, unr_k: usize, unr_p: usize,
+) -> bool {
+    use crate::dbg_count::{CALLS, add, tick};
+    let before = CALLS.get();
+    let ok = probe_step_q_refine_inner(
+        edges, view, base, stride, k, m, longest, lk, rk, lk2, rk2, lk1, rk1, lk3, rk3, pk_min, pk_max, pp_min,
+        pp_max, unr_k, unr_p,
+    );
+    let n = CALLS.get() - before;
+    add(200, 1); add(202, n); add(270 + (n as usize).min(9), 1);
+    if !ok {
+        add(201, 1); add(203, n); add(280 + (n as usize).min(9), 1);
+        if tick(16) {
+            let b = [(lk, rk), (lk2, rk2), (lk1, rk1), (lk3, rk3)];
+            let mut c = edges.to_vec();
+            let mut c_end = EdgeQ::new(edges[m].at() + 1, false, i16::MIN, i16::MIN);
+            c_end.mark_refined();
+            c.push(c_end);
+            let mut one = false; let mut unresolved = 0;
+            for (i, at) in [k, k - 2, k - 1, k - 3].into_iter().enumerate() {
+                if b[i].0 == b[i].1 { continue; }
+                unresolved += 1;
+                if at >= 1 && at < m { refine_single_edge_q(&mut c, view, base, stride, at); }
+                let mut x = b; x[i] = (c[at].at(), c[at].at());
+                one |= dbg_refused(x, k, m, longest);
+            }
+            add(204, 1); add(205, n); add(206, u64::from(one)); add(207, if one { n } else { 0 }); add(208, unresolved);
+        }
+    }
+    ok
+}
+
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::similar_names,
     reason = "outlined strided ramp-walk refinement keeps probe_step_q_bracket tiny and spill-free"
 )]
-fn probe_step_q_refine(
+fn probe_step_q_refine_inner(
     edges: &mut [EdgeQ],
     view: PlaneView<'_>,
     base: usize,
@@ -2713,6 +2769,38 @@ fn window_failing_q(
     ok_bits: &mut u32,
 ) -> Option<usize> {
     let w = *window.start();
+    use crate::dbg_count::{CALLS, add, tick};
+    let before = CALLS.get();
+    let mut free = 0_u32;
+    let sampled = tick(16);
+    if sampled {
+        // The steps that fail without a read, before the window reads anything.
+        let from = w - 3;
+        let mut c = edges[from..(*window.end() + 2).min(edges.len())].to_vec();
+        if from > 0 { c.insert(0, edges[from - 1]); } else { c.insert(0, edges[0]); }
+        let mut get = |k: usize| if edges[k].is_refined() || k == 0 { (edges[k].at(), edges[k].at()) } else { fast_edge_bracket_q(&mut c, k - from + 1) };
+        for k in window.clone() {
+            if (*ok_bits >> (k - w)) & 1 == 0 {
+                let b = [get(k), get(k - 2), get(k - 1), get(k - 3)];
+                if dbg_refused(b, k, m, longest) { free |= 1 << (k - w); }
+            }
+        }
+    }
+    let end = |failed: Option<usize>| {
+        let n = CALLS.get() - before;
+        if n == 0 { add(209, 1); return; }
+        let Some(k) = failed else { add(216, 1); add(217, n); return };
+        add(210, 1); add(211, n);
+        if sampled {
+            add(212, 1); add(213, n);
+            let below = free & ((1_u32 << (k - w)) - 1);
+            if below != 0 {
+                add(214, 1); add(215, n);
+                let d = (k - w) - (31 - below.leading_zeros() as usize);
+                add(290 + d, 1); add(300 + d, n);
+            }
+        }
+    };
     for k in window.rev() {
         let bit = k - w;
         if (*ok_bits >> bit) & 1 != 0 {
@@ -2723,9 +2811,11 @@ fn window_failing_q(
         } else {
             let adv = (k + 1) - w;
             *ok_bits = if adv < 32 { *ok_bits >> adv } else { 0 };
+            end(Some(k));
             return Some(k + 1);
         }
     }
+    end(None);
     None
 }
 
@@ -2815,6 +2905,7 @@ fn runs_around_window_q(
     mut visit: impl FnMut(&[EdgeQ], usize, usize, [bool; 2]),
 ) -> Option<usize> {
     let count = m + 1;
+    crate::dbg_count::HIT.set(true);
 
     let mut w1 = end_w;
     while w1 < m {
@@ -3030,6 +3121,7 @@ pub(super) fn probe_and_collect_strong_pixels_q(
     band_finest: u64,
     runs_out: &mut Vec<(u16, u16)>,
 ) -> (bool, usize) {
+    let _line = crate::dbg_count::Line::new(0, edges.len());
     let mut pixels = 0_usize;
     let mut prev_end = 0_usize;
     let visit = |edges: &[EdgeQ], start: usize, end: usize, cut| {
@@ -3072,6 +3164,7 @@ pub(super) fn probe_and_collect_runs_q(
     extent: &mut (usize, usize),
     runs: &mut Vec<(usize, usize)>,
 ) -> (bool, usize) {
+    let _line = crate::dbg_count::Line::new(1, edges.len());
     let mut any = false;
     let mut pixels = 0_usize;
     let mut prev_end = 0_usize;
@@ -4497,6 +4590,7 @@ fn probe_and_write_compact_chains_q_impl(
         return None;
     }
     let mut emit_state = CompactEmitState::default();
+    let _line = crate::dbg_count::Line::new(if active_least == least { 2 } else { 3 }, edges.len());
 
     if active_least < 2 || m >= 2048 {
         if already_finalized {
