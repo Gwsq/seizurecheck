@@ -15,7 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: record, ref: 661125381da4627807fcc38741ca62fdeb57a61e}
+          - {issue: head, what: lint, ref: ddf78fa4c2c6f4d1a64faec938edb8f6380e2287}
+          - {issue: head, what: cli-steps, ref: ddf78fa4c2c6f4d1a64faec938edb8f6380e2287}
+          - {issue: head, what: xtask, ref: ddf78fa4c2c6f4d1a64faec938edb8f6380e2287}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
