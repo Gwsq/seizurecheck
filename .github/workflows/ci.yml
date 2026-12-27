@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - {issue: head, what: "lines,big-buck-bunny-fast-cuts-1080p30.mp4", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "lines,tears-of-steel-robots-bridge-1080p.mov", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
+          - {issue: head, what: "lines,tears-of-steel-bridge-daylight.mov", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
           - {issue: head, what: "lines,tears-of-steel-street-pan.mov", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
