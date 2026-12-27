@@ -127,8 +127,12 @@ ParallelHash256 hashes blocks on several threads. SHA-256 takes a third to a six
 processors with instructions for it.
 
 * Good, because the program gets simpler or stays as it is.
+* Good, because `sha256sum`, `shasum` on macOS and `Get-FileHash` on Windows can check SHA-256, but
+  not SHA3-256.
 * Bad, because the value in the report changes, and
   [ADR 0027](0027-command-defaults-exit-codes-and-report.md) chose SHA3-256.
+  martinfrancois decided on 2026-12-27 to keep SHA3-256, before version 1.0.0 fixes the field.
+  [Reading the output](../reading-the-output.md) names a command that checks it.
 * Bad, because no common tool can check a value of ParallelHash256.
 
 ## More Information
