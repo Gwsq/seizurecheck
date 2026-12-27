@@ -1842,6 +1842,14 @@ pub(crate) struct BandDeltaPlan {
     fast_bmp: bool,
 }
 
+impl BandDeltaPlan {
+    /// How many frames a block is counted back or forward over.
+    #[inline]
+    pub(crate) fn changed_frames(&self) -> usize {
+        self.dec_len + self.inc_len
+    }
+}
+
 impl BitSlicedBand {
     #[cfg(test)]
     pub(crate) fn new(pixels: usize) -> Self {

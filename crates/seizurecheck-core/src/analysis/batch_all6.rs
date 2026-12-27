@@ -10046,8 +10046,7 @@ fn prepare_fused_snaps_band_plan<'a>(
             }
         }
     }
-    // Bounds alone start no walker. They mostly read few blocks, each counted back by itself, and
-    // a walker steps every block of the band.
+    // Bounds alone start no walker here. See `BLOCKS_BACK_BEFORE_A_WALKER`.
     let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
     FusedSnapsBandPlan {
         ctx,
@@ -10056,6 +10055,12 @@ fn prepare_fused_snaps_band_plan<'a>(
         bounds_by_frame,
     }
 }
+
+/// How much counting back by itself bounds may take on one counter of a band, in frames times
+/// blocks for each block of the band, before a walker takes over. Bounds often read a few blocks
+/// at the edge of an area, but every block where the area is empty or scattered. A walker steps
+/// every block once for each frame, so what is lost to counting back stays a small part of that.
+const BLOCKS_BACK_BEFORE_A_WALKER: usize = 8;
 
 /// Computes the exact band-local bounding box of pixels with `> place` runs in
 /// `[target_wf, target_frame]` for a bit-sliced band (with optional twin parent).
@@ -10077,6 +10082,7 @@ fn bounds_at_frame_bs_band(
     place: usize,
     target_frame: FrameNumber,
     target_wf: FrameNumber,
+    counted_back: &mut usize,
 ) -> Option<Bounds> {
     let blocks_per_row = width / 64;
     let thresh = place + 1;
@@ -10086,7 +10092,7 @@ fn bounds_at_frame_bs_band(
     let parent_dp = parent
         .filter(|_| parent_cnt.is_none())
         .map(|(p, _)| p.build_delta_plan(target_frame, target_wf));
-    let block_mask = |row: usize, bx: usize| -> u64 {
+    let mut block_mask = |row: usize, bx: usize| -> u64 {
         let blk = row * blocks_per_row + bx;
         let (band, cnt, dp) = match parent {
             Some((p, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => (p, parent_cnt, &parent_dp),
@@ -10095,7 +10101,9 @@ fn bounds_at_frame_bs_band(
         match cnt {
             Some(cnt) => crate::flash::counting_bs::cnt_ge_mask(&cnt[blk], thresh),
             None => {
-                band.active_mask_with_plan(blk, dp.as_ref().expect("plan without counts"), thresh)
+                let dp = dp.as_ref().expect("plan without counts");
+                *counted_back += dp.changed_frames();
+                band.active_mask_with_plan(blk, dp, thresh)
             }
         }
     };
@@ -10284,6 +10292,8 @@ struct SnapCountings<'a> {
     /// Whether every block of a twin still follows its parent, once asked.
     attached: Vec<Option<bool>>,
     walkers: Vec<Option<crate::flash::counting_bs::BandCntWalker<'a>>>,
+    /// The frames that bounds counted back, summed over the blocks they read of each counter.
+    counted_back: Vec<usize>,
 }
 
 impl<'a> SnapCountings<'a> {
@@ -10294,6 +10304,7 @@ impl<'a> SnapCountings<'a> {
             attached: vec![None; countings.len()],
             countings,
             walkers: plan.ctx.ci_to_p1.iter().map(|_| None).collect(),
+            counted_back: vec![0; plan.ctx.ci_to_p1.len()],
         }
     }
 
@@ -10331,11 +10342,12 @@ impl<'a> SnapCountings<'a> {
     }
 
     /// Steps the running counts of a source back to one frame, for the counters that the snapshots
-    /// of more than one frame read.
+    /// of more than one frame read, and those that bounds counted back a lot.
     fn step_to(&mut self, source: &SnapSource<'a>, frame: FrameNumber, window_from: FrameNumber) {
         for (ci, counting) in core::iter::once((source.ci, source.own)).chain(source.parent) {
-            if self.ci_use_walker[ci]
-                && let Some(bs) = counting.bit_slices
+            if let Some(bs) = counting.bit_slices
+                && (self.ci_use_walker[ci]
+                    || self.counted_back[ci] > BLOCKS_BACK_BEFORE_A_WALKER * bs.num_blocks)
             {
                 self.walkers[ci]
                     .get_or_insert_with(|| crate::flash::counting_bs::BandCntWalker::new(bs))
@@ -10683,6 +10695,7 @@ fn run_fused_snaps_on_band(
             let [self_cnt, parent_cnt] = countings
                 .walkers_of(&source)
                 .map(|walker| walker.map(crate::flash::counting_bs::BandCntWalker::cnt));
+            let mut counted_back = 0;
             bounds_out[j_idx] = bounds_at_frame_bs_band(
                 source.own.bit_slices.expect("bitsliced band"),
                 source.parent_bit_slices(),
@@ -10694,7 +10707,11 @@ fn run_fused_snaps_on_band(
                 bjob.place,
                 bjob.target_frame,
                 bjob.target_wf,
+                &mut counted_back,
             );
+            for (ci, _) in core::iter::once((source.ci, source.own)).chain(source.parent) {
+                countings.counted_back[ci] += counted_back;
+            }
         }
     }
 
