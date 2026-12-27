@@ -1,0 +1,25 @@
+# Experiment: on which public clips the changed loops run at all. Never merged.
+name: Where the clips go
+on:
+  push:
+    branches: [tmp/900-prof-ci]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - run: |
+          gh run download 52058676640 -R ${{ github.repository }} -n program-fl1 -D p; chmod +x p/*; ls p
+          sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          which perf || { sudo apt-get update -q >/dev/null; sudo apt-get install -yq linux-perf >/dev/null 2>&1 || sudo apt-get install -yq linux-tools-common "linux-tools-$(uname -r)" >/dev/null; }
+          for c in tears-of-steel-dark-interior.mov sintel-cave-dark.mkv big-buck-bunny-fast-cuts-1080p30.mp4 tears-of-steel-credits-crawl.mov tears-of-steel-bridge-daylight.mov tears-of-steel-street-pan.mov big-buck-bunny-fade-to-black-1080p30.mp4 big-buck-bunny-meadow-1080p60.mp4; do
+            curl -sSfL --retry 5 -O "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips/$c"
+            perf record -q -e cpu-clock -F 499 -o x.perf p/fl1 --threads 4 --memory 8GB --no-html --json r.json "$c" > /dev/null; e=$?
+            perf report -q -i x.perf --no-children -F overhead,symbol 2>/dev/null > sym
+            awk -v c=$c -v e=$e '{sub("%","",$1); a+=$1} /measure_strip_dual_own_8_bits/{d+=$1} /measure_strip_dual_own_8_inner/{f+=$1} /all6/{b+=$1} /detect_short_turns_bits/{s+=$1} /detect_turns_and_joint_bits/{t+=$1} /turn_mask_q_block/{m+=$1} END{printf "CLIP %s exit %s: sum %.1f; luminance in the batch %.2f, in the fused pass %.2f; all6 %.2f; short turns %.2f; shared turns %.2f; turn masks %.2f\n",c,e,a,d,f,b,s,t,m}' sym
+            echo "TOP $c"; head -12 sym | cut -c1-170
+          done
