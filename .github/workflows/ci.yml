@@ -15,12 +15,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "lint", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
-          - {issue: head, what: "core-pattern", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
-          - {issue: head, what: "agreement", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
-          - {issue: head, what: "film-tears_of_steel_720p.mov-00:01:00-00:01:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
-          - {issue: head, what: "film-tears_of_steel_720p.mov-00:05:00-00:05:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
-          - {issue: head, what: "film-tears_of_steel_720p.mov-00:08:00-00:08:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "step-memory", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "real-steps", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "lint", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "core-analysis", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "core-pattern", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "core-rest", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "agreement", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
+          - {issue: head, what: "xtask", ref: bbd76bee86cbc3740c4e19b6f698e295fae83798}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
