@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     mpsc,
 };
 
@@ -993,27 +993,39 @@ impl Reading {
     }
 }
 
-/// Every so many frames a search reads part of the lines first whatever the ones before needed.
-/// Once every line is read at once, nothing else shows that part of them is enough again.
+/// Every so many searches that would read every line at once, one reads part of them first. Without
+/// it, nothing would show again that part of them is enough: one frame that needs every line would
+/// decide for the rest of the video. Why:
+/// `docs/adr/0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md`.
 const PART_FIRST_EVERY: u32 = 16;
 
 /// Whether part of the lines was enough for the newest frame that was read that way.
 #[derive(Default)]
-struct NewestPart(AtomicU64);
+struct NewestPart {
+    /// The number of that frame, and in the lowest bit whether part of the lines was too little.
+    entry: AtomicU64,
+    /// The searches that came after such a frame. Frame numbers would not do instead: a repeated
+    /// picture gets no search, so all numbers that ask for a trial could fall on such pictures.
+    after_too_little: AtomicU32,
+}
 
 impl NewestPart {
     fn record(&self, number: u32, was_too_little: bool) {
         let entry = u64::from(number) << 1 | u64::from(was_too_little);
-        self.0.fetch_max(entry, Ordering::Relaxed);
+        self.entry.fetch_max(entry, Ordering::Relaxed);
     }
 
-    /// How the first search of the frame `number` goes about it.
-    fn reading_for(&self, number: u32) -> Reading {
-        let was_too_little = self.0.load(Ordering::Relaxed) & 1 == 1;
-        if was_too_little && !number.is_multiple_of(PART_FIRST_EVERY) {
-            Reading::EveryLine
-        } else {
+    /// How the first search of the next frame goes about it.
+    fn next_reading(&self) -> Reading {
+        let was_too_little = self.entry.load(Ordering::Relaxed) & 1 == 1;
+        if !was_too_little {
+            return Reading::PartFirst;
+        }
+        let before = self.after_too_little.fetch_add(1, Ordering::Relaxed);
+        if before % PART_FIRST_EVERY == PART_FIRST_EVERY - 1 {
             Reading::PartFirst
+        } else {
+            Reading::EveryLine
         }
     }
 }
@@ -1050,15 +1062,11 @@ struct SharedState {
 }
 
 impl SharedState {
-    /// How the search `place` of the frame `number` goes about it, after a search of the same frame
-    /// that needed `before`.
-    fn reading(&self, number: u32, place: usize, before: Option<Reading>) -> Reading {
-        #[cfg(test)]
-        if let Some(&seed) = self.drawn_readings.get() {
-            return drawn_reading(seed, number, place);
-        }
-        let _ = place;
-        before.unwrap_or_else(|| self.newest_part.reading_for(number))
+    /// How the search `place` of the frame `number` goes about it, if a test draws that.
+    #[cfg(test)]
+    fn drawn_reading(&self, number: u32, place: usize) -> Option<Reading> {
+        let seed = *self.drawn_readings.get()?;
+        Some(drawn_reading(seed, number, place))
     }
 
     fn enqueue(&self, job: PreScanJob) -> (Option<WorkerScratch>, bool) {
@@ -1684,7 +1692,9 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
     let mut before = None;
     for (place, plan) in job.plans.into_iter().enumerate() {
         let reading = if allow_sampled {
-            shared.reading(job.number, place, before)
+            #[cfg(test)]
+            let before = shared.drawn_reading(job.number, place).or(before);
+            before.unwrap_or_else(|| shared.newest_part.next_reading())
         } else if job.prefer_direct_compact {
             Reading::Map
         } else {
@@ -1850,31 +1860,128 @@ fn drawn_reading(seed: u32, number: u32, place: usize) -> Reading {
 #[cfg(test)]
 mod tests {
     use super::{
-        AsyncPatternBounds, Bands, PART_FIRST_EVERY, PreScanJob, PreScanned, Reading, Timestamp,
-        drain_worker,
+        AsyncPatternBounds, Bands, NewestPart, PART_FIRST_EVERY, PreScanJob, PreScanned, Reading,
+        Timestamp, drain_worker,
     };
     use crate::frame::TimeBase;
     use std::sync::Arc;
 
     #[test]
     fn a_search_reads_every_line_at_once_after_one_that_needed_them() {
-        let pool = AsyncPatternBounds::new(1, 16, Arc::new(Bands::new(16)));
-        let shared = &pool.shared;
-        assert_eq!(shared.reading(1, 0, None), Reading::PartFirst);
+        let newest = NewestPart::default();
+        assert_eq!(newest.next_reading(), Reading::PartFirst);
 
-        shared.newest_part.record(3, true);
-        assert_eq!(shared.reading(4, 0, None), Reading::EveryLine);
+        newest.record(3, true);
+        assert_eq!(newest.next_reading(), Reading::EveryLine);
         // An older frame that ends later says nothing new.
-        shared.newest_part.record(2, false);
-        assert_eq!(shared.reading(4, 0, None), Reading::EveryLine);
-        // Now and then a search tries whether part of the lines is enough again.
-        let trial = PART_FIRST_EVERY;
-        assert_eq!(shared.reading(trial, 0, None), Reading::PartFirst);
-        shared.newest_part.record(trial, false);
-        assert_eq!(shared.reading(trial + 1, 0, None), Reading::PartFirst);
-        // A search of the same frame knows better.
-        let map = Some(Reading::Map);
-        assert_eq!(shared.reading(trial + 1, 1, map), Reading::Map);
+        newest.record(2, false);
+        assert_eq!(newest.next_reading(), Reading::EveryLine);
+        newest.record(4, false);
+        assert_eq!(newest.next_reading(), Reading::PartFirst);
+    }
+
+    #[test]
+    fn now_and_then_a_search_tries_whether_part_of_the_lines_is_enough_again() {
+        let newest = NewestPart::default();
+        newest.record(3, true);
+        for _ in 0..3 {
+            for _ in 1..PART_FIRST_EVERY {
+                assert_eq!(newest.next_reading(), Reading::EveryLine);
+            }
+            assert_eq!(newest.next_reading(), Reading::PartFirst);
+        }
+    }
+
+    /// Horizontal bars over a little more than the quarter of the picture that the limit allows, so
+    /// part of the lines can't show that the area stays under it.
+    #[test]
+    fn a_job_reads_as_the_searches_before_it_needed() {
+        use super::{BoundStageSnapshot, Ordering, StagePreScanPlan, pre_scan_job};
+        use crate::pattern::{Band, BoundPlane};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::{AreaLimit, Comparison, CriticalDifference, Region};
+        use crate::viewing_condition::ViewingCondition;
+
+        let (width, height) = (640_usize, 360_usize);
+        let level = |at: usize| {
+            let (row, column) = (at / width, at % width);
+            let cd = match (row.checked_sub(30), column) {
+                (Some(row @ 0..300), 48..248) => [20, 80][row / 20 % 2],
+                _ => 178,
+            };
+            cd * LUMINANCE_UNITS_PER_CD_M2
+        };
+        let plane: Arc<Vec<u32>> = Arc::new((0..width * height).map(level).collect());
+        let mut blocks = vec![(u32::MAX, 0); width.div_ceil(16) * height.div_ceil(16)];
+        for (at, &value) in plane.iter().enumerate() {
+            let block = &mut blocks[at / width / 16 * width.div_ceil(16) + at % width / 16];
+            *block = (value.min(block.0), value.max(block.1));
+        }
+        let blocks = Arc::new(blocks);
+        let critical = |darker_state_below_cd_m2| CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2,
+            bright_state_contrast: None,
+        };
+        let pair = |first_idx| StagePreScanPlan::Pair {
+            first_idx,
+            second_idx: first_idx + 1,
+            cutoff: 160 * LUMINANCE_UNITS_PER_CD_M2,
+            crit_a: critical(Some(160)),
+            crit_b: critical(None),
+            band: Band::new(ViewingCondition::Default, 640, 360),
+            least_pairs: 6,
+            checkerboards_exempt_a: true,
+            checkerboards_exempt_b: true,
+            skip: None,
+        };
+        let limit = AreaLimit {
+            region: Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: Comparison::MoreThan,
+        };
+        let job = |number| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 25).unwrap(),
+            },
+            offered_end: None,
+            snapshots: (0..4)
+                .map(|_| BoundStageSnapshot {
+                    photometry: 0,
+                    luminance: BoundPlane::Exact(Arc::clone(&plane)),
+                    block_ranges: Arc::clone(&blocks),
+                    range: (
+                        20 * LUMINANCE_UNITS_PER_CD_M2,
+                        178 * LUMINANCE_UNITS_PER_CD_M2,
+                    ),
+                    repeated: false,
+                    peer_index: None,
+                })
+                .collect(),
+            plans: vec![pair(0), pair(2)],
+            limits: Arc::from([limit]),
+            pixels: 640 * 360,
+            restart: None,
+            needs_empty_proof: true,
+            allow_sampled: true,
+            prefer_direct_compact: false,
+        };
+        let mut pool = AsyncPatternBounds::new(1, width, Arc::new(Bands::new(width)));
+        let mut after = |number| {
+            pre_scan_job(&pool.shared, job(number), &mut pool.caller_scratch);
+            let newest = &pool.shared.newest_part;
+            [
+                pool.shared.part_of_the_lines_first.load(Ordering::Relaxed),
+                u64::from(newest.after_too_little.load(Ordering::Relaxed)),
+            ]
+        };
+        // Scans that read part of the lines first, and searches that followed the frame before. The
+        // second search of a frame does neither: it follows the first.
+        assert_eq!(after(1), [1, 0]);
+        assert_eq!(after(2), [1, 1]);
     }
 
     #[test]

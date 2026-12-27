@@ -6352,8 +6352,12 @@ mod tests {
         (0..48_i64)
             .map(|pts| {
                 if pts == 0 || draw(6) == 0 {
-                    luma.fill(90);
-                    for _ in 0..=draw(3) {
+                    // Half of the changes leave the other patches as they are, with their stripes.
+                    let more = pts > 0 && draw(2) == 0;
+                    if !more {
+                        luma.fill(90);
+                    }
+                    for _ in 0..=(if more { 0 } else { draw(3) }) {
                         let (across, down) = (24 + draw(80), 24 + draw(60));
                         let (left, top) = (draw(width - across + 1), draw(height - down + 1));
                         let (kind, stripe, noise) = (draw(5), 2 + draw(6), draw(3));

@@ -41,14 +41,21 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
   its frame. Only the newest frame counts. Frames end out of order, and an older one says nothing
   new.
 * After a frame where the half was too little, a search reads every line at once.
-* A search that reads every line doesn't show whether half of them would do. So every 16th frame
-  starts with the half whatever the ones before needed.
+* A search that reads every line doesn't show whether half of them would do. So after such a frame,
+  every 16th search starts with the half all the same. Searches are counted, not frames, because a
+  repeated picture gets no search. In animation where every picture is shown twice, a rule by the
+  number of the frame could meet only repeated pictures.
 * A frame can be searched twice, for two groups of rule sets. The second search follows the first
   one of the same frame, not the frame before. Where the first needed the map, the second draws it
   without the bound that comes before it.
-* The guess changes only the order of the work. Each of the three ways ends with a proof that the
-  area stays under the limit, or with the map itself. This holds for any sequence of guesses, so
-  nothing has to wait for the frame before.
+* The guess changes only the order of the work. Each of the three ways may end with a proof that the
+  area stays under the limit, with the map itself, or without a result. Without one, the detailed
+  pass decides. This holds for any sequence of guesses, so nothing has to wait for the frame before.
+* The warning about a pattern that was not counted doesn't depend on the guess either. A bound from
+  half of the lines doesn't count the pixels that the tile tests drop. Where a frame beside it needs
+  that count, it is made up later.
+* Only the scans of SDR video say whether half of the lines was too little. For other video, the
+  first search of a frame starts with half of the lines wherever it may, as before.
 
 ### Consequences
 
@@ -71,10 +78,13 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
 `random_patterns_are_the_same_however_each_scan_reads_them` in
 `crates/seizurecheck-core/src/analysis.rs` draws the way of each search at random and compares the
 result with that of an analysis without the pass over bounds. The pictures hold random patches of
-stripes, among them ones that only NHK/JBA sees.
-`a_search_reads_every_line_at_once_after_one_that_needed_them` and
+stripes, among them ones that only NHK/JBA sees, and some stay where they are when another one
+changes.
+`a_search_reads_every_line_at_once_after_one_that_needed_them`,
+`now_and_then_a_search_tries_whether_part_of_the_lines_is_enough_again` and
 `what_a_search_needed_follows_from_what_it_found` in
-`crates/seizurecheck-core/src/analysis/pattern_async.rs` check the guess, and
+`crates/seizurecheck-core/src/analysis/pattern_async.rs` check the guess,
+`a_job_reads_as_the_searches_before_it_needed` beside them checks that a search follows it, and
 `a_scan_says_whether_part_of_the_lines_was_too_little` in
 `crates/seizurecheck-core/src/pattern/detector/bounds.rs` checks what it rests on.
 
@@ -84,8 +94,9 @@ stripes, among them ones that only NHK/JBA sees.
 
 The newest frame that was searched by half decides for the frames after it.
 
-* Good, because it costs one number shared by the threads and no look at the picture.
-* Bad, because it is wrong at a cut, and up to 15 frames late when a pattern leaves.
+* Good, because it costs two numbers shared by the threads and no look at the picture.
+* Bad, because it is wrong at a cut, and late when a pattern leaves: until one search in 16
+  tries the half again.
 
 ### Follow the number of candidate lines in the frame
 

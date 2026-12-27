@@ -1405,7 +1405,9 @@ pub(crate) struct BoundLines {
     tile_touched: [Vec<u32>; 2],
     /// How far the scan got in reading fewer lines.
     pub(super) step: ScanStep,
-    /// Whether the scan read part of the lines first and that was not enough.
+    /// Whether the scan read part of the lines first and that was not enough. Only the scans of SDR
+    /// video say so. For other video, the first search of a frame reads part of the lines first
+    /// wherever it may.
     pub(super) part_was_too_little: bool,
 }
 

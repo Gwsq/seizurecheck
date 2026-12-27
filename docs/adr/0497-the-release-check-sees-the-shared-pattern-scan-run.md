@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by
 [ADR 0681](0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md):
 `big-buck-bunny-fade-to-black-1080p30.mp4` takes the place of `tears-of-steel-credits-crawl.mov`,
-which no longer reaches the scan. The new clip takes the third step too.
+which no longer reaches the scan, and takes the third step too.
 
 ## Context and Problem Statement
 
