@@ -1451,14 +1451,10 @@ mod tests {
         back
     }
 
-    #[test]
-    fn a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch() {
-        let (width, frames) = (192, 180);
-        let bands = Bands::new(width);
-        let of_parent = random_transitions(width, width * BAND_ROWS, frames);
-        // Blocks of the twin leave the parent at different frames, also in the middle of a batch,
-        // and can go back when 64 frames were the same.
-        let of_twin: Vec<Vec<_>> = of_parent
+    /// The transitions of a twin of `of_parent`. Its blocks leave the parent at different frames,
+    /// also in the middle of a batch, and can go back when 64 frames were the same.
+    fn with_blocks_apart(of_parent: &[Vec<Option<Direction>>]) -> Vec<Vec<Option<Direction>>> {
+        of_parent
             .iter()
             .enumerate()
             .map(|(index, transitions)| {
@@ -1469,18 +1465,32 @@ mod tests {
                 };
                 transitions.iter().enumerate().map(kept).collect()
             })
-            .collect();
+            .collect()
+    }
+
+    /// The first frame of a window of up to `longest` frames at each of `frames` frames. It stands
+    /// still at some frames and goes on by several at others.
+    fn uneven_window(longest: FrameNumber, frames: usize, seed: &mut u32) -> Vec<FrameNumber> {
+        let mut window_from: Vec<FrameNumber> = Vec::new();
+        for number in 1..=FrameNumber::try_from(frames).expect("a frame number") {
+            *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let from = (number + 1).saturating_sub(longest - (*seed >> 24) % 6);
+            let before = window_from.last().copied().unwrap_or(1);
+            window_from.push(from.max(before));
+        }
+        window_from
+    }
+
+    #[test]
+    fn a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch() {
+        let (width, frames) = (192, 180);
+        let bands = Bands::new(width);
+        let of_parent = random_transitions(width, width * BAND_ROWS, frames);
+        let of_twin = with_blocks_apart(&of_parent);
         let mut unpacked = 0;
         let mut seed = 0x9e37_79b9_u32;
         for (longest, batches) in [(25, [16, 1, 7]), (9, [5, 16, 3]), (44, [16, 20, 16])] {
-            // The window stands still at some frames and goes on by several at others.
-            let mut window_from: Vec<FrameNumber> = Vec::new();
-            for number in 1..=FrameNumber::try_from(frames).expect("a frame number") {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                let from = (number + 1).saturating_sub(longest - (seed >> 24) % 6);
-                let before = window_from.last().copied().unwrap_or(1);
-                window_from.push(from.max(before));
-            }
+            let window_from = uneven_window(longest, frames, &mut seed);
             let mut counters = [10, 6].map(|limit| {
                 let columns = u32::try_from(width).expect("a width");
                 let mut counter = Counter::new(columns, width * BAND_ROWS, &[limit], None)
@@ -1537,8 +1547,9 @@ mod tests {
                             u32::from(taken && detached[0] != [0] && index + 1 < batch.end);
                         check(&begins, &of_twin[..=index], "begins");
                     }
-                    // Some frames are left out, so that a tally goes on over a gap.
-                    if index % 11 == 4 {
+                    // Some frames are left out, so that a tally goes on over a gap, and a gap longer
+                    // than the ring, after which it has to begin again.
+                    if index % 11 == 4 || (60..130).contains(&index) {
                         continue;
                     }
                     let [of_itself, of_both] = &mut tallies;
