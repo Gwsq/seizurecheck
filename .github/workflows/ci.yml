@@ -15,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
-          - {issue: head, what: core-analysis, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
-          - {issue: head, what: core-pattern, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
-          - {issue: head, what: core-rest, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
-          - {issue: head, what: agreement, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
-          - {issue: head, what: program-stripecount, ref: 284bb70fda4bc4a9b5327fbb6b26f4c28247e842}
+          - {issue: head, what: "lint", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "core-pattern", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "agreement", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "film-tears_of_steel_720p.mov-00:01:00-00:01:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "film-tears_of_steel_720p.mov-00:05:00-00:05:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
+          - {issue: head, what: "film-tears_of_steel_720p.mov-00:08:00-00:08:02", ref: 4ebb33fd8f0a23eee73dcf936dbb520306793b0a}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -43,7 +43,7 @@ jobs:
           mkdir -p target/zz/out target/zz/before
           cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          case "$WHAT" in program-pair*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
+          case "$WHAT" in program-pair*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
