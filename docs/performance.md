@@ -1740,10 +1740,10 @@ less, so the kept frames show more. `<limit>` was a little more than the memory 
 | all six | 3840 by 2160, 30 | 4 | 4.92 | 4.92 | 3.24 | 3.77 | 5.72 |
 | all six | 3840 by 2160, 30 | 24 | 5.00 | 5.00 | 3.20 | 3.77 | 6.09 |
 
-The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.51 GB
-under Ofcom and 4.04 GB under all six at 1920 by 1080, and from 5.55 and 15.67 GB at 3840 by 2160. The estimates
-for typical video are 0.87, 2.47, 2.98 and 9.41 GB, in the same order. In every run, in the full pass
-too, the calm clips stayed below these and below the detailed clip.
+The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.52 GB
+under Ofcom and 4.08 GB under all six at 1920 by 1080, and from 5.59 and 15.84 GB at 3840 by 2160. The estimates
+for typical video are 0.88, 2.51, 3.02 and 9.57 GB, in the same order, all of them with the flash maps that a JSON
+report brings. In every run, in the full pass too, the calm clips stayed below these and below the detailed clip.
 
 At 60 frames per second nothing changes, because frames are not grouped at that rate and none is read in part.
 Calm clips at 1920 by 1080 held as much as before.

@@ -144,7 +144,7 @@ Below the limit of the full parallel pass every frame is measured in detail once
 
 ## More Information
 
-This record narrows ADR 0572 and ADR 0576.
+This record narrows ADR 0394, ADR 0572 and ADR 0576.
 
 Measured on 26 December 2026 with a release build on the code of 8154e494 and settings for each limit,
 `--no-html --json`, on an Intel Core Ultra 9 285. Each table gives the threads. Every run of a clip gave the

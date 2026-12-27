@@ -477,7 +477,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
 - [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file, narrowed by ADR 0397.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
-- [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis, narrowed by ADR 0398.
+- [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis, narrowed by ADR 0398 and ADR 0651.
 - [ADR 0397](adr/0397-keyframe-seeking-replay-and-still-capture.md): pattern replay and missing still capture seek backward to nearby keyframes with verification and sequential fallback, narrowed by ADR 0404.
 - [ADR 0398](adr/0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes batch up to 7 consecutive frames per band to keep per-pixel state in L2 cache, narrowed by ADR 0401.
 - [ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md): all-six flash passes batch up to 20 consecutive frames per band with 64-pixel bit-sliced counters and overlapped Phase 1b execution.
@@ -762,7 +762,7 @@ The program:
   ADR 0575 and ADR 0591, narrowed by ADR 0651 and ADR 0652
 - [ADR 0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md):
   with more memory than the second estimate, a parallel pass that holds few frames at once goes
-  several times faster than one pass; narrows ADR 0572 and ADR 0576
+  several times faster than one pass; narrows ADR 0394, ADR 0572 and ADR 0576
 - [ADR 0652](adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the command warns
   while the analysis runs when two frames come so close together that ISO 9241-391 needs a count of its
   own, and four rule sets alone get a higher second estimate; narrows ADR 0572, ADR 0576 and ADR 0603

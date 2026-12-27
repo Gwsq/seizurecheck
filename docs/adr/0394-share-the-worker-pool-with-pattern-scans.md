@@ -10,6 +10,12 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0398](0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes process up to 7 consecutive frames per band before committing summaries and submitting pattern pre-scans in order.
 
+Narrowed by [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md): with less memory
+than this path asks for, a check can run in a small parallel pass. The thresholds in megabytes below come from the
+estimates of the time and have changed with them
+([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md),
+[ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)).
+
 ## Context and Problem Statement
 
 A frame's spatial scan needs its luminance and detector settings. It can
@@ -98,7 +104,7 @@ take the ordinary path.
 
 ### Confirmation
 
-Run `one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits`,
+Run `one_standard_uses_pattern_bounds_only_when_their_memory_fits`,
 `a_replacement_worker_reuses_the_returned_scratch`,
 `ofcom_alone_replays_stripes_and_matches_the_direct_pass` and
 `shared_turns_and_short_readings_match_the_scalar_rules`. Compare the
