@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use mimalloc::sys::mi_option_arena_purge_immediate_size as FROM_KIB;
-use seizurecheck::{CheckOptions, Progress, RuleSetId, check_with};
+use seizurecheck::{CheckOptions, Progress, check_with};
 use support::{BLACK, GREY, Picture, WHITE, scratch, write_apng};
 
 #[global_allocator]
@@ -43,7 +43,8 @@ impl Progress for Steps {
 /// Checks `file` and gives the steps and the HTML report.
 fn checked(file: &Path, threads: usize) -> (Vec<(String, c_long)>, String) {
     let mut options = CheckOptions::default();
-    options.rule_sets = vec![RuleSetId::OfcomAnnex1];
+    // With little free memory the check measures every frame in detail at once, and no replay follows.
+    options.memory = Some(1_000_000_000);
     options.threads = NonZeroUsize::new(threads).expect("not 0");
     let steps = Steps::default();
     let html = check_with(file, &options, &steps, |checked| {
@@ -75,37 +76,52 @@ fn changes(steps: &[(String, c_long)]) -> usize {
 fn only_the_replay_gives_memory_back_at_once() {
     mimalloc::option_set(FROM_KIB, ALL_WAIT);
     let directory = scratch("only_the_replay_gives_memory_back_at_once");
-    let mut stripes = Picture::filled(128, 64, BLACK);
-    for (at, pixel) in stripes.rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-        if at / 4 % 2 == 0 {
-            *pixel = WHITE;
-        }
-    }
     let grey = Picture::filled(128, 64, GREY);
-    let striped = directory.join("stripes-then-grey.apng");
-    let pictures = (0..80).map(|n| if n < 40 { &stripes } else { &grey });
-    write_apng(&striped, 20, pictures.collect::<Vec<_>>().into_iter());
+    // Stripes that move, twice and far apart: the frames kept in memory do not cover them, so they
+    // are read again from the file.
+    let stripes: Vec<Picture> = (0..6)
+        .map(|step| {
+            (0..18).fold(Picture::filled(128, 64, WHITE), |picture, stripe| {
+                let left = (stripe * 8_u32).saturating_sub(step * 2);
+                let right = (stripe * 8 + 4).saturating_sub(step * 2).min(128);
+                picture.with_rectangle((left.min(right), 0, right - left.min(right), 64), BLACK)
+            })
+        })
+        .collect();
+    let striped = directory.join("stripes-far-apart.apng");
+    let pictures: Vec<&Picture> = (0..950)
+        .map(|frame| match frame {
+            300..355 | 875..930 => &stripes[frame % 6],
+            _ => &grey,
+        })
+        .collect();
+    write_apng(&striped, 24, pictures.into_iter());
     let plain = directory.join("grey.apng");
     write_apng(&plain, 20, [&grey; 40].into_iter());
 
-    // Twice in one process: the second first pass finds the value of the program again.
+    // Twice in one process: the second first pass finds the value of the program again. 8 threads
+    // replay in parallel, 4 one stretch after the other.
     let mut reports = Vec::new();
-    for threads in [8, 8, 1] {
+    for (threads, replay) in [
+        (8, "parallel replay including retries"),
+        (8, "parallel replay including retries"),
+        (4, "detailed replay"),
+    ] {
         let (steps, html) = checked(&striped, threads);
-        let replays = at_once(&steps);
-        assert!(!replays.is_empty(), "{threads} threads: {steps:?}");
-        assert!(
-            replays.iter().all(|stage| stage.contains("replay")),
-            "{threads} threads: {steps:?}"
-        );
+        assert_eq!(at_once(&steps), [replay], "{threads} threads: {steps:?}");
         assert_eq!(changes(&steps), 2, "there and back: {steps:?}");
         assert_eq!(mimalloc::option_get(FROM_KIB), ALL_WAIT);
         reports.push(html);
     }
-    assert_eq!(reports[0], reports[1]);
-    assert_eq!(reports[0], reports[2]);
 
+    // Neither one thread nor a video without stripes has a replay.
+    let (steps, html) = checked(&striped, 1);
+    assert_eq!(changes(&steps), 0, "no replay: {steps:?}");
+    reports.push(html);
+    assert!(
+        reports.iter().all(|html| *html == reports[0]),
+        "the reports are the same"
+    );
     let (steps, _) = checked(&plain, 8);
-    assert_eq!(at_once(&steps), Vec::<&str>::new(), "no replay: {steps:?}");
-    assert_eq!(changes(&steps), 0);
+    assert_eq!(changes(&steps), 0, "no replay: {steps:?}");
 }

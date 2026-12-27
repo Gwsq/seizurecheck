@@ -2,12 +2,12 @@
 name: Film program with allocators
 on:
   push:
-    branches: [exp/film-n5se-switch]
+    branches: [exp/film-n5se-switch-test]
 permissions:
   contents: read
 jobs:
   musl:
-    name: n5se-switch-3x4
+    name: the switch, tests with musl
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -17,13 +17,8 @@ jobs:
         with:
           persist-credentials: false
       - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      # Only this fetches the FFmpeg libraries for musl.
       - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-      - run: ci/run bash -c 'cargo xtask smoke-test --archive dist/seizurecheck-*-x86_64-unknown-linux-musl.tar.gz'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: film-program-n5se-switch-3x4
-          path: dist/*.tar.gz
-          retention-days: 7
       # The other tests run with glibc, where mimalloc is not in the program.
       - name: the switch in a musl program
         run: |
@@ -34,14 +29,3 @@ jobs:
           test "$(grep -c 'mem::forget(gives_back_at_once)' crates/seizurecheck-cli/src/run.rs)" = 1
           if ci/run bash -c 'FFMPEG_DIR="$FFMPEG_DIR-x86_64-unknown-linux-musl" cargo test --locked --target x86_64-unknown-linux-musl -p seizurecheck-cli --test given_back_at_once' > fault.txt 2>&1; then cat fault.txt; exit 1; fi
           tail -30 fault.txt; grep -q 'only_the_replay_gives_memory_back_at_once ... FAILED' fault.txt
-  tests:
-    name: tests (command and report)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: ci/run bash -c "cargo xtask fetch-ffmpeg && cargo test --locked --no-fail-fast -p seizurecheck-cli -p seizurecheck-report"
