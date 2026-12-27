@@ -34,8 +34,10 @@ the number of candidate lines finds only 37% of these frames, as
 
 ## Decision Outcome
 
-Chosen option: "Follow what the frame before needed", because frames of one shot need the same. Of
-4,948 such searches in the ten passages, 4,754 followed another one.
+Chosen option: "Follow what the frame before needed", because frames of one shot need the same. In
+the ten passages half of the lines left 4,948 searches open for every rule set they served, and 4,754
+of these followed another one. In 344 more searches it settled only one of two rule sets. A search
+counts them as too little as well, because the other rule set still needs every line.
 
 * A search that began with half of the lines records whether that was too little, with the number of
   its frame. Only the newest frame counts. Frames end out of order, and an older one says nothing
