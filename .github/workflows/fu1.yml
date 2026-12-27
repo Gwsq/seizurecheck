@@ -1,0 +1,30 @@
+# Experiment: turning points with named instructions. Never merged.
+name: Turning point trial
+on:
+  push:
+    branches: [tmp/900-fu1-ci]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-26.04, what: lint }
+          - { os: ubuntu-26.04, what: tests }
+          - { os: ubuntu-26.04, what: faults }
+          - { os: ubuntu-26.04-arm, what: lint }
+    name: ${{ matrix.what }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_TEST_MEMORY_MB: 1800
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/fu1.sh ${{ matrix.what }}

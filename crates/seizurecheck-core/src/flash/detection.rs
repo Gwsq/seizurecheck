@@ -5,6 +5,14 @@ use crate::bands::same;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
+#[cfg(target_arch = "x86_64")]
+mod sixteen;
+
+/// The least change between two opposing states, 20 cd/m2.
+const CHANGE_20: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+/// The luminance that the darker one of the two states has to be below, 160 cd/m2.
+const CUTOFF_160: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+
 /// Precomputed threshold form of [`CriticalDifference`], avoiding per-pixel 64/128-bit scaling
 /// in hot detection and pattern loops.
 #[derive(Clone, Copy, Debug)]
@@ -1775,8 +1783,8 @@ fn detect_short_turns_bits_inner<const LIMITED: bool>(
     changed_mask: Option<&[u64]>,
     need_gradual: bool,
 ) -> (bool, bool, bool) {
-    const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
-    const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+    const CHANGE: u32 = CHANGE_20;
+    const CUTOFF: u32 = CUTOFF_160;
     let [l_rise_out, s_rise_out] = rise;
     let [l_fall_out, s_fall_out] = fall;
     let mut present = false;
@@ -1850,7 +1858,11 @@ fn detect_short_turns_bits_inner<const LIMITED: bool>(
             });
             let now_q64: Option<&[i16; 64]> =
                 now_q_slice.map(|nq| (&nq[start..end]).try_into().expect("64-pixel block"));
-            let (cont_rise, cont_fall, mut rev_mask) = if let (Some(aq), Some(oq), Some(nq)) =
+            #[cfg_attr(
+                not(target_arch = "x86_64"),
+                expect(unused_mut, reason = "only the vector instructions take pixels out")
+            )]
+            let (mut cont_rise, mut cont_fall, mut rev_mask) = if let (Some(aq), Some(oq), Some(nq)) =
                 (act_q64.as_deref(), oth_q64.as_deref(), now_q64)
             {
                 turn_mask_q_block::<LIMITED>(dir_bits, aq, oq, nq, cand)
@@ -1863,6 +1875,43 @@ fn detect_short_turns_bits_inner<const LIMITED: bool>(
                     turn_mask_ext_soa::<LIMITED>(act64, oth64, cur64, cand),
                 )
             };
+            #[cfg(target_arch = "x86_64")]
+            if let Some(aq) = act_q64.as_deref_mut()
+                && now_q64.is_some()
+            {
+                // Quarters whose pixels all have a direction, and three or more of which may turn or
+                // go on. With fewer, one pixel after the other is faster. The loops below do the
+                // rest, and all of it on other processors.
+                for quarter in 0..4 {
+                    let shift = quarter * 16;
+                    let pixels = 0xFFFF_u64 << shift;
+                    let hits = (cont_rise | cont_fall | rev_mask) & pixels;
+                    let after_first = hits & hits.wrapping_sub(1);
+                    let after_second = after_first & after_first.wrapping_sub(1);
+                    if (dir_bits >> quarter) & 1 == 0 || after_second == 0 {
+                        continue;
+                    }
+                    cont_rise &= !pixels;
+                    cont_fall &= !pixels;
+                    rev_mask &= !pixels;
+                    let turns = sixteen::short_turns::<LIMITED>(
+                        &mut act64.as_chunks_mut::<16>().0[quarter],
+                        &mut oth64.as_chunks_mut::<16>().0[quarter],
+                        &mut aq.as_chunks_mut::<16>().0[quarter],
+                        [old64, prev64, cur64].map(|v| &v.as_chunks::<16>().0[quarter]),
+                    );
+                    l_rise |= u64::from(turns.rise) << shift;
+                    l_fall |= u64::from(turns.fall) << shift;
+                    s_rise |= u64::from(turns.short_rise) << shift;
+                    s_fall |= u64::from(turns.short_fall) << shift;
+                    present |= turns.rise | turns.fall != 0;
+                    recent |= turns.short_rise | turns.short_fall != 0;
+                    if check_gradual && turns.gradual {
+                        gradual = true;
+                        check_gradual = false;
+                    }
+                }
+            }
             // Strict rising continuations (DIR_RISING, v > hi >= prior): clean-other, branch-free.
             if cont_rise != 0 {
                 l_rise |= cont_rise;
