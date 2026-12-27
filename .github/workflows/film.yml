@@ -6,6 +6,7 @@ on:
     branches: [exp/697-r16]
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     name: build ${{ matrix.n }}
@@ -13,8 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: plain, ref: a78e6d2327614f1bf107d42f6c1875ed7bbe7e6d }
-          - { n: rule, ref: ffce0f6f2283a1618681cce32066da9d73921205 }
           # The same, but it only says which pass it takes with the memory it gets.
           - { n: says, ref: ffce0f6f2283a1618681cce32066da9d73921205 }
     runs-on: ubuntu-26.04
@@ -25,13 +24,12 @@ jobs:
         with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
       - if: matrix.n == 'says'
         run: |
-          sed -i 's/^    let schedule = if pass == Pass::SmallParallel {$/    eprintln!("PASS {pass:?}");\n    std::process::exit(9);\n    #[allow(unreachable_code)]\n&/' crates/seizurecheck-cli/src/run.rs
+          sed -i 's/^    let schedule = if pass == Pass::SmallParallel {$/    if std::env::var_os("SAY").is_some() {\n        eprintln!("PASS {pass:?}");\n        std::process::exit(9);\n    }\n&/' crates/seizurecheck-cli/src/run.rs
           git diff; test "$(grep -c 'PASS {pass' crates/seizurecheck-cli/src/run.rs)" = 1
       - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: '${{ matrix.n }}', path: dist/*.tar.gz, retention-days: 7 }
   measure:
-    needs: build
     name: ${{ matrix.run }}
     strategy:
       fail-fast: false
@@ -46,6 +44,35 @@ jobs:
           - r16.sh stripes 1
           - r16.sh stripes 2
           - r16.sh stripes 3
+          - estimates.sh together
+          - estimates.sh alone
+          - estimates.sh shapes
+          - estimates.sh rates
+          - estimates.sh screens
+          - estimates.sh hdr
+          - estimates.sh few
+          - estimates.sh lengths plain 4
+          - estimates.sh lengths plain 24
+          - estimates.sh lengths rule 4
+          - estimates.sh lengths rule 24
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: plain, path: dl/plain, run-id: 52158952785, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: rule, path: dl/rule, run-id: 52158952785, github-token: '${{ github.token }}' }
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time binutils
+      - run: gate/${{ matrix.run }}
+  small:
+    needs: build
+    name: ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
           - small.sh together
           - small.sh eight-bit
           - small.sh alone
@@ -54,24 +81,15 @@ jobs:
           - small.sh rates
           - small.sh lengths
           - small.sh screens
-          - estimates.sh together
-          - estimates.sh alone
-          - estimates.sh shapes
-          - estimates.sh rates
-          - estimates.sh screens
-          - estimates.sh hdr
-          - estimates.sh few
-          - estimates.sh lengths plain
-          - estimates.sh lengths rule
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: plain, path: dl/plain }
+        with: { name: plain, path: dl/plain, run-id: 52158952785, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: rule, path: dl/rule }
+        with: { name: rule, path: dl/rule, run-id: 52158952785, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: says, path: dl/says }
       - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time binutils

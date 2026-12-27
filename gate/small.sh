@@ -6,7 +6,7 @@ directory=m; mkdir -p $directory
 eval "$(sed -n '/^stripes() {/,/^}/p' ci/measure-memory.sh)"
 pass() { # MB CLIP ARGUMENTS...: one, SmallParallel, Parallel or refused
   local m=$1; shift
-  { x/says/seizurecheck --threads $threads --no-html --json r.json --memory "${m}MB" "${@:2}" "$1" 2>&1 >/dev/null || true; } | sed -n 's/^PASS //p' | grep . || echo refused
+  { SAY=1 x/says/seizurecheck --threads $threads --no-html --json r.json --memory "${m}MB" "${@:2}" "$1" 2>&1 >/dev/null || true; } | sed -n 's/^PASS //p' | grep . || echo refused
 }
 peak() { # CLIP ARGUMENTS...
   local file=$1 low=1 high=16000 middle p n k e; shift
