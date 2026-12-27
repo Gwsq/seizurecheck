@@ -50,8 +50,10 @@ field comes later (`missing_fields` in `h264_field_start` in `libavcodec/h264_sl
 refuses such a stream before FFmpeg returns the picture
 ([ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md)). The
 condition on the parameter sets is a second safeguard, which does not depend on that refusal. It counts a
-set that no picture uses, and it takes for granted that a set allows fields where FFmpeg can read a unit in
-another way than seizurecheck.
+set that no picture uses. It takes for granted that a set allows fields where a unit with a length holds a
+start code, where a configuration record is cut short, and where seizurecheck cannot read the set. Where
+FFmpeg reads a set in yet another way, it has refused the set first and logged an error, which ends the
+decoding ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)).
 
 After a seek, as in the detailed replay, every picture is copied, because seizurecheck has not read every
 unit before it. Other codecs keep the copy until somebody has looked at their decoders in the same way.
