@@ -1,0 +1,63 @@
+# Experiment: strong changes counted without two lists, before and after. Never merged.
+name: Strong changes without lists
+on:
+  push:
+    branches: [exp/697-a1-pr]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: a, ref: 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a }
+          - { n: b, ref: 279acad938a06f235e19fcb7a2314d3a7fcd1d8d }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: '${{ matrix.n }}', path: dist/*.tar.gz, retention-days: 7 }
+  ab:
+    needs: build
+    name: ab ${{ matrix.clip }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix: { clip: [busy, flash, church], n: [1, 2, 3] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: a, path: da }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: b, path: db }
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time
+          mkdir a b && tar xzf da/*.tar.gz -C a --strip-components 1 && tar xzf db/*.tar.gz -C b --strip-components 1
+      - run: gate/ab.sh ${{ matrix.clip }} plain
+  threads:
+    needs: build
+    name: threads ${{ matrix.clip }} ${{ matrix.memory }}
+    strategy:
+      fail-fast: false
+      matrix: { clip: [busy, flash, church, stripes], memory: [20GB, 3GB] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: a, path: da }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: b, path: db }
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time
+          mkdir a b && tar xzf da/*.tar.gz -C a --strip-components 1 && tar xzf db/*.tar.gz -C b --strip-components 1
+      - run: gate/threads.sh ${{ matrix.clip }} ${{ matrix.memory }}
