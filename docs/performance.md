@@ -2928,6 +2928,14 @@ enough memory for the full parallel pass, the last frame of that failure normall
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
 read again.
 
+Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
+rule sets at 1080p the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
+3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
+again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
+them wait on the disk. Pictures on the disk no longer count as memory
+([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
+change yet.
+
 ### A rising red share from the code values
 
 On 8-bit video under BT.1886 the red check tells from the code values alone that the red share of a
@@ -2980,14 +2988,6 @@ took 6.7 to 10.2 s and the helpers with 8 pictures 5.9 to 6.7 s, again three run
 Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 to 11.5 s with one thread and
 10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
 memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
-
-Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
-rule sets at 1080p the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
-3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
-again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
-them wait on the disk. Pictures on the disk no longer count as memory
-([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
-change yet.
 
 ### Rectangles near the limit of extended flashing
 
