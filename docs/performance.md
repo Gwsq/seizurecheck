@@ -2565,6 +2565,46 @@ alone. There the map of the flashes was the largest part of the difference when 
 ([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)). Since then the map reads which runs start
 from the count ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)).
 
+### The tests of the tiles of a frame in vectors
+
+The pattern check keeps a tile of 16 by 16 pixels only where its stripes agree. Three steps on the way
+there looked at one tile or one pixel at a time, and now do the same sums on 8 or 16 values at once,
+in safe code that the compiler turns into vectors:
+
+* The bound on the stripes of the tiles that can still be kept, taken again and again while the
+  search reads its lines, adds up a row of tiles at a time.
+* The tests on the strong chains, which find the tiles with fine stripes and those that may be
+  a checkerboard, read 16 pixels of each direction together.
+* The parts of a line that lie in marked tiles come from shifts of one word of bits per row, column
+  or diagonal of tiles, where the check before walked along the line tile by tile.
+
+Each step gives the same numbers as before, so no limit and no order of the search changes. Random
+tests compare each with the plain way.
+
+In programs of their own on 2026-12-27, on a machine with other work, so that only the size of the
+difference counts: the bound took 8 µs instead of 124 for a 1080p frame, the tests of a tile a third
+to a fifth of the time, and the parts of all lines of a 1080p frame 0.12 to 0.19 ms instead of 1.3 to
+1.6.
+
+The whole program was measured the same day on one runner of GitHub (4 threads of an AMD EPYC 9V45),
+with the release builds of 7ba44d08 and of this change, all six rule sets, JSON and HTML. The two
+excerpts of *Tears of Steel* have 8 s each, from 2:00 and from 7:00, scaled to 1920 by 1080. With 4
+threads each program ran six times in the order before, after, after, before, with one thread once.
+The instructions are those of the first 36 frames on one thread, counted with Cachegrind:
+
+| Excerpt | Measured | Before | After | Difference |
+| --- | --- | ---: | ---: | ---: |
+| from 2:00 | processor seconds, 4 threads, mean | 17.36 | 17.32 | -0.2% |
+| from 2:00 | processor seconds, 1 thread | 47.28 | 45.29 | -4.2% |
+| from 2:00 | thousand millions of instructions | 97.8 | 94.5 | -3.4% |
+| from 7:00 | processor seconds, 4 threads, mean | 19.93 | 19.57 | -1.8% |
+| from 7:00 | processor seconds, 1 thread | 59.05 | 58.02 | -1.7% |
+| from 7:00 | thousand millions of instructions | 137.3 | 133.2 | -3.0% |
+
+On 4 threads the six runs of one program differ by up to 5%, so the difference on the first excerpt
+isn't shown by the time. The reports with 1, 4 and 24 threads are the same byte for byte, and the peak
+memory is the same.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -3319,6 +3359,16 @@ future work does not repeat dead ends unless the listed assumptions change.
     `17.94 -> 18.44 s`; `BoundsOnly` yielded `~0.0%` net gain (`+0.84 s` wall on the 20-slice suite).
   * *Revisit criteria:* `TILE_W = 240` (`4.0 KiB`) already fits comfortably in L1D; revisit finer
     sub-blocks only if computed for zero extra memory reads during an existing pass.
+
+* **Vector loads for the lines that `scan_step8_q` reads with gaps.**
+  * *Timed, not built:* `scan_step8_q` is compiled once per way to choose its lines. The copies for
+    every second and every third line load each of their eight samples on its own. In a program of its
+    own they took 38.6 ns for eight lines, the copy for neighbouring lines 33.2 ns, and the best
+    variant with vector loads saved 4%.
+  * *Outcome:* On ten passages of a feature film these two copies take 26.6 core-seconds. Even at the
+    speed of neighbouring lines they would save at most 3.7.
+  * *Root cause:* The samples come from eight rows either way. The loads are a small part of the step.
+  * *Revisit criteria:* If the lines of a strip ever lie next to each other in memory.
 
 * **50% even-row sampling (`y % 2 == 0`, `mult = 2`) with lazy/deferred odd-row plateau checks.**
   * *Tried:* Four attempts to scan only even rows in the sampled pass of `scan_all4_q` and defer odd-row
