@@ -3236,6 +3236,8 @@ impl Analyzer {
                                 }
                                 if prev.capacity() > worker.lum_q.capacity() {
                                     worker.lum_q = prev;
+                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
+                                    worker.witness_lum_q_b = prev;
                                 }
                                 groups_a
                             },
@@ -3280,6 +3282,8 @@ impl Analyzer {
                                 }
                                 if prev.capacity() > worker.lum_q.capacity() {
                                     worker.lum_q = prev;
+                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
+                                    worker.witness_lum_q_b = prev;
                                 }
                                 groups_b
                             },
