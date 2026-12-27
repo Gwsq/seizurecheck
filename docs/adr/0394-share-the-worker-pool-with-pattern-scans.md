@@ -11,10 +11,12 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0398](0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes process up to 7 consecutive frames per band before committing summaries and submitting pattern pre-scans in order.
 
 Narrowed by [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md): with less memory
-than this path asks for, a check can run in a small parallel pass. The thresholds in megabytes below come from the
-estimates of the time and have changed with them
-([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md),
-[ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)).
+than this path asks for, a check can run in a small parallel pass.
+
+The figures for a single rule set below are those of the time. The thresholds in megabytes changed with the estimates
+(ADR 0576 and ADR 0652). The numbers of scans, waiting jobs and queued frames changed too, and a single rule set can now
+get a replay window from `keep_recent`. Today's are in `plan_parallel_schedule` and `small_parallel_schedule` of
+`crates/seizurecheck-cli/src/run.rs`.
 
 ## Context and Problem Statement
 

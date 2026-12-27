@@ -347,8 +347,9 @@ It checks the clips that `[shared_pattern_scan]` in `docs/reference-set/real-foo
 one after the other on four threads, against the same pins, and fails when the scan did not run with
 lines it knew to be unchanged. No real clip gets as far as comparing the lines of the two rule sets,
 so a generated clip in `crates/seizurecheck-cli/tests/cli.rs` covers that step on every platform.
-The program starts this scan only with about 4.5 GB of available memory, though it uses less. macOS
-leaves the step out, as its runner has too little memory for it.
+The step was made for the full parallel pass, which starts on these clips from about 4.3 GB of available memory.
+macOS leaves the step out, as its runner has 7 GB for everything. Whether the small parallel pass, which needs
+less, passes the step too has not been tried.
 [ADR 0497](../adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md)
 
 On `macos-26`, `ci/macos-footage.sh` adds `--memory 11GB` for

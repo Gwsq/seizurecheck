@@ -1221,7 +1221,8 @@ Neither estimate counts them, so the run can then need more than both.
 A ProRes file decodes on several threads only when their pictures fit beside the second estimate: up to
 0.4 GB at 1920 by 1080 and 1.4 GB at 3840 by 2160. For interlaced video that estimate counts the
 fields, at twice the frame rate. With less memory it decodes on one thread, which is
-slower ([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
+slower. It also does so where these pictures would leave too little memory for one of the faster ways above
+([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
 
 To hold seizurecheck to less, for example under the limit of a service or when several checks run
 side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or

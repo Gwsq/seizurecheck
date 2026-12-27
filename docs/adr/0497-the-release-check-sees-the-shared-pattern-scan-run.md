@@ -73,7 +73,7 @@ Four threads are the fewest that reach the scan. The number is fixed, so that a 
 more processors checks the same path as the runner.
 
 Neither demand depends on how fast the machine is. A scan knows of unchanged lines when the result
-of an earlier frame has been taken. On four threads at most 48 scans may wait for that, so a video
+of an earlier frame has been taken. In the full parallel pass on four threads at most 48 scans may wait for that, so a video
 with more frames has to take earlier results before it goes on. The generated clip has 120 frames
 and the two real ones 193 or more. Free memory does matter: with too little, the program doesn't
 start this scan. So the test of the generated clip states `--memory 1GB`, and the footage step runs
@@ -90,9 +90,12 @@ differ, and picture parts that stand still. One passes every rule set and one fa
 * Good, because the pins stay as they are.
 * Bad, because the program has an option that its help doesn't show. It is no promise to users, and
   can change in any release.
-* Bad, because the program starts this scan on the two clips only with about 4.5 GB of available
-  memory, though it uses less. A runner of macOS has 7 GB for everything, so it doesn't run this
-  check. On ARM64 only the tests cover the scan.
+* Bad, because the check was made for the full parallel pass, which starts on the two clips only from
+  about 4.3 GB of available memory, though it uses less. A runner of macOS has 7 GB for everything, so it
+  doesn't run this check. On ARM64 only the tests cover the scan. By the code, the small parallel pass of
+  [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md), which starts on
+  them from about 1.5 GB, uses the scan too. Whether it takes the steps the check demands on these clips
+  has not been tried.
 * Bad, because no real clip takes the last two steps. A generated one says nothing about how often
   real footage does.
 
