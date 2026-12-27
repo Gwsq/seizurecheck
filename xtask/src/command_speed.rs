@@ -157,7 +157,12 @@ pub fn compare_against_ref(
 ) -> Result<Comparison, String> {
     benchmark::beside_a_checkout_of(repository, base_ref, |base, base_target| {
         let base = built(base, Some(base_target))?;
-        compare(&base, &built(repository, None)?, clip)
+        let head = built(repository, None)?;
+        let kept = repository.join("dist");
+        for (from, to) in [(&base, "prof-base"), (&head, "prof-head")] {
+            fs::copy(from, kept.join(to)).map_err(|error| format!("cannot keep it: {error}"))?;
+        }
+        compare(&base, &head, clip)
     })
 }
 
