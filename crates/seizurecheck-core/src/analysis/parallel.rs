@@ -10,6 +10,7 @@ use std::sync::{
 };
 use std::thread;
 
+use super::marking::FlashFailures;
 use super::replay::WindowEnd;
 use super::{
     Analysis, AnalysisError, Analyzer, AnalyzerOptions, FrameTime, MeasurementPass, Offered,
@@ -1254,6 +1255,20 @@ impl ParallelAnalyzer {
                 (number >= 1 && number <= timeline.frames()).then(|| timeline.timestamp(number))
             })
             .collect()
+    }
+
+    /// The failures of the limits on flashes that the frames offered so far have shown, for each
+    /// rule set in the requested order. The frames that wait for later ones can still change them,
+    /// and so can the areas of saturated red that the replay works out exactly. A pattern can't.
+    #[must_use]
+    pub fn flash_failures_so_far(&self) -> Vec<FlashFailures> {
+        let mut found: Vec<FlashFailures> = self
+            .analyzers
+            .iter()
+            .flat_map(Analyzer::flash_failures_so_far)
+            .collect();
+        found.sort_by_key(|found| self.order.iter().position(|&id| id == found.rule_set.id));
+        found
     }
 
     /// Allows a shortened pass when the caller can replay any remaining stretches.

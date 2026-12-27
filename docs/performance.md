@@ -2666,9 +2666,15 @@ by the time for one image or for one byte, the 4,717 of the film report above ta
 630 s at the old level and about 20 s at the new one. No feature film was measured.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
-pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
-decoder and another analysis would raise the most memory held, and after it nothing is left that could
-run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, with
+pictures takes about 5 s and 55 s of processor time. It ran after the replay, where nothing else is left
+that could run at the same time. Now it starts together with the replay
+([ADR 0675](adr/0675-the-marked-pixels-are-counted-beside-the-replay.md)), whose first seconds leave threads
+idle and hold little memory. On the first 372 s of that film, with 16 threads on 16 reserved processors, the
+whole check took 99.9 and 100.3 s instead of 103.1 and 102.9 s, two runs each in turn, with the same reports.
+The replay got 2.6 s longer, and held at most 2.49 GiB instead of 1.99 GiB. The first pass holds 3.6 GiB, so
+the most memory of the check stayed the same. The whole film has not been checked with this change yet.
+
+Where the detailed replay finds a pattern failure on 8 threads or more, with
 enough memory for the full parallel pass, the last frame of that failure normally needs no reading of its own
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
 missing still frames fell from 8.1 to 2.5 s, as some were still read again ([the steps](#full-dominion-before-version-100)).
@@ -2830,7 +2836,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     stretch would start its own threads and decoder, the memory estimate would have to cover up to
     three of them, and one that couldn't start would have to be counted again alone.
   * *Revisit criteria:* If the second count can read several frames in one batch as the first one
-    does, or can start while the first one still runs.
+    does. It starts beside the replay of the patterns since
+    [ADR 0675](adr/0675-the-marked-pixels-are-counted-beside-the-replay.md), when a video needs one.
 
 ### Y'CbCr conversion and photometry
 

@@ -652,7 +652,9 @@ The program:
   the patterns hands out the last frame of a pattern failure for its still frame
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
-  frames before it, or says why it does not
+  frames before it, or says why it does not, narrowed by ADR 0675
+- [ADR 0675](adr/0675-the-marked-pixels-are-counted-beside-the-replay.md): the marked pixels are
+  counted beside the replay of the patterns; narrows ADR 0511
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
   narrows ADR 0572, narrowed by ADR 0576 and ADR 0608
