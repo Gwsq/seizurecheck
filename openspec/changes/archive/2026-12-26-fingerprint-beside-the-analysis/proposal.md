@@ -4,7 +4,7 @@
 
 [Issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009): the whole file is read
 for its fingerprint on one thread before the analysis starts, and again at the end. For a film of
-4.6 GB that is about 10 seconds each time.
+4.6 GB that is about 7 seconds each time.
 
 ## What Changes
 

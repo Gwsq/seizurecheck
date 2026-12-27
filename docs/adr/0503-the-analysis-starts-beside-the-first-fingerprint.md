@@ -15,7 +15,7 @@ takes the fingerprint again at the end
 ([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)). The
 two fingerprints prove that the verdict belongs to the bytes that the report names. SHA3-256 of a
 whole file takes one thread, however many the computer has. So the first one delays the check of a
-film of 4.6 GB by about 10 seconds, and the last one can hold up the end by as much
+film of 4.6 GB by about 7 seconds, and the last one can hold up the end by as much
 ([issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009)). Can the wait get
 shorter without another fingerprint in the report and without giving up that proof?
 
@@ -64,8 +64,8 @@ video has to change.
 
 ### Consequences
 
-* Good, because a check of the first ten seconds of a film of 4.6 GB takes 11 s instead of 21 on 24
-  and on 4 threads. Nearly all of that time is the fingerprint.
+* Good, because a check of the first ten seconds of a film of 4.6 GB takes about 9 s instead of
+  15 on 24 and on 4 threads. Nearly all of that time is the fingerprint.
 * Good, because nothing that opens or reads the video changes, so no reader can be forgotten.
 * Bad, because the processor hashes the file four times instead of twice, about 3 to 3.5
   core-seconds more for each GB. Where checks run side by side and keep every processor busy, or an
