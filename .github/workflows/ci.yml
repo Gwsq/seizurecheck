@@ -15,7 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "cli-unit", ref: 1bc33b304e97a26c4a9ff13a03d043ae76903451}
+          - {issue: noall1, what: "refused,tears-of-steel-street-pan.mov", ref: 670a64c119fffc0a5588613e5cf1019d68e79942}
+          - {issue: nothreshold1, what: "refused,tears-of-steel-street-pan.mov", ref: 670a64c119fffc0a5588613e5cf1019d68e79942}
+          - {issue: notrim1, what: "refused,tears-of-steel-street-pan.mov", ref: 670a64c119fffc0a5588613e5cf1019d68e79942}
+          - {issue: musl1, what: "refused,tears-of-steel-street-pan.mov", ref: 670a64c119fffc0a5588613e5cf1019d68e79942}
+          - {issue: fixed1, what: "refused,tears-of-steel-street-pan.mov", ref: 670a64c119fffc0a5588613e5cf1019d68e79942}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
