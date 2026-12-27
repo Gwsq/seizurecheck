@@ -5,6 +5,7 @@
 //! `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
 
 use core::cmp::Ordering;
+use core::hint::select_unpredictable;
 
 use super::clock::FrameNumber;
 use super::detection::{Direction, pack_flags_64};
@@ -1636,7 +1637,29 @@ pub(crate) fn detect_single_channel_pair_8_soa(
         } else {
             single
         };
+        let base = block_idx * BLOCK;
         let mut cand_u = cand_a | cand_b;
+        if fast_cover {
+            // Most candidates have no leg and no red, and the first test of a new leg drops them
+            // for both models. `toward` holds the side their channel moved to, so only the light
+            // of the others is left to test. `a` covers `b`, so its limit decides for both.
+            let mut fresh = cand_a
+                & cand_b
+                & !(act_a | act_b | b_red_a | n_red_a | b_red_b | n_red_b);
+            while fresh != 0 {
+                let bit = fresh & fresh.wrapping_neg();
+                let i = base + fresh.trailing_zeros() as usize;
+                fresh ^= bit;
+                let (now_r, now_g, now_b) = (now_r[i], now_g[i], now_b[i]);
+                let red_moved = before_r[i].max(clamp_low) != now_r.max(clamp_low);
+                let green_moved = before_g[i].max(clamp_low) != now_g.max(clamp_low);
+                let of_red = i16::from(now_b) > mor_a[usize::from(now_g)];
+                let other = select_unpredictable(green_moved, now_b, now_g);
+                let of_other = i16::from(other) > mog_a[usize::from(now_r)];
+                let dropped = (red_moved & of_red) | (!red_moved & of_other);
+                cand_u &= !(bit * u64::from(dropped));
+            }
+        }
         if cand_u == 0 {
             if ch_a {
                 active_a[block_idx] = act_a;
@@ -1646,7 +1669,6 @@ pub(crate) fn detect_single_channel_pair_8_soa(
             }
             continue;
         }
-        let base = block_idx * BLOCK;
         let mut rise_a = 0_u64;
         let mut fall_a = 0_u64;
         let mut rise_b = 0_u64;
@@ -1670,53 +1692,14 @@ pub(crate) fn detect_single_channel_pair_8_soa(
                 if sg0.max(clamp_low) == ng0.max(clamp_low) {
                     let sb0 = before_b[i];
                     let nb0 = now_b[i];
-                    if fast_cover
-                        && do_a
-                        && do_b
-                        && (act_a & bit) == 0
-                        && (act_b & bit) == 0
-                        && !bra
-                        && !nra
-                        && !brb
-                        && !nrb
-                        && (nb0 > sb0 || i16::from(ng0) > mog_a[usize::from(nr0)])
-                    {
-                        continue;
-                    }
                     (Channel::Blue, [sr0, sg0, sb0], [nr0, ng0, nb0])
                 } else {
                     let nb0 = now_b[i];
-                    if fast_cover
-                        && do_a
-                        && do_b
-                        && (act_a & bit) == 0
-                        && (act_b & bit) == 0
-                        && !bra
-                        && !nra
-                        && !brb
-                        && !nrb
-                        && (ng0 > sg0 || i16::from(nb0) > mog_a[usize::from(nr0)])
-                    {
-                        continue;
-                    }
                     (Channel::Green, [sr0, sg0, before_b[i]], [nr0, ng0, nb0])
                 }
             } else {
                 let ng0 = now_g[i];
                 let nb0 = now_b[i];
-                if fast_cover
-                    && do_a
-                    && do_b
-                    && (act_a & bit) == 0
-                    && (act_b & bit) == 0
-                    && !bra
-                    && !nra
-                    && !brb
-                    && !nrb
-                    && (nr0 < sr0 || i16::from(nb0) > mor_a[usize::from(ng0)])
-                {
-                    continue;
-                }
                 (
                     Channel::Red,
                     [sr0, before_g[i], before_b[i]],
@@ -9690,6 +9673,198 @@ mod tests {
                 assert_eq!(found, expected);
             }
         }
+    }
+
+    /// The scan of two models at once leaves the legs and gives the transitions of a scan for each
+    /// model alone. Codes near the limits of a new leg, near the clamp and of one channel are common.
+    #[test]
+    fn single_channel_pair_8_matches_a_scan_of_each_model() {
+        const PIXELS: usize = 64 * 5 + 17;
+        const BLOCKS: usize = PIXELS.div_ceil(64);
+        let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
+        let photometers = [PhotometricModel::Bt1886, PhotometricModel::OfcomTable].map(|model| {
+            let bits = BitDepth::new(8).expect("8 bits");
+            Photometer::new(model, bits, Range::Narrow, Primaries::Bt709)
+        });
+        let luts = [0, 1].map(|model| {
+            SingleChannelLut::new(photometers[model].table().try_into().expect("256 codes"))
+        });
+        let [a, b] = if luts[0].covers(&luts[1]) { [0, 1] } else { [1, 0] };
+        assert!(luts[a].covers(&luts[b]), "one model covers the other");
+        let classes = [0, 1].map(|model| {
+            light_classes_8(photometers[model].table()).expect("8-bit monotonic table")
+        });
+        let low = class_clamp_8(&classes[a]).expect("a clamp").0;
+        assert_eq!(class_clamp_8(&classes[b]).expect("a clamp").0, low);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from((state >> 20) % below as u64).expect("below a usize")
+        };
+        let (mut dropped, mut begun, mut found) = (0, 0, 0);
+        for round in 0..200_u32 {
+            let mut planes = [[0_u8; PIXELS]; 3];
+            for plane in &mut planes {
+                plane.fill_with(|| u8::try_from(random(256)).expect("a code"));
+            }
+            let mut pair = [0, 1].map(|_| (vec![ChannelLeg::default(); PIXELS], [0_u64; BLOCKS]));
+            let mut alone = pair.clone();
+            for number in 2..12_u32 {
+                let before = planes;
+                for pixel in 0..PIXELS {
+                    // Most changes are of one channel, as the scan reads them.
+                    for _ in 0..[0, 1, 1, 1, 1, 2][random(6)] {
+                        let channel = random(3);
+                        let others = [planes[1][pixel], planes[0][pixel]];
+                        let near = usize::from(others[usize::from(channel == 0)]);
+                        let code = match random(4) {
+                            0 => random(256),
+                            1 => usize::from(low) + random(5),
+                            2 => usize::from(planes[channel][pixel]) + random(9),
+                            _ => near * (48 + random(16)) / 100,
+                        };
+                        planes[channel][pixel] = u8::try_from(code.min(255)).expect("a code");
+                    }
+                }
+                let codes = |frame: &[[u8; PIXELS]; 3], pixel: usize| {
+                    [0, 1, 2].map(|channel: usize| u16::from(frame[channel][pixel]))
+                };
+                let (mut single, mut multi, mut toward) =
+                    ([0_u64; BLOCKS], [0_u64; BLOCKS], [0_u64; BLOCKS]);
+                let mut reds = [[[0_u64; BLOCKS]; 2]; 2];
+                for pixel in 0..PIXELS {
+                    let (block, bit) = (pixel / 64, 1_u64 << (pixel % 64));
+                    let (shown, seen) = (codes(&before, pixel), codes(&planes, pixel));
+                    let clamped = |code: u16| code.max(u16::from(low));
+                    let moved = [0, 1, 2].map(|c: usize| clamped(shown[c]) != clamped(seen[c]));
+                    match moved.iter().filter(|&&moved| moved).count() {
+                        0 => {}
+                        1 => single[block] |= bit,
+                        _ => multi[block] |= bit,
+                    }
+                    if moved[0] && seen[0] > shown[0]
+                        || moved[1] && seen[1] < shown[1]
+                        || moved[2] && seen[2] < shown[2]
+                    {
+                        toward[block] |= bit;
+                    }
+                    for model in 0..2 {
+                        for (frame, codes) in [shown, seen].into_iter().enumerate() {
+                            if photometers[model].luminance_and_own_red(codes).1 {
+                                reds[model][frame][block] |= bit;
+                            }
+                        }
+                    }
+                }
+                let no_red = reds.map(|frames| frames.as_flattened().iter().all(|&word| word == 0));
+                let shares = |model: usize| RedShares {
+                    photometer: &photometers[model],
+                    test: RedTest::Own,
+                };
+                let mut pair_out = [[[0_u64; BLOCKS]; 2]; 2];
+                let mut alone_out = pair_out;
+                let mut alone_any = [false; 2];
+                let had = pair[a].1;
+                for model in 0..2 {
+                    let (legs, active) = &mut alone[model];
+                    let [rise, fall] = &mut alone_out[model];
+                    alone_any[model] = detect_single_channel_8_with_masks_soa(
+                        number,
+                        legs,
+                        active,
+                        &before[0],
+                        &before[1],
+                        &before[2],
+                        &planes[0],
+                        &planes[1],
+                        &planes[2],
+                        &reds[model][0],
+                        &reds[model][1],
+                        shares(model),
+                        &classes[model],
+                        low,
+                        compute_max_gb_for_red(
+                            photometers[model].table().try_into().expect("256 codes"),
+                        ),
+                        &luts[model],
+                        no_red[model],
+                        distance,
+                        &single,
+                        &multi,
+                        &toward,
+                        rise,
+                        fall,
+                    );
+                }
+                let [pair_a, pair_b] = pair.get_disjoint_mut([a, b]).expect("two models");
+                let [out_a, out_b] = pair_out.get_disjoint_mut([a, b]).expect("two models");
+                let [rise_a, fall_a] = out_a;
+                let [rise_b, fall_b] = out_b;
+                let (any_a, any_b) = detect_single_channel_pair_8_soa(
+                    number,
+                    &mut pair_a.0,
+                    &mut pair_a.1,
+                    &mut pair_b.0,
+                    &mut pair_b.1,
+                    &before[0],
+                    &before[1],
+                    &before[2],
+                    &planes[0],
+                    &planes[1],
+                    &planes[2],
+                    &reds[a][0],
+                    &reds[a][1],
+                    &reds[b][0],
+                    &reds[b][1],
+                    shares(a),
+                    shares(b),
+                    low,
+                    &luts[a],
+                    &luts[b],
+                    // Without it no candidate is dropped before the scan of the pixels.
+                    round % 4 != 3,
+                    no_red[a],
+                    no_red[b],
+                    distance,
+                    distance,
+                    &single,
+                    &multi,
+                    &toward,
+                    rise_a,
+                    fall_a,
+                    rise_b,
+                    fall_b,
+                );
+                assert_eq!([any_a, any_b], [alone_any[a], alone_any[b]], "round {round}");
+                assert_eq!(pair_out, alone_out, "round {round}, frame {number}");
+                for model in 0..2 {
+                    assert_eq!(pair[model].1, alone[model].1, "round {round}, frame {number}");
+                    for pixel in 0..PIXELS {
+                        if pair[model].1[pixel / 64] >> (pixel % 64) & 1 == 1 {
+                            assert_eq!(
+                                format!("{:?}", pair[model].0[pixel]),
+                                format!("{:?}", alone[model].0[pixel]),
+                                "round {round}, frame {number}, pixel {pixel}"
+                            );
+                        }
+                    }
+                }
+                found += usize::from(any_a) + usize::from(any_b);
+                for block in 0..BLOCKS {
+                    let fresh = single[block]
+                        & toward[block]
+                        & !(had[block] | reds[a][0][block] | reds[a][1][block]);
+                    begun += (fresh & pair[a].1[block]).count_ones();
+                    dropped += (fresh & !pair[a].1[block]).count_ones();
+                }
+            }
+        }
+        assert!(
+            dropped > 10_000 && begun > 10_000 && found > 1_000,
+            "{dropped} dropped, {begun} begun, {found} with transitions"
+        );
     }
 
     #[test]
