@@ -2410,6 +2410,30 @@ pub(super) fn finish_unrefined_q(
     }
 }
 
+/// What a step of a run at an edge `k` says about the runs over it: the period `r_k - r_{k - 2}` that
+/// ends there against the one before it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    Holds,
+    /// No run holds the edges `k - 3` to `k`.
+    Breaks,
+    /// The period that ends at `k` is itself outside of the band. The next step compares its own
+    /// period with this one, so it can't hold either.
+    OutOfBand,
+}
+
+impl Step {
+    /// The step of an edge that breaks a run, by the shortest and the longest its period can be.
+    #[inline]
+    fn broken(shortest: usize, longest_here: usize, longest: usize) -> Self {
+        if longest_here < SHORTEST_PERIOD_STEPS || shortest > longest {
+            Self::OutOfBand
+        } else {
+            Self::Breaks
+        }
+    }
+}
+
 /// Exact step-level Boyer-Moore check on `EdgeQ` with 1-mask already-refined fast path
 /// (compact in L1I) and outlined bracket + on-demand refinement slow path.
 #[inline(always)]
@@ -2425,7 +2449,7 @@ fn probe_step_q(
     k: usize,
     m: usize,
     longest: usize,
-) -> bool {
+) -> Step {
     let e4: &[EdgeQ; 4] = edges[k - 3..=k].try_into().expect("k >= 3");
     if (e4[0].at_and_flags
         & e4[1].at_and_flags
@@ -2436,13 +2460,14 @@ fn probe_step_q(
     {
         let pk = e4[3].at() - e4[1].at();
         if pk < SHORTEST_PERIOD_STEPS || pk > longest {
-            return false;
+            return Step::OutOfBand;
         }
         let pp = e4[2].at() - e4[0].at();
-        return (SHORTEST_PERIOD_STEPS..=longest).contains(&pp)
+        let holds = (SHORTEST_PERIOD_STEPS..=longest).contains(&pp)
             && within(pk, pp, REGULARITY_TOLERANCE)
             && !(k == 3 && pp > pk)
             && !(k == m && pk > pp);
+        return if holds { Step::Holds } else { Step::Breaks };
     }
     probe_step_q_bracket(edges, view, base, stride, k, m, longest)
 }
@@ -2540,7 +2565,7 @@ fn probe_step_q_bracket(
     k: usize,
     m: usize,
     longest: usize,
-) -> bool {
+) -> Step {
     assert!(k >= 3 && k <= m && m < edges.len());
     let edges = &mut edges[..=m];
     let (lk, rk) = fast_edge_bracket_q(edges, k);
@@ -2548,7 +2573,7 @@ fn probe_step_q_bracket(
     let pk_min = lk.saturating_sub(rk2);
     let pk_max = rk - lk2;
     if pk_max < SHORTEST_PERIOD_STEPS || pk_min > longest {
-        return false;
+        return Step::OutOfBand;
     }
     let (lk1, rk1) = fast_edge_bracket_q(edges, k - 1);
     let (lk3, rk3) = fast_edge_bracket_q(edges, k - 3);
@@ -2560,13 +2585,13 @@ fn probe_step_q_bracket(
         || (k == 3 && pp_min > pk_max)
         || (k == m && pk_min > pp_max)
     {
-        return false;
+        return Step::Breaks;
     }
     let e4: &[EdgeQ; 4] = edges[k - 3..=k].try_into().expect("k >= 3");
     let unr_k = usize::from(!e4[3].is_refined()) + usize::from(!e4[1].is_refined());
     let unr_p = usize::from(!e4[2].is_refined()) + usize::from(!e4[0].is_refined());
     if (unr_k | unr_p) == 0 {
-        return true;
+        return Step::Holds;
     }
     probe_step_q_refine(
         edges, view, base, stride, k, m, longest, lk, rk, lk2, rk2, lk1, rk1, lk3, rk3, pk_min,
@@ -2602,7 +2627,7 @@ fn probe_step_q_refine(
     mut pp_max: usize,
     unr_k: usize,
     unr_p: usize,
-) -> bool {
+) -> Step {
     assert!(k >= 3 && k < edges.len());
     let k_last =
         unr_p < unr_k || (unr_p == unr_k && (rk1 - lk1) + (rk3 - lk3) < (rk - lk) + (rk2 - lk2));
@@ -2651,7 +2676,7 @@ fn probe_step_q_refine(
             )
         };
         if !fits {
-            return false;
+            return Step::broken(pk_min, pk_max, longest);
         }
     }
     let e4: &[EdgeQ; 4] = edges[k - 3..=k].try_into().expect("k >= 3");
@@ -2671,11 +2696,16 @@ fn probe_step_q_refine(
     let e4: &[EdgeQ; 4] = edges[k - 3..=k].try_into().expect("k >= 3");
     let pk = e4[3].at() - e4[1].at();
     let pp = e4[2].at() - e4[0].at();
-    (SHORTEST_PERIOD_STEPS..=longest).contains(&pk)
+    let holds = (SHORTEST_PERIOD_STEPS..=longest).contains(&pk)
         && (SHORTEST_PERIOD_STEPS..=longest).contains(&pp)
         && within(pk, pp, REGULARITY_TOLERANCE)
         && !(k == 3 && pp > pk)
-        && !(k == m && pk > pp)
+        && !(k == m && pk > pp);
+    if holds {
+        Step::Holds
+    } else {
+        Step::broken(pk, pk, longest)
+    }
 }
 
 /// Ends the edges of a line: gives the first edge its direction and the last stripe its extreme, and
@@ -2718,13 +2748,17 @@ fn window_failing_q(
         if (*ok_bits >> bit) & 1 != 0 {
             continue;
         }
-        if probe_step_q(edges, view, base, stride, k, m, longest) {
-            *ok_bits |= 1_u32 << bit;
-        } else {
-            let adv = (k + 1) - w;
-            *ok_bits = if adv < 32 { *ok_bits >> adv } else { 0 };
-            return Some(k + 1);
-        }
+        let next = match probe_step_q(edges, view, base, stride, k, m, longest) {
+            Step::Holds => {
+                *ok_bits |= 1_u32 << bit;
+                continue;
+            }
+            Step::Breaks => k + 1,
+            Step::OutOfBand => k + 2,
+        };
+        let adv = next - w;
+        *ok_bits = if adv < 32 { *ok_bits >> adv } else { 0 };
+        return Some(next);
     }
     None
 }
@@ -2819,7 +2853,7 @@ fn runs_around_window_q(
     let mut w1 = end_w;
     while w1 < m {
         let k = w1 + 1;
-        if probe_step_q(edges, view, base, stride, k, m, longest) {
+        if probe_step_q(edges, view, base, stride, k, m, longest) == Step::Holds {
             w1 = k;
         } else {
             break;
@@ -8218,6 +8252,126 @@ mod tests {
                 assert_eq!(e_u32, e_i16, "{name}: refined edges mismatch");
             }
         }
+    }
+
+    /// The search over windows of a line against the runs of the line with every edge refined.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        reason = "one random line after the other, of small numbers"
+    )]
+    fn the_window_search_finds_the_runs_of_a_line_with_every_edge_refined() {
+        let mut rng = 0x57E9_0F7A_11E5_0001_u64;
+        let mut next = move |below: usize| {
+            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((rng >> 33) as usize) % below
+        };
+        let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let dark = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let of_the_band = ChainLimits::new(Direction::Rows, &band);
+        let (mut lines, mut found, mut out_of_band) = (0_usize, 0_usize, 0_usize);
+        for case in 0..6_000_usize {
+            let width = 64 + next(700);
+            let limits = if case.is_multiple_of(4) {
+                of_the_band
+            } else {
+                let longest = 8 + next(40);
+                ChainLimits {
+                    longest,
+                    coarsest: longest as u64 * of_the_band.step,
+                    ..of_the_band
+                }
+            };
+            // Stripes of a width that stays for a while, with single ones that are too wide, and
+            // ramps between them so that the search has edges to refine.
+            let mut plane = Vec::with_capacity(width + 128);
+            let mut stripe = 1 + next(12);
+            let mut bright = false;
+            while plane.len() < width {
+                match next(12) {
+                    0 => stripe = 1 + next(12),
+                    1 => stripe = 1 + next(limits.longest.min(100)),
+                    _ => {}
+                }
+                let wide = if next(9) == 0 {
+                    limits.longest.min(100)
+                } else {
+                    stripe
+                };
+                let level = if bright { 150 + next(40) } else { 5 + next(40) };
+                let level = (level as u32) << 16;
+                let ramp = next(4).min(wide - 1);
+                let from = plane.last().copied().unwrap_or(level);
+                for step in 1..=ramp {
+                    let part = step as u32;
+                    let whole = ramp as u32 + 1;
+                    plane.push(from / whole * (whole - part) + level / whole * part);
+                }
+                plane.extend(core::iter::repeat_n(level, wide - ramp + next(2)));
+                bright = !bright;
+            }
+            plane.truncate(width);
+            let mut plane_q = vec![0_i16; width];
+            quantize_row(&plane, &mut plane_q);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: Some(&plane_q),
+            };
+            let quantized = FastLaneLimitsQ::try_new(
+                FastLaneLimits::new(change, dark, u32::MAX),
+                width,
+                16,
+                true,
+            )
+            .unwrap();
+            let mut lane = HotLaneQ::default();
+            let ends =
+                scan_row_q::<false>(view, 0, width, None, quantized, &mut lane, &mut Vec::new());
+            if lane.ambig || lane.edges.len() < 2 {
+                continue;
+            }
+            lines += 1;
+            let mut refined = lane.edges.clone();
+            close_edges_q(&mut refined, width, (ends.0, ends.1));
+            finish_unrefined_q(&mut refined, view, 0, 1);
+            out_of_band += (2..refined.len())
+                .filter(|&at| period_q(&refined, at) > limits.longest)
+                .count();
+            for least in 2..=6_u8 {
+                let mut expected = Vec::new();
+                regular_runs_q(&refined, limits, |start, end, cut| {
+                    if let Some((pairs, fine)) =
+                        in_band_fine_q(&refined, start, end, cut, limits, band.finest)
+                        && pairs >= least
+                    {
+                        let fine = if fine { 0x8000 } else { 0 };
+                        expected
+                            .push((refined[start].at() as u16, refined[end].at() as u16 | fine));
+                    }
+                });
+                let mut runs = Vec::new();
+                probe_and_collect_strong_pixels_q(
+                    &mut lane.edges.clone(),
+                    view,
+                    0,
+                    1,
+                    width,
+                    (ends.0, ends.1),
+                    limits,
+                    least,
+                    band.finest,
+                    &mut runs,
+                );
+                assert_eq!(runs, expected, "case {case}, {least} pairs: {plane:?}");
+                found += runs.len();
+            }
+        }
+        assert!(
+            lines > 4_000 && found > 4_000 && out_of_band > 4_000,
+            "{lines} lines, {found} runs, {out_of_band} periods out of the band"
+        );
     }
 
     #[test]
