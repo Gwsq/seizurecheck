@@ -8863,6 +8863,41 @@ pub(crate) fn share_single_with_tables_soa(
                 wake = rem_u;
                 proven_uv = p_u;
             }
+            if (non_red & uv_init) != 0 && (dk + number as usize) & 7 == 0 {
+                use crate::dbg_count::add;
+                let mut m = non_red & uv_init;
+                let mut fails = [0_u64; 6];
+                add(420, 1); add(421, u64::from(wake != 0));
+                while m != 0 {
+                    let k = m.trailing_zeros() as usize; m &= m - 1; let bit = 1_u64 << k;
+                    let w = wake & bit != 0;
+                    let q = band.min_ratio[base + k] & !SHARE_WAS_TURNING_BIT;
+                    let was = band.is_red_prev(base + k);
+                    let ph = band.hot[base + k].phase & PHASE_VALUE_MASK;
+                    let (r, g, b) = (r64[k], g64[k], b64[k]);
+                    let t = light_8(band.table, band.hot[base + k].turning); let c = light_8(band.table, [r, g, b]);
+                    let turning = c[0] * (t[1] + t[2]) <= t[0] * (c[1] + c[2]);
+                    add(400, 1);
+                    if q == SHARE_RATIO_SENTINEL { add(405, u64::from(w)); if w { fails.iter_mut().for_each(|f| *f |= bit); } continue; }
+                    if w { add(401, 1);
+                        if was { add(403, 1); } else if r < min_u8 { add(409, 1); } else if ph == PHASE_AFTER_RISING { add(404, 1); }
+                        else if turning { add(402, 1); } else { add(406, 1); add(407, u64::from(proven_uv & bit != 0)); }
+                    }
+                    if was || r < min_u8 || ph == PHASE_AFTER_RISING { fails.iter_mut().for_each(|f| *f |= bit); continue; }
+                    let ratio = |x: [u64; 3]| if x[1] + x[2] == 0 { if x[0] == 0 { 0.0 } else { 1e9 } } else { x[0] as f64 / (x[1] + x[2]) as f64 };
+                    let (low, now) = (ratio(t), ratio(c));
+                    if w && proven_uv & bit == 0 { fails.iter_mut().for_each(|f| *f |= bit); add(410, 1); continue; }
+                    // 0 today, 1 to 3 even steps of 1/4, 1/8 and 1/16 of an octave, 4 exact
+                    let q5 = usize::from((q >> 9) & 0x1f);
+                    if q5 == 31 || (q5 != 0 && now * 64.0 <= f64::from(Q5_THRESH[q5])) { fails[0] |= bit; add(411, 1); }
+                    for (g, (per, top)) in [(4.0, 30.0), (8.0, 62.0), (16.0, 126.0)].into_iter().enumerate() {
+                        let i = if low == 0.0 { 0.0 } else { ((low.log2() + 4.0) * per).ceil().max(1.0) };
+                        if i > top || (i != 0.0 && now <= f64::exp2(i / per - 4.0)) { fails[g + 1] |= bit; add(412 + g, 1); }
+                    }
+                    if turning { fails[4] |= bit; add(415, 1); }
+                }
+                for (g, f) in fails.iter().enumerate().take(5) { add(422 + g, u64::from(*f != 0)); add(430 + g, u64::from(f.count_ones())); }
+            }
             if wake != 0 || proven_uv != 0 {
                 use crate::dbg_count::add;
                 add(60, u64::from(wake.count_ones())); add(61, u64::from(wake != 0));
