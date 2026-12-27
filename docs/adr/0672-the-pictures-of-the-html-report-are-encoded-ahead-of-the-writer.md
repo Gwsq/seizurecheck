@@ -46,10 +46,11 @@ takes both the waiting and the encoding off the thread that writes.
 
 ### Consequences
 
-* Good, because a report of 2.7 GB whose pictures had to come from the disk was written in 5.3 to 7.9 s
-  instead of 13.2 to 15.1 s, three times each in turn, while other work ran on the computer
-  ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). The whole check of a film
-  was not measured with it.
+* Good, because a report of 2.7 GB whose pictures had to come from the disk was written in 2.7 to 3.4 s
+  instead of 4.9 to 6.8 s, three times each in turn on a computer with little other work
+  ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). Room for 16 pictures
+  instead of 8 was no faster. On a hosted runner with a slow disk it saves only about 5%. The whole
+  check of a film was not measured with it.
 * Bad, because up to 8 pictures as text and 4 as PNG files are in memory while the report is
   written. A picture of 960 by 540 pixels full of noise is a PNG file of up to 1.6 MB, so that is about
   24 MB for 16:9 video, and it can be more for upright video. Usually the most memory was held long before. After a

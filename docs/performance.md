@@ -2635,16 +2635,19 @@ In the run of the whole *Dominion* with all six rule sets
 
 On 2026-12-27 a throw-away test, which is not in the repository, wrote a report in release mode with 5,000
 made-up pictures of 400 kB, read from one file in the order of the rule sets, which is not the order of
-the file. The file was dropped from the page cache before each run. The machine had 24 threads and a load
-average of about 30 from other work. The report has 2.7 GB. The runs took turns.
+the file. The file was dropped from the page cache before each run. The machine had 24 threads and little
+other work. The report has 2.7 GB. The runs took turns, three of each kind.
 
-| | One thread | Four helpers ([ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md)) |
-| --- | ---: | ---: |
-| Time, 3 runs | 13.2, 14.2 and 15.1 s | 5.3, 6.4 and 7.9 s |
-| The writing thread busy | 3.6 to 3.9 s | 1.4 to 1.8 s |
+| | One thread | Four helpers, at most 8 pictures wait ([ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md)) | Four helpers, at most 16 wait |
+| --- | ---: | ---: | ---: |
+| Time | 4.9, 5.9 and 6.8 s | 2.7, 2.9 and 3.4 s | 3.5, 3.5 and 3.6 s |
 
-These runs had room for 16 encoded pictures. The limit has since become 8. An earlier trial with 7,000 pictures, when the machine was short of memory, showed less: 8.4 and 11.8 s with
-one thread, 8.4 and 9.4 s with helpers.
+So room for more than 8 pictures brings nothing. While other work ran on the same machine, one thread
+took 6.7 to 10.2 s and the helpers with 8 pictures 5.9 to 6.7 s, again three runs each.
+
+Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 to 11.5 s with one thread and
+10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
+memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
 ## Special ways that stay beside a general one
 
