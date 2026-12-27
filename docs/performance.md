@@ -2629,8 +2629,12 @@ missing still frames fell from 8.1 to 2.5 s, as some were still read again ([the
 
 ### Writing the pictures of the HTML report
 
-On 2026-12-27 a test in release mode wrote a report with 5,000 made-up pictures of 400 kB, read from one
-file in the order of the rule sets, which is not the order of the file. The file was dropped from the
+In the run of the whole *Dominion* with all six rule sets
+([above](#full-dominion-before-version-100)), the end of the check kept about half a processor busy for
+7 s while one thread wrote the HTML report.
+
+On 2026-12-27 a throw-away test, which is not in the repository, wrote a report in release mode with 5,000
+made-up pictures of 400 kB, read from one file in the order of the rule sets, which is not the order of the file. The file was dropped from the
 page cache before each run. The machine had 24 threads and a load average of about 30 from other work.
 The report has 2.7 GB. The runs took turns.
 
@@ -2639,7 +2643,7 @@ The report has 2.7 GB. The runs took turns.
 | Time, 3 runs | 13.2, 14.2 and 15.1 s | 5.3, 6.4 and 7.9 s |
 | The writing thread busy | 3.6 to 3.9 s | 1.4 to 1.8 s |
 
-An earlier trial with 7,000 pictures, when the machine was short of memory, showed less: 8.4 and 11.8 s with
+These runs had room for 16 encoded pictures. The limit has since become 8. An earlier trial with 7,000 pictures, when the machine was short of memory, showed less: 8.4 and 11.8 s with
 one thread, 8.4 and 9.4 s with helpers.
 
 ## Special ways that stay beside a general one

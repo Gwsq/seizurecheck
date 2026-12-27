@@ -1,7 +1,7 @@
 //! Reads and encodes the pictures of a report on other threads before the template reaches them.
 //!
 //! The report of a two-hour film holds gigabytes of pictures, which wait in a file. The thread that
-//! writes the report spent half of its time waiting for them. Why the helpers may only be a few
+//! writes the report spent much of its time waiting for them. Why the helpers may only be a few
 //! pictures ahead:
 //! `docs/adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md`.
 
@@ -21,7 +21,7 @@ use super::{DATA_URI_PREFIX, StillData};
 /// The most threads that help the one that writes.
 const MOST_HELPERS: usize = 4;
 /// How many encoded pictures wait for the writer at most, which bounds their memory.
-const MOST_WAITING: usize = 16;
+const MOST_WAITING: usize = 8;
 
 /// A picture of the page, which a helper may encode before the template prints it.
 #[derive(Debug)]
@@ -107,6 +107,8 @@ impl Picture {
         if png.read_at(0, raw).is_err() {
             return Err(buffer);
         }
+        // Growing by itself, the buffer would end up to twice as large.
+        buffer.reserve_exact(base64::encoded_len(raw.len(), true).unwrap_or(0));
         base64::engine::general_purpose::STANDARD.encode_string(&*raw, &mut buffer);
         *lock(&self.text) = Text::Ready(buffer, Arc::clone(room));
         Ok(())
@@ -129,11 +131,12 @@ impl Drop for Work<'_> {
 
 impl fmt::Display for Picture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = self
+        let mut waits = self
             .changed
             .wait_while(lock(&self.text), |text| matches!(text, Text::InWork))
             .unwrap_or_else(PoisonError::into_inner);
-        let text = std::mem::replace(&mut *text, Text::Passed);
+        let text = std::mem::replace(&mut *waits, Text::Passed);
+        drop(waits);
         let Text::Ready(base64, room) = text else {
             return self.data.fmt(f);
         };
@@ -162,13 +165,6 @@ pub(super) fn write(
     writer: &mut dyn io::Write,
 ) -> io::Result<()> {
     let pictures: Vec<&Picture> = page.pictures().collect();
-    for picture in &pictures {
-        // A report that did not fit on the disk is written again.
-        let mut text = lock(&picture.text);
-        if matches!(*text, Text::Passed) {
-            *text = Text::Missing;
-        }
-    }
     let helpers = (threads.get() - 1).min(MOST_HELPERS).min(pictures.len());
     let room = Arc::new(Room {
         buffers: Mutex::new(Some(vec![String::new(); MOST_WAITING])),
@@ -185,14 +181,27 @@ pub(super) fn write(
             unused = picture.encode_ahead(&mut raw, buffer, &room).err();
         }
     };
-    thread::scope(|scope| {
+    let written = thread::scope(|scope| {
         for _ in 0..helpers {
             // Without a thread the writer encodes the pictures itself.
             let _ = thread::Builder::new().spawn_scoped(scope, help);
         }
         let _written = Written(&room);
         page.write_into(writer)
-    })
+    });
+    // The page can be written again. Until then it keeps none of the texts.
+    for picture in &pictures {
+        let mut text = lock(&picture.text);
+        let ours = match &*text {
+            Text::Ready(_, of) => Arc::ptr_eq(of, &room),
+            Text::Passed => true,
+            Text::Missing | Text::InWork => false,
+        };
+        if ours {
+            *text = Text::Missing;
+        }
+    }
+    written
 }
 
 #[cfg(test)]
@@ -205,7 +214,7 @@ mod tests {
 
     use super::super::tests::{sample_report, time};
     use super::super::{PngSource, StillData};
-    use super::{MOST_HELPERS, MOST_WAITING};
+    use super::{DATA_URI_PREFIX, MOST_HELPERS, MOST_WAITING};
 
     /// A picture of made-up bytes that counts how often it is read.
     struct Source {
@@ -245,11 +254,10 @@ mod tests {
         (pictures, reads)
     }
 
+    type HtmlWriter = Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>;
+
     /// The writer of a report whose failures share `pictures` out.
-    fn writer(
-        pictures: Vec<StillData>,
-        threads: usize,
-    ) -> Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync> {
+    fn writer(pictures: Vec<StillData>, threads: usize) -> HtmlWriter {
         let places = [
             ("rule-a", 0, 0),
             ("rule-a", 1, 48),
@@ -338,23 +346,26 @@ mod tests {
         assert_eq!(html, alone);
     }
 
-    /// Takes the first bytes only after the helpers stood still for a while.
+    /// Takes the beginning of the report and each picture only once the helpers stand still.
     struct Slow {
         reads: Arc<AtomicUsize>,
-        seen: Option<usize>,
+        /// How many pictures were read at the beginning and before each picture was taken.
+        seen: Vec<usize>,
+        last_wait: Instant,
     }
 
     impl Write for Slow {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            if self.seen.is_none() {
-                let start = Instant::now();
-                while self.reads.load(Ordering::SeqCst) < MOST_WAITING
-                    && start.elapsed() < Duration::from_secs(20)
+            if self.seen.is_empty() || bytes == DATA_URI_PREFIX.as_bytes() {
+                let pictures_taken = self.seen.len().saturating_sub(1);
+                let expected = (MOST_WAITING + pictures_taken).min(90);
+                while self.reads.load(Ordering::SeqCst) < expected
+                    && Instant::now() < self.last_wait
                 {
                     std::thread::yield_now();
                 }
-                std::thread::sleep(Duration::from_millis(50));
-                self.seen = Some(self.reads.load(Ordering::SeqCst));
+                std::thread::sleep(Duration::from_millis(2));
+                self.seen.push(self.reads.load(Ordering::SeqCst));
             }
             Ok(bytes.len())
         }
@@ -365,10 +376,17 @@ mod tests {
     }
 
     #[test]
-    fn helpers_wait_when_the_writer_is_behind() {
+    fn helpers_stay_a_few_pictures_ahead_until_the_end() {
         let (pictures, reads) = pictures(90, None);
-        let mut slow = Slow { reads, seen: None };
+        let mut slow = Slow {
+            reads,
+            seen: Vec::new(),
+            last_wait: Instant::now() + Duration::from_secs(30),
+        };
         writer(pictures, 1 + MOST_HELPERS)(&mut slow).expect("every byte is taken");
-        assert_eq!(slow.seen, Some(MOST_WAITING));
+        let expected: Vec<usize> = std::iter::once(MOST_WAITING)
+            .chain((0..90).map(|taken| (MOST_WAITING + taken).min(90)))
+            .collect();
+        assert_eq!(slow.seen, expected);
     }
 }

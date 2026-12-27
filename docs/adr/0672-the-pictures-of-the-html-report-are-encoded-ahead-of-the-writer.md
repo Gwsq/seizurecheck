@@ -13,9 +13,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 The still frames of the HTML report wait in a temporary file until the report is written
 ([ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
 One thread then read each picture, turned it into base64 text and wrote it. For a two-hour film with
-all six rule sets the report has 6.0 GB, and that took about 9 s. The thread was busy only half of the
-time: the pictures had left the memory the system keeps for files, so it waited for the disk. How
-does the report get its pictures sooner?
+all six rule sets the report has 6.0 GB, and that took about 9 s. The thread was busy for about half of
+that time ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). How does the
+report get its pictures sooner?
 
 ## Decision Drivers
 
@@ -38,7 +38,7 @@ takes both the waiting and the encoding off the thread that writes.
 
 * Up to four threads help, and never more than `--threads` leaves beside the one that writes. With
   `--threads 1` nothing changes.
-* The helpers take the pictures in the order of the report. At most 16 encoded pictures wait. Then
+* The helpers take the pictures in the order of the report. At most 8 encoded pictures wait. Then
   the helpers wait for the writer.
 * The writer never waits for a picture nobody has begun with. It reads and encodes that one itself,
   so the report is complete even when no helper could be started.
@@ -50,8 +50,10 @@ takes both the waiting and the encoding off the thread that writes.
   instead of 13.2 to 15.1 s, three times each in turn, while other work ran on the computer
   ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). The whole check of a film
   was not measured with it.
-* Bad, because up to 16 pictures as text and four as PNG files are in memory while the report is
-  written. That is a few megabytes, long after the most memory was held.
+* Bad, because up to 8 pictures as text and 4 as PNG files are in memory while the report is
+  written. A picture of 960 by 540 pixels full of noise is a PNG file of up to 1.6 MB, so that is about
+  24 MB for 16:9 video, and more for upright video. Usually the most memory was held long before. After a
+  full disk, when the pictures wait in memory, it comes on top of them and `--memory` does not count it.
 * Neutral, because the pictures are still read one after the other: the store lends its file to one
   thread at a time.
 
@@ -59,7 +61,7 @@ takes both the waiting and the encoding off the thread that writes.
 
 The tests in `crates/seizurecheck-report/src/html/ahead.rs` compare the report with and without
 helpers, let a picture fail, fill the disk several times and write again, and hold the writer back
-while they count the pictures read.
+at every picture while they count the pictures read.
 
 ## Pros and Cons of the Options
 
@@ -85,8 +87,8 @@ The length of every part is known before, so each thread could write its part to
 
 * Good, because the writing itself would be shared out too.
 * Bad, because the report also goes to writers that have no places, such as a pipe.
-* Bad, because in a small imitation of it with 3 GB of pictures it was no faster than reading ahead: 6.9 and
-  7.4 s against 4.9 and 5.4 s.
+* Bad, because it was slower in a small imitation with 3 GB of pictures: 6.9 and 7.4 s, against 4.9 and
+  5.4 s when helpers only read the file ahead.
 
 ### One thread, as it was
 

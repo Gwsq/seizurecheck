@@ -478,8 +478,8 @@ impl Report {
     }
 
     /// Like [`Self::html_writer_with_validated_stills`], accepting [`StillData`] values that can
-    /// stream a PNG file directly to the HTML writer without keeping base64 strings in memory. Up to
-    /// `threads` threads read and encode them, a few pictures ahead of the writer.
+    /// read a PNG file when the report is written. Up to `threads` threads read and encode the
+    /// pictures, and only a few of them are in memory at a time.
     ///
     /// # Errors
     ///
