@@ -5,6 +5,21 @@ use crate::bands::same;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
+#[cfg(target_arch = "x86_64")]
+mod masks;
+#[cfg(target_arch = "x86_64")]
+use masks::{turn_mask_directed_q16_split, turn_mask_ext_q16_split};
+#[cfg(not(target_arch = "x86_64"))]
+use {
+    turn_mask_directed_q16_split_plain as turn_mask_directed_q16_split,
+    turn_mask_ext_q16_split_plain as turn_mask_ext_q16_split,
+};
+
+/// The least change between two opposing states, 20 cd/m2, in the units of `active_q`.
+const CHANGE_Q: i16 = 2560;
+/// The highest light of `active_q` below 160 cd/m2, which the darker state has to stay below.
+const BRIGHTEST_DARKER_Q: i16 = 20480 - 1;
+
 /// Precomputed threshold form of [`CriticalDifference`], avoiding per-pixel 64/128-bit scaling
 /// in hot detection and pattern loops.
 #[derive(Clone, Copy, Debug)]
@@ -545,6 +560,7 @@ fn pack_extrema_q(a: i32, o: i32) -> (i16, i16) {
 }
 
 /// Packs 16 boolean flags into a `u16` bitmask, auto-vectorizing to baseline SSE2 `pmovmskb`.
+#[cfg(any(test, not(target_arch = "x86_64")))]
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "hot 16-pixel SSE2 pmovmskb bitpack")]
 fn pack_16_bools(flags: [bool; 16]) -> u16 {
@@ -557,6 +573,7 @@ fn pack_16_bools(flags: [bool; 16]) -> u16 {
 
 /// Evaluates `f` over `0..16` and packs the 16 boolean flags via baseline SSE2 `pmovmskb`.
 /// Always inlined (unlike `core::array::from_fn`) so `turn_mask_q_block::<true>` never emits a call.
+#[cfg(any(test, not(target_arch = "x86_64")))]
 #[inline(always)]
 #[expect(
     clippy::inline_always,
@@ -747,7 +764,7 @@ fn turn_mask_step_masked_soa(
 /// (`to_q(v) = (v >> 8) - 32767`). Returns three disjoint flags `(cont_rise, cont_fall, rev)`:
 /// - `cont_rise`: `m < 0 && diff < 0` -> mathematically proven `v > hi >= prev` (strict rising continuation).
 /// - `cont_fall`: `m == 0 && diff < 0` -> mathematically proven `v < lo <= prev` (strict falling continuation).
-/// - `rev`: boundary (`diff == 0`) or potential reversal (`diff >= STEP_Q`, bright-sky gated under `LIMITED`).
+/// - `rev`: boundary (`diff == 0`) or potential reversal (`diff >= CHANGE_Q`, bright-sky gated under `LIMITED`).
 ///
 /// Union `cont_rise | cont_fall | rev` is a sound superset of [`turn_mask_directed_one_soa`]
 /// for all SDR luminances `< 255 << 16`.
@@ -757,8 +774,6 @@ fn turn_mask_step_masked_soa(
     reason = "single-pixel branchless quantized directed split pre-filter reading ONLY active_q + now_q"
 )]
 fn turn_mask_directed_q_split_one<const LIMITED: bool>(a_q: i16, q_v: i16) -> (bool, bool, bool) {
-    const STEP_Q: i16 = 2560;
-    const CUTOFF_Q_M1: i16 = 20480 - 1;
     let v_q = (q_v.cast_unsigned().wrapping_add(32767) >> 1).cast_signed();
     let m = a_q >> 15;
     let ref_q = a_q & i16::MAX;
@@ -769,26 +784,25 @@ fn turn_mask_directed_q_split_one<const LIMITED: bool>(a_q: i16, q_v: i16) -> (b
     let cont_rise = cont & is_rise;
     let cont_fall = cont & !is_rise;
     let rev = if LIMITED {
-        (diff == 0) | ((diff >= STEP_Q) & (!is_rise | (v_q <= CUTOFF_Q_M1)))
+        (diff == 0) | ((diff >= CHANGE_Q) & (!is_rise | (v_q <= BRIGHTEST_DARKER_Q)))
     } else {
-        (diff == 0) | (diff >= STEP_Q)
+        (diff == 0) | (diff >= CHANGE_Q)
     };
     (cont_rise, cont_fall, rev)
 }
 
 /// 16-pixel 8-wide baseline SSE2 quantized directed split kernel: reads ONLY `act` (32 B) +
 /// `now` (32 B) and emits disjoint `(cont_rise, cont_fall, rev)` `u16` masks in one pass.
+#[cfg(any(test, not(target_arch = "x86_64")))]
 #[inline(always)]
 #[expect(
     clippy::needless_bitwise_bool,
     reason = "16-pixel 8-wide baseline SSE2 kernel emitting (cont_rise, cont_fall, rev) in one pass"
 )]
-fn turn_mask_directed_q16_split<const LIMITED: bool>(
+fn turn_mask_directed_q16_split_plain<const LIMITED: bool>(
     act: &[i16; 16],
     now: &[i16; 16],
 ) -> (u16, u16, u16) {
-    const STEP_Q: i16 = 2560;
-    const CUTOFF_Q_M1: i16 = 20480 - 1;
     let mut vs = [0_i16; 16];
     let mut diffs = [0_i16; 16];
     for i in 0..16 {
@@ -804,9 +818,9 @@ fn turn_mask_directed_q16_split<const LIMITED: bool>(
     let fall = pack_16_fn(|i| act[i] > vs[i]);
     let rev = pack_16_fn(|i| {
         if LIMITED {
-            (diffs[i] == 0) | ((diffs[i] >= STEP_Q) & ((act[i] >= 0) | (vs[i] <= CUTOFF_Q_M1)))
+            (diffs[i] == 0) | ((diffs[i] >= CHANGE_Q) & ((act[i] >= 0) | (vs[i] <= BRIGHTEST_DARKER_Q)))
         } else {
-            (diffs[i] == 0) | (diffs[i] >= STEP_Q)
+            (diffs[i] == 0) | (diffs[i] >= CHANGE_Q)
         }
     });
     (rise, fall, rev)
@@ -827,8 +841,6 @@ fn turn_mask_ext_q_split_one<const LIMITED: bool>(
     o_q: i16,
     q_v: i16,
 ) -> (bool, bool, bool) {
-    const STEP_Q: i16 = 2560;
-    const CUTOFF_Q_M1: i16 = 20480 - 1;
     let v_q = (q_v.cast_unsigned().wrapping_add(32767) >> 1).cast_signed();
     let is_none = (a_q | o_q) >= 0;
     let none_skip = (v_q >= a_q) & (v_q < o_q);
@@ -841,9 +853,9 @@ fn turn_mask_ext_q_split_one<const LIMITED: bool>(
     let cont_rise = dir_cont & is_rise;
     let cont_fall = dir_cont & !is_rise;
     let dir_rev = if LIMITED {
-        (diff == 0) | ((diff >= STEP_Q) & (!is_rise | (v_q <= CUTOFF_Q_M1)))
+        (diff == 0) | ((diff >= CHANGE_Q) & (!is_rise | (v_q <= BRIGHTEST_DARKER_Q)))
     } else {
-        (diff == 0) | (diff >= STEP_Q)
+        (diff == 0) | (diff >= CHANGE_Q)
     };
     let rev = if is_none { !none_skip } else { dir_rev };
     (cont_rise, cont_fall, rev)
@@ -852,18 +864,17 @@ fn turn_mask_ext_q_split_one<const LIMITED: bool>(
 /// 16-pixel 8-wide baseline SSE2 quantized mixed (`DIR_NONE` + directed) split kernel:
 /// reads ONLY `act_q` (32 B) + `oth_q` (32 B) + `now_q` (32 B) = 96 B/quarter (384 B/block vs
 /// 768 B/block `turn_mask_ext_soa`) with zero `u32` loads/writes on quiet pixels.
+#[cfg(any(test, not(target_arch = "x86_64")))]
 #[inline(always)]
 #[expect(
     clippy::needless_bitwise_bool,
     reason = "16-pixel 8-wide baseline SSE2 mixed (DIR_NONE + directed) split kernel"
 )]
-fn turn_mask_ext_q16_split<const LIMITED: bool>(
+fn turn_mask_ext_q16_split_plain<const LIMITED: bool>(
     act: &[i16; 16],
     oth: &[i16; 16],
     now: &[i16; 16],
 ) -> (u16, u16, u16) {
-    const STEP_Q: i16 = 2560;
-    const CUTOFF_Q_M1: i16 = 20480 - 1;
     let mut vs = [0_i16; 16];
     let mut diffs = [0_i16; 16];
     let mut ao = [0_i16; 16];
@@ -884,9 +895,9 @@ fn turn_mask_ext_q16_split<const LIMITED: bool>(
         let is_none = ao[i] >= 0;
         let none_hit = (vs[i] < act[i]) | (vs[i] >= oth[i]);
         let dir_rev = if LIMITED {
-            (diffs[i] == 0) | ((diffs[i] >= STEP_Q) & ((act[i] >= 0) | (vs[i] <= CUTOFF_Q_M1)))
+            (diffs[i] == 0) | ((diffs[i] >= CHANGE_Q) & ((act[i] >= 0) | (vs[i] <= BRIGHTEST_DARKER_Q)))
         } else {
-            (diffs[i] == 0) | (diffs[i] >= STEP_Q)
+            (diffs[i] == 0) | (diffs[i] >= CHANGE_Q)
         };
         (is_none & none_hit) | (!is_none & dir_rev)
     });
@@ -5807,6 +5818,75 @@ mod mask_tests {
         let before = [110 * cd; 3];
         let now = [100 * cd, 120 * cd, 120 * cd - 1];
         assert_eq!(turn_mask(&[falling; 3], &before, &now), 0b011);
+    }
+
+    /// The masks of 16 pixels with named instructions and those of the plain loop.
+    #[cfg(target_arch = "x86_64")]
+    fn assert_same_masks(act: &[i16; 16], oth: &[i16; 16], now: &[i16; 16]) {
+        assert_eq!(
+            super::turn_mask_directed_q16_split::<false>(act, now),
+            super::turn_mask_directed_q16_split_plain::<false>(act, now),
+            "{act:?} {now:?}"
+        );
+        assert_eq!(
+            super::turn_mask_directed_q16_split::<true>(act, now),
+            super::turn_mask_directed_q16_split_plain::<true>(act, now),
+            "limited, {act:?} {now:?}"
+        );
+        assert_eq!(
+            super::turn_mask_ext_q16_split::<false>(act, oth, now),
+            super::turn_mask_ext_q16_split_plain::<false>(act, oth, now),
+            "{act:?} {oth:?} {now:?}"
+        );
+        assert_eq!(
+            super::turn_mask_ext_q16_split::<true>(act, oth, now),
+            super::turn_mask_ext_q16_split_plain::<true>(act, oth, now),
+            "limited, {act:?} {oth:?} {now:?}"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn named_instructions_give_the_turn_masks_of_the_plain_loop() {
+        // Every light of now against extremes at the ends of the range, at 160 cd/m2 and one
+        // change away from both, each with and without the sign that says rising.
+        let edges = [0, 1, 2559, 2560, 2561, 17919, 20479, 20480, 32639, 32766, i16::MAX]
+            .map(|edge| [edge, edge | i16::MIN]);
+        let edges = edges.as_flattened();
+        for (row, first) in (i16::MIN..=i16::MAX).step_by(16).enumerate() {
+            let mut now = [first; 16];
+            for (pixel, now) in (0..).zip(&mut now) {
+                *now += pixel;
+            }
+            for (i, &act) in edges.iter().enumerate() {
+                let oth = edges[(i * 7 + row) % edges.len()];
+                assert_same_masks(&[act; 16], &[oth; 16], &now);
+            }
+        }
+        let mut seed = 0x0681_u64;
+        let mut any = |below: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            i32::try_from((seed >> 32) % below).expect("the bound fits in i32")
+        };
+        // The light of now, one change away from it, and one unit beside both.
+        let beside = [-2561, -2560, -2559, -1, 0, 1, 2559, 2560, 2561, 0, 1, -1];
+        for _ in 0..100_000 {
+            let mut rows = [[0_i16; 16]; 3];
+            for pixel in 0..16 {
+                let now = i16::try_from(any(1 << 16) - (1 << 15)).expect("16 bits");
+                let light = (now.cast_unsigned().wrapping_add(32767) >> 1).cast_signed();
+                rows[2][pixel] = now;
+                for row in &mut rows[..2] {
+                    let near = light.wrapping_add(beside[usize::try_from(any(12)).expect("small")]);
+                    let far = i16::try_from(any(1 << 15)).expect("15 bits");
+                    let value = if any(4) == 0 { far } else { near & i16::MAX };
+                    row[pixel] = value | if any(2) == 0 { i16::MIN } else { 0 };
+                }
+            }
+            assert_same_masks(&rows[0], &rows[1], &rows[2]);
+        }
     }
 
     #[test]
