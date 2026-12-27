@@ -443,10 +443,14 @@ wrote the same two reports:
 | 4 x 4 | 34.7 / 32.8 s | 165.6 / 149.5 s | 5,649 MiB |
 | 2 x 6 | 37.2 / 36.8 s | 150.3 / 148.9 s | 4,095 MiB |
 
-The two numbers do not act in the first pass, whose time still differed by up to 18 s in the first
-round. The column of the replay is therefore the one to compare. The peak lies in the replay, except with 2 workers, where it lies in the first pass. An earlier run
-of the film spent 80 to 88 s in the replay. Scaled to that, 3 x 4 costs the film 4 to 5 s against
-4 x 12, and 2 x 6 about 15 s, which is an estimate. The film was not measured with these numbers.
+The two numbers do not act in the first pass, whose time still differed by up to 19 s. The column of
+the replay is therefore the one to compare. The peak lies in the replay, except with 2 workers,
+where it lies in the first pass.
+
+Two runs of the whole film on 2026-12-26 with 4 workers and batches of up to 12 frames, all six rule
+sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc) and 88 s with both
+reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
+about 15 s. That is an estimate: the film was not measured with these numbers.
 
 #### Full Dominion before version 1.0.0
 

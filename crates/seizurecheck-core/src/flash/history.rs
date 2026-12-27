@@ -56,7 +56,7 @@ impl<T: Copy + Default> History<T> {
     }
 
     /// Maximum number of uniquely owned spare planes retained for reuse.
-    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and 6-frame replay batch lookbacks without
+    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and 4-frame replay batch lookbacks without
     /// starving `History::take_buffer` under single- or multi-rule-set replay.
     const MAX_SPARES: usize = 16;
 

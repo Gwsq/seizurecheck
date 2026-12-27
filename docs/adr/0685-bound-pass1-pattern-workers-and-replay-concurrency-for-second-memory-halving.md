@@ -227,8 +227,8 @@ worker counts to save memory.
 
 ### Run post-Pass-1 pattern replay sequentially on a single worker
 
-Runs detailed pattern replay stretches one at a time on all 24 threads instead of 2 concurrent
-workers.
+Runs detailed pattern replay stretches one at a time on all 24 threads instead of up to 3
+concurrent workers.
 
 * Good, because only one replay `Analyzer` and one `MapBufferPool` exist at once.
 * Bad, because a single replay worker cannot saturate 24 threads across serial Phase-2 commits and
