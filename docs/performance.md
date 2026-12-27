@@ -3439,6 +3439,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     ([ADR 0681](adr/0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md)).
     (a) stays rejected.
 
+* **The sample after an edge kept with the edge.**
+  * *Built and measured:* To find the exact place of an edge, the search often reads the picture
+    again. The sample after the edge would settle 40.7% of these lookups. So the 8 bytes of an edge
+    held the samples before it, at it and after it, in ten bits each. Reports were the same.
+  * *Outcome:* 1.6% to 1.9% more instructions of the whole command on three clips (all six rule sets, 4
+    threads, Valgrind). On four passages of a feature film the processor time was 816 core-seconds
+    with it and 815 without.
+  * *Root cause:* Not measured apart. Packing costs something at every edge, and only the edges that
+    are looked up gain. The equal time shows that the saved reads were no long waits for memory.
+  * *Revisit criteria:* When far fewer edges are kept that nobody looks up.
+
 * **The missing lines only through the tiles that are still open.**
   * *Counted, not built:* Where half of the lines isn't enough, the search would read the others
     only beside the tiles that can still change the result, and stop once a bound shows that the

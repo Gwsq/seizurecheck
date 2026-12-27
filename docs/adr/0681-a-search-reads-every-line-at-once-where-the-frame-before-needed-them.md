@@ -79,7 +79,8 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
 `crates/seizurecheck-core/src/analysis.rs` draws the way of each search at random and compares the
 result with that of an analysis without the pass over bounds. The pictures hold random patches of
 stripes, among them ones that only NHK/JBA sees, and some stay where they are when another one
-changes.
+changes. `stripes_that_stay_count_when_others_come` beside it does the same with stripes that break a
+limit only together with later ones, far from them.
 `a_search_reads_every_line_at_once_after_one_that_needed_them`,
 `now_and_then_a_search_tries_whether_part_of_the_lines_is_enough_again` and
 `what_a_search_needed_follows_from_what_it_found` in

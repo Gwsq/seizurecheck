@@ -6336,11 +6336,7 @@ mod tests {
     /// direction, width and strength on a grey ground, some with single pixels of noise. Together
     /// they cover a tenth to half of the picture, so many lie close to the limits of area.
     fn random_patches(seed: u32) -> Vec<Frame> {
-        use crate::frame::ChromaSubsampling;
-
         let (width, height) = (128_usize, 96_usize);
-        let format = narrow_format(128, 96);
-        let time_base = TimeBase::new(1, 24).expect("a rate");
         let mut state = seed.wrapping_mul(0x9E37_79B9) | 1;
         let mut draw = move |below: usize| {
             state ^= state << 13;
@@ -6386,20 +6382,49 @@ mod tests {
                         }
                     }
                 }
-                let chroma = |first| {
-                    let value = |at| if at < width / 2 { first } else { 128 };
-                    (0..width * height / 4).map(value).collect()
-                };
-                let pixels = Pixels::PlanarYCbCr8 {
-                    subsampling: ChromaSubsampling::Cs420,
-                    y: luma.clone(),
-                    cb: chroma(128),
-                    // Groups begin once the video has colour.
-                    cr: chroma(140),
-                };
-                Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+                small_frame(pts, luma.clone())
             })
             .collect()
+    }
+
+    /// A frame of 128 x 96 pixels at 24 fps with a little colour, because groups begin once the
+    /// video has some.
+    fn small_frame(pts: i64, y: Vec<u8>) -> Frame {
+        let chroma = |first| {
+            let value = |at| if at < 64 { first } else { 128 };
+            (0..y.len() / 4).map(value).collect()
+        };
+        let pixels = Pixels::PlanarYCbCr8 {
+            subsampling: crate::frame::ChromaSubsampling::Cs420,
+            cb: chroma(128),
+            cr: chroma(140),
+            y,
+        };
+        let time_base = TimeBase::new(1, 24).expect("a rate");
+        let timestamp = Timestamp { pts, time_base };
+        Frame::new(narrow_format(128, 96), timestamp, pixels).expect("a frame")
+    }
+
+    /// Stripes on a sixth of the picture stay below every area limit. After half a second the same
+    /// come in other rows. The first ones have not changed since a scan that read them, but they
+    /// still count: only both together break a limit.
+    #[test]
+    fn stripes_that_stay_count_when_others_come() {
+        let found_with_others_from = |first: i64| {
+            let frame = |pts: i64| {
+                let striped = |row| row < 32 || (pts >= first && row >= 64);
+                let level = |at: usize| match (at / 128, at % 128) {
+                    (row, column @ 0..64) if striped(row) => [16, 200][column / 4 % 2],
+                    _ => 90,
+                };
+                small_frame(pts, (0..128 * 96).map(level).collect())
+            };
+            whichever_scans_are_seen(24, &(0..48).map(frame).collect::<Vec<_>>())
+        };
+        let both = found_with_others_from(12);
+        assert!(both.contains("PatternFailure"), "{both}");
+        let first_alone = found_with_others_from(48);
+        assert!(!first_alone.contains("PatternFailure"), "{first_alone}");
     }
 
     #[test]
