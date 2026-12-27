@@ -8203,6 +8203,10 @@ mod tests {
         let grey = GreyCodes::new(levels);
         let mut leader = PatternDetector::new(key, band, width, pixels, grey.clone());
         let mut peer = PatternDetector::new(key, band, width, pixels, grey);
+        leader.map = Arc::new(vec![MapPixel::default(); pixels]);
+        leader.before = Arc::new(vec![MapPixel::default(); pixels]);
+        peer.map = Arc::new(vec![MapPixel::default(); pixels]);
+        peer.before = Arc::new(vec![MapPixel::default(); pixels]);
         let pool = MapBufferPool::default();
         let lum = vec![0_u32; pixels];
         let mut dot_rows = Vec::new();
