@@ -634,6 +634,7 @@ struct FusedSnapTask {
     target_wf: FrameNumber,
 }
 
+#[derive(Clone, Copy)]
 struct BoundsSnapJob {
     f: usize,
     bpos: usize,
@@ -10032,11 +10033,6 @@ fn prepare_fused_snaps_band_plan<'a>(
     }
     for (j_idx, bjob) in bounds_jobs.iter().enumerate() {
         bounds_by_frame[bjob.f].push(j_idx);
-        let fbit = 1_u32 << (bjob.f & 31);
-        ci_frame_mask[bjob.ci] |= fbit;
-        if let Some(pi) = bjob.parent_ci {
-            ci_frame_mask[pi] |= fbit;
-        }
         let c_st = &*p1_countings[ctx.ci_to_p1[bjob.ci].expect("bounds counting in p1_countings")];
         let p_st = bjob
             .parent_ci
@@ -10051,6 +10047,8 @@ fn prepare_fused_snaps_band_plan<'a>(
             }
         }
     }
+    // Bounds alone start no walker: they need the few blocks at the edge of the area, each counted
+    // back by itself, and a walker steps every block of the band.
     let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
     FusedSnapsBandPlan {
         ctx,
@@ -14365,6 +14363,55 @@ mod tests {
             &mut analyzer.rules,
             fused_ctx,
         );
+        // Rectangles alone, counted back block by block and read from a walker in every counter.
+        let bounds_alone = All6FusedSnapsPlan {
+            tasks: Vec::new(),
+            tasks_by_frame: vec![Vec::new(); k1],
+            bounds_jobs: fs.bounds_jobs.clone(),
+            bounds_aliases: Vec::new(),
+            reuse_bounds_from_task: Vec::new(),
+            reuse_balance_pairs: Vec::new(),
+            band_tier_undo: Vec::new(),
+            wcag_di: fs.wcag_di,
+        };
+        let num_bands = height.div_ceil(BAND_ROWS);
+        let mut plan_alone = prepare_fused_snaps_band_plan(
+            All6FusedSnapsContext {
+                fs: &bounds_alone,
+                ..fused_ctx
+            },
+            &bounds_alone.bounds_jobs,
+            &p1_countings,
+            num_bands,
+        );
+        assert!(
+            plan_alone.ci_use_walker.iter().all(|&walker| !walker),
+            "rectangles alone start a walker"
+        );
+        for with_walkers in [false, true] {
+            plan_alone.ci_use_walker.fill(with_walkers);
+            let band_outs = (0..num_bands)
+                .map(|band_idx| {
+                    let first_row = band_idx * BAND_ROWS;
+                    run_fused_snaps_on_band(
+                        band_idx,
+                        first_row,
+                        BAND_ROWS.min(height - first_row),
+                        width,
+                        analyzer.boxes,
+                        &plan_alone,
+                        p1_countings
+                            .iter()
+                            .map(|stage| CountingOnBand::of_stage(stage, band_idx))
+                            .collect(),
+                        &mut [],
+                    )
+                })
+                .collect();
+            let (_, bounds) =
+                fold_fused_band_outs(band_outs, 0, bounds_alone.bounds_jobs.len(), 0, 0);
+            assert_eq!(bounds, standalone_bounds, "with walkers: {with_walkers}");
+        }
         assert!(
             can_fuse_snaps_into_p1(
                 &fused_ctx,
