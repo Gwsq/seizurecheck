@@ -8,7 +8,8 @@
 //!
 //! The test may only miss: a pixel it passes has a share above the stored one, and one it does
 //! not pass is compared exactly. The light table is rounded, which [`MARGIN`] covers. The tests
-//! go through every colour with the tables of both ranges.
+//! go through every colour with the tables of both ranges. The reasons are in
+//! `docs/adr/0690-a-rising-red-share-is-told-from-the-code-values.md`.
 
 use super::detection::pack_flags_64;
 use crate::photometry::CodeSteps;

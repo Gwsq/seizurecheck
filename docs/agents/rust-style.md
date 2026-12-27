@@ -25,7 +25,8 @@ that can change a verdict follows these rules:
 
 The proof has two parts. The lookup tables are the only values of the analysis built with
 floating-point functions, and a test pins the SHA3-256 digest of each one, nearly all of them in
-`crates/seizurecheck-core/tests/photometry_tables.rs`, so a platform that builds a different table fails its tests. The second part is
+`crates/seizurecheck-core/tests/photometry_tables.rs`, so a platform that builds a different table
+fails its tests. The second part is
 `crates/seizurecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
 of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
 so a platform that computes any of them differently fails its tests. The digest sits next to the
