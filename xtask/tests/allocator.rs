@@ -21,7 +21,9 @@ const BLOCK: usize = 8 << 20;
 fn resident() -> usize {
     let smaps = fs::read_to_string("/proc/self/smaps_rollup").expect("Linux says what is held");
     let line = smaps.lines().find(|line| line.starts_with("Rss:"));
-    let kib = line.and_then(|line| line.split_whitespace().nth(1)).expect("a figure in KiB");
+    let kib = line
+        .and_then(|line| line.split_whitespace().nth(1))
+        .expect("a figure in KiB");
     kib.parse::<usize>().expect("a number") * 1024
 }
 
@@ -35,8 +37,10 @@ fn given_back() -> usize {
 }
 
 /// The environment asks for 100 s, which would show if `configure` did not replace it.
-const DELAY: [(&str, &str); 2] =
-    [("MIMALLOC_PURGE_DELAY", "100000"), ("MIMALLOC_ARENA_PURGE_MULT", "4")];
+const DELAY: [(&str, &str); 2] = [
+    ("MIMALLOC_PURGE_DELAY", "100000"),
+    ("MIMALLOC_ARENA_PURGE_MULT", "4"),
+];
 const NAME: &str = "freed_memory_goes_back_at_once_whatever_the_environment_says";
 
 #[test]
@@ -44,15 +48,24 @@ fn freed_memory_goes_back_at_once_whatever_the_environment_says() {
     if std::env::var(DELAY[0].0).is_err() {
         // mimalloc reads its variables when a process starts.
         let program = std::env::current_exe().expect("this test has a path");
-        let run = Command::new(program).args(["--exact", NAME, "--nocapture"]).envs(DELAY).output();
+        let run = Command::new(program)
+            .args(["--exact", NAME, "--nocapture"])
+            .envs(DELAY)
+            .output();
         let run = run.expect("this test starts again");
         let text = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
         assert!(run.status.success() && text.contains("1 passed"), "{text}");
         return;
     }
     let before = given_back();
-    assert!(before < BLOCK / 2, "mimalloc no longer waits by itself: {before} bytes went back");
+    assert!(
+        before < BLOCK / 2,
+        "mimalloc no longer waits by itself: {before} bytes went back"
+    );
     allocator::configure();
     let now = given_back();
-    assert!(now > BLOCK / 10 * 9, "only {now} of {BLOCK} bytes went back at once");
+    assert!(
+        now > BLOCK / 10 * 9,
+        "only {now} of {BLOCK} bytes went back at once"
+    );
 }
