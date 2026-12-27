@@ -30,7 +30,7 @@ pub const BASELINE_FILE: &str = "docs/performance-baseline.toml";
 
 /// Initial complete ABBA blocks run for every selected measurement (each block runs `base`,
 /// `head`, `head`, `base`, i.e., 6 balanced executions of each build).
-pub(crate) const INITIAL_BLOCKS: usize = 3;
+pub(crate) const INITIAL_BLOCKS: usize = 15;
 
 /// Additional complete ABBA blocks run only when a measurement's initial median block ratio
 /// exceeds its budget (bringing confirmed runs to 5 complete ABBA blocks, 10 balanced executions
