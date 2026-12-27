@@ -18,6 +18,7 @@ use super::replay::Restart;
 use crate::bands::{BAND_ROWS, Bands};
 use crate::frame::Timestamp;
 use crate::pattern::{
+    RunPlace, UncountedAreas,
     Band, BoundPlane, GroupSkipMasks, PreScanScratch, PreScanned, ScanStep, StageCleanGroups,
     pre_scan_bound_pair, pre_scan_bound_single,
 };
@@ -933,6 +934,8 @@ pub(super) struct PreScanOut {
     pub(super) restart: Option<Arc<Restart>>,
     /// Whether this job ran with Sampled-Line Coherence enabled (`allow_sampled`).
     pub(super) was_sampled: bool,
+    /// Where the searches read which areas the frames before have.
+    pub(super) uncounted: Arc<UncountedAreas>,
 }
 
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
@@ -979,6 +982,7 @@ impl Reading {
                 found,
                 PreScanned::MappedZero(_)
                     | PreScanned::UnderMapped { .. }
+                    | PreScanned::NotLargest(_)
                     | PreScanned::LargePresence { .. }
                     | PreScanned::OverMapped { .. }
             )
@@ -1055,6 +1059,7 @@ struct SharedState {
     unchanged_lines_left_out: AtomicU64,
     lines_compared: AtomicU64,
     newest_part: NewestPart,
+    uncounted: Arc<UncountedAreas>,
     /// Draws the way of each search from this number instead.
     #[cfg(test)]
     drawn_readings: std::sync::OnceLock<u32>,
@@ -1258,6 +1263,7 @@ impl AsyncPatternBounds {
                 unchanged_lines_left_out: AtomicU64::new(0),
                 lines_compared: AtomicU64::new(0),
                 newest_part: NewestPart::default(),
+                uncounted: Arc::new(UncountedAreas::new()),
                 #[cfg(test)]
                 drawn_readings: std::sync::OnceLock::new(),
                 tx: done_tx,
@@ -1349,6 +1355,7 @@ impl AsyncPatternBounds {
                     cancelled,
                     restart: job.restart,
                     was_sampled: false,
+                    uncounted: Arc::clone(&self.shared.uncounted),
                 },
             );
             return;
@@ -1391,6 +1398,7 @@ impl AsyncPatternBounds {
                         cancelled,
                         restart: job.restart,
                         was_sampled: false,
+                    uncounted: Arc::clone(&self.shared.uncounted),
                     },
                 );
             } else {
@@ -1652,6 +1660,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
             cancelled: true,
             restart: job.restart,
             was_sampled: false,
+            uncounted: Arc::clone(&shared.uncounted),
         });
         return;
     }
@@ -1659,24 +1668,30 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
     let pixels = job.pixels;
     // Precompute the tightest scalar pixel threshold across all active area limits so
     // `exceeds(count)` is a single integer comparison instead of iterating `limits`.
-    let max_allowed: Option<u64> = limits
-        .iter()
-        .map(|area| {
-            // Largest `count` where `!area.is_exceeded(count, pixels)` via binary search
-            // is unnecessary; compute directly for `AreaLimit` or fall back if empty.
-            let mut lo = 0_u64;
-            let mut hi = pixels.saturating_add(1);
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if area.is_exceeded(mid, pixels) {
-                    hi = mid;
-                } else {
-                    lo = mid + 1;
-                }
+    let fewest_over = |area: &AreaLimit| {
+        let mut lo = 0_u64;
+        let mut hi = pixels.saturating_add(1);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if area.is_exceeded(mid, pixels) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
             }
-            lo
+        }
+        lo
+    };
+    let max_allowed: Option<u64> = limits.iter().map(fewest_over).min();
+    // The limits come in pairs, the one for changing patterns second.
+    let over_every = limits.iter().skip(1).step_by(2).map(fewest_over).max();
+    let place_of = |stage| {
+        over_every.map(|over_every| RunPlace {
+            areas: Arc::clone(&shared.uncounted),
+            stage,
+            number: job.number,
+            over_every,
         })
-        .min();
+    };
     let exceeds = |count: u64| max_allowed.is_some_and(|threshold| count >= threshold);
     let is_detailed = shared.detailed.load(Ordering::Relaxed);
     let allow_sampled = job.allow_sampled && !is_detailed;
@@ -1723,6 +1738,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     compact.materialize_into(skip_scratch);
                     &*skip_scratch
                 });
+                scratch.runs = [place_of(stage_idx), None];
                 let (res, clean) = pre_scan_bound_single(
                     &snap.luminance,
                     width,
@@ -1777,6 +1793,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     &*skip_scratch
                 });
                 scratch.take_step();
+                scratch.runs = [place_of(first_idx), place_of(second_idx)];
                 let (res_a, res_b, clean_a, clean_b) = pre_scan_bound_pair(
                     &snap.luminance,
                     width,
@@ -1832,6 +1849,11 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
             }
         }
     }
+    for (stage, found) in prescanned.iter().enumerate() {
+        if let (Some(found), Some(place)) = (found, place_of(stage)) {
+            place.found(found.dropped_at_least());
+        }
+    }
     let _ = shared.tx.send(PreScanOut {
         number: job.number,
         timestamp: job.timestamp,
@@ -1842,6 +1864,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         cancelled: false,
         restart: job.restart,
         was_sampled: allow_sampled,
+        uncounted: Arc::clone(&shared.uncounted),
     });
 }
 

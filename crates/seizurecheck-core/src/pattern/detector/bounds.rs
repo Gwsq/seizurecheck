@@ -9,6 +9,7 @@ use super::{
     Staging, TileRole, TileTests, Tiles, Timeline, frame_map, plateau,
 };
 use crate::bands::Bands;
+use crate::pattern::largest::{NotLargest, RunPlace};
 use crate::pattern::scan;
 use crate::pattern::scan_q::{BoundPlane, PlaneView};
 
@@ -173,6 +174,8 @@ fn map_active_masks(map: &[MapPixel], width: usize) -> (Vec<u64>, Vec<u64>) {
 #[derive(Debug, Default)]
 pub(crate) struct PreScanScratch {
     pub(crate) bound_lines: Option<scan::BoundLines>,
+    /// The place of the frame in a run, for the one or two results of the search.
+    pub(crate) runs: [Option<RunPlace>; 2],
     pub(crate) dot_rows: Vec<u32>,
     exact_u32: Vec<u32>,
     chains: Option<Chains>,
@@ -259,18 +262,35 @@ pub(crate) enum PreScanned {
         active_cols: Vec<u64>,
         needs_cross_check: bool,
     },
+    /// The strong chains show that the uncounted area is over every limit but not the largest of its
+    /// run, and that no pattern that counts is over a limit. The run is only a guess until the
+    /// analysis has applied the frames before.
+    NotLargest(Arc<NotLargest>),
     /// Spatial bound + plateau cross-check was inconclusive; detailed history is required.
     /// Carries `Some(mapped > 0)` when `scan_map` already ran before the plateau cross-check.
     Unresolved(Option<bool>),
 }
 
 impl PreScanned {
+    /// An uncounted area that the frame has at least, as far as the search looked.
+    pub(crate) fn dropped_at_least(&self) -> u64 {
+        match self {
+            Self::MappedZero(dropped)
+            | Self::UnderMapped { dropped, .. }
+            | Self::LargePresence { dropped, .. }
+            | Self::OverMapped { dropped, .. } => dropped.either,
+            Self::NotLargest(found) => found.at_least,
+            Self::Empty | Self::UnderCovered { .. } | Self::Unresolved(_) => 0,
+        }
+    }
+
     /// Whether the spatial pre-scan already proved the frame's pattern map empty or nonempty.
     pub(crate) fn known_mapped(&self) -> Option<bool> {
         match self {
             Self::Empty | Self::MappedZero(_) => Some(false),
             Self::UnderCovered { present, .. } => *present,
             Self::Unresolved(mapped) => *mapped,
+            Self::NotLargest(found) => found.empty.then_some(false),
             Self::UnderMapped { presence, .. } | Self::LargePresence { presence, .. } => {
                 Some(presence.iter().any(|&word| word != 0))
             }
@@ -378,7 +398,7 @@ fn finish_prescan_from_covered(
         });
         let is_stage0 = reuse.is_none();
         let direct_all = is_stage0 && (covered_bounds.covered * 3 >= lum_len);
-        let any_fine = scan::compact_planes(
+        let mut any_fine = scan::compact_planes(
             compact,
             width,
             pattern_plane,
@@ -395,6 +415,32 @@ fn finish_prescan_from_covered(
             direct_all,
             Some(exceeds),
         );
+        if is_stage0
+            && let Some(found) = lines
+                .as_deref_mut()
+                .and_then(|lines| lines.not_largest.take())
+        {
+            if !cross_check(&found.rows, &found.columns) {
+                return PreScanned::NotLargest(Arc::new(found));
+            }
+            any_fine = scan::compact_planes(
+            compact,
+            width,
+            pattern_plane,
+            critical,
+            band,
+            cache,
+            lines.as_deref_mut().unwrap(),
+            least_pairs,
+            checkerboards_exempt,
+            None,
+            Some(block_ranges),
+            peer_reuse_min,
+            Some(fine_mask),
+            direct_all,
+            Some(exceeds),
+        );
+        }
         if is_stage0 && !any_fine {
             return PreScanned::MappedZero(Dropped::default());
         }
@@ -568,6 +614,7 @@ pub(crate) fn pre_scan_bound_single(
     }
     let PreScanScratch {
         bound_lines,
+        runs,
         dot_rows,
         exact_u32,
         chains,
@@ -606,7 +653,8 @@ pub(crate) fn pre_scan_bound_single(
         let lines = bound_lines.as_mut().unwrap();
         edge_cache[0].reset(lines);
         lines.invalidate_rm_q();
-        let any_fine = scan::compact_planes(
+        lines.run = runs[0].take();
+        let mut any_fine = scan::compact_planes(
             compact,
             width,
             plane,
@@ -623,6 +671,30 @@ pub(crate) fn pre_scan_bound_single(
             true,
             Some(exceeds),
         );
+        if let Some(found) = lines.not_largest.take() {
+            if !(plateau::possible_cross_active_view(
+                lum_view, width, critical, bands, &found.rows, &found.columns, Some(block_ranges),
+            )) {
+                return (PreScanned::NotLargest(Arc::new(found)), None);
+            }
+            any_fine = scan::compact_planes(
+            compact,
+            width,
+            plane,
+            critical,
+            band,
+            &edge_cache[0],
+            lines,
+            least_pairs,
+            checkerboards_exempt,
+            None,
+            Some(block_ranges),
+            None,
+            Some(fine_mask),
+            true,
+            Some(exceeds),
+        );
+        }
         if !any_fine {
             return (PreScanned::MappedZero(Dropped::default()), None);
         }
@@ -698,6 +770,9 @@ pub(crate) fn pre_scan_bound_single(
             exceeds,
         )
     };
+    if let Some(lines) = bound_lines.as_mut() {
+        lines.run = runs[0].take();
+    }
     let res = finish_prescan_from_covered(
         lum_view,
         plane,
@@ -1039,6 +1114,7 @@ pub(crate) fn pre_scan_bound_pair(
     }
     let PreScanScratch {
         bound_lines,
+        runs,
         dot_rows,
         exact_u32,
         chains,
@@ -1101,7 +1177,14 @@ pub(crate) fn pre_scan_bound_pair(
             };
             let pair_identical = checkerboards_exempt_a == checkerboards_exempt_b
                 && lines.rm_q_pair_effective_identical(eff_min_edges);
-            let any_fine_a = scan::compact_planes(
+            let crit_b_subset_of_a = crit_a.bright_state_contrast.is_none()
+                && crit_b.bright_state_contrast.is_none()
+                && crit_b.least_change_cd_m2 >= crit_a.least_change_cd_m2
+                && crit_b.darker_state_below_cd_m2.unwrap_or(u32::MAX)
+                    <= crit_a.darker_state_below_cd_m2.unwrap_or(u32::MAX);
+            let cross_checked_once = crit_b_subset_of_a || peer_reuse_min.is_some_and(|m| range.1 < m);
+            lines.run = runs[0].take();
+            let mut any_fine_a = scan::compact_planes(
                 compact,
                 width,
                 plane,
@@ -1118,8 +1201,52 @@ pub(crate) fn pre_scan_bound_pair(
                 true,
                 Some(exceeds),
             );
+            let mut found_a = None;
+            if let Some(found) = lines.not_largest.take() {
+                if plateau::possible_cross_active_view(
+                    lum_view,
+                    width,
+                    crit_a,
+                    bands,
+                    &found.rows,
+                    &found.columns,
+                    Some(block_ranges),
+                )
+                    || pair_identical && !cross_checked_once && plateau::possible_cross_active_view(
+                    lum_view,
+                    width,
+                    crit_b,
+                    bands,
+                    &found.rows,
+                    &found.columns,
+                    Some(block_ranges),
+                )
+                {
+                            any_fine_a = scan::compact_planes(
+                compact,
+                width,
+                plane,
+                crit_a,
+                band,
+                &edge_cache[0],
+                lines,
+                least_pairs,
+                checkerboards_exempt_a,
+                None,
+                Some(block_ranges),
+                None,
+                Some(fine_mask),
+                true,
+                Some(exceeds),
+            );
+                } else {
+                    found_a = Some(PreScanned::NotLargest(Arc::new(found)));
+                }
+            }
             let mut prior = None;
-            let res_a = if any_fine_a {
+            let res_a = if let Some(found) = found_a {
+                found
+            } else if any_fine_a {
                 let rule_a = MapRule {
                     strong_pairs: least_pairs,
                     finest: band.finest,
@@ -1174,14 +1301,8 @@ pub(crate) fn pre_scan_bound_pair(
                 );
             }
             if pair_identical {
-                let crit_b_subset_of_a = crit_a.bright_state_contrast.is_none()
-                    && crit_b.bright_state_contrast.is_none()
-                    && crit_b.least_change_cd_m2 >= crit_a.least_change_cd_m2
-                    && crit_b.darker_state_below_cd_m2.unwrap_or(u32::MAX)
-                        <= crit_a.darker_state_below_cd_m2.unwrap_or(u32::MAX);
                 let res_b = if matches!(res_a, PreScanned::Empty | PreScanned::MappedZero(_))
-                    || crit_b_subset_of_a
-                    || peer_reuse_min.is_some_and(|m| range.1 < m)
+                    || cross_checked_once
                 {
                     res_a.clone()
                 } else {
@@ -1269,7 +1390,8 @@ pub(crate) fn pre_scan_bound_pair(
                     exceeds,
                 )
             } else {
-                let any_fine_b = scan::compact_planes(
+                lines.run = runs[1].take();
+                let mut any_fine_b = scan::compact_planes(
                     compact,
                     width,
                     plane,
@@ -1286,6 +1408,36 @@ pub(crate) fn pre_scan_bound_pair(
                     true,
                     Some(exceeds),
                 );
+                if let Some(found) = lines.not_largest.take() {
+                    if !plateau::possible_cross_active_view(
+                    lum_view,
+                    width,
+                    crit_b,
+                    bands,
+                    &found.rows,
+                    &found.columns,
+                    Some(block_ranges),
+                ) {
+                        return (res_a, PreScanned::NotLargest(Arc::new(found)), None, None);
+                    }
+                            any_fine_b = scan::compact_planes(
+                    compact,
+                    width,
+                    plane,
+                    crit_b,
+                    band,
+                    &edge_cache[1],
+                    lines,
+                    least_pairs,
+                    checkerboards_exempt_b,
+                    None,
+                    Some(block_ranges),
+                    peer_reuse_min,
+                    Some(fine_mask),
+                    true,
+                    Some(exceeds),
+                );
+                }
                 if any_fine_b {
                     let result_b = frame_map::compact_presence(
                         compact,
@@ -1401,6 +1553,10 @@ pub(crate) fn pre_scan_bound_pair(
             exceeds,
         )
     };
+    let [run_a, run_b] = std::mem::take(runs);
+    if let Some(lines) = bound_lines.as_mut() {
+        lines.run = run_a;
+    }
     let res_a = finish(
         crit_a,
         checkerboards_exempt_a,
@@ -1475,6 +1631,20 @@ pub(crate) fn pre_scan_bound_pair(
             {
                 return (res_a.clone(), res_a, clean_a, clean_b);
             }
+            if let PreScanned::NotLargest(found) = &res_a
+                && !plateau::possible_cross_active_view(
+                    lum_view,
+                    width,
+                    crit_b,
+                    bands,
+                    &found.rows,
+                    &found.columns,
+                    Some(block_ranges),
+                )
+                && !cov_b.0.skipped_candidates
+            {
+                return (res_a.clone(), res_a, clean_a, clean_b);
+            }
             let crit_b_groups_covered = !cov_b.0.skipped_candidates
                 || crit_b_subset_of_a
                 || peer_reuse_min.is_some_and(|m| range.1 < m)
@@ -1543,6 +1713,9 @@ pub(crate) fn pre_scan_bound_pair(
     // has seen every line, and above the area limit a line that nobody read can still decide
     // whether a tile is a checkerboard. So the second rule set gets its own result here. Below the
     // limit that usually takes no map.
+    if let Some(lines) = bound_lines.as_mut() {
+        lines.run = run_b;
+    }
     let res_b = finish(
         crit_b,
         checkerboards_exempt_b,
@@ -1681,6 +1854,14 @@ impl PatternDetector {
                     back.mapped = mapped;
                 }
             }
+            Some(PreScanned::NotLargest(found)) => {
+                let data = if found.empty {
+                    RecentData::Empty
+                } else {
+                    RecentData::Luminance(luminance.clone(), opt_block_ranges(block_ranges))
+                };
+                self.recent.push(number, data, recycled);
+            }
             None => {
                 self.recent.push(
                     number,
@@ -1780,6 +1961,20 @@ impl PatternDetector {
                 }
                 self.last_bound = LastBound::UnderCovered;
                 Some((Dropped::default(), 0))
+            }
+            PreScanned::NotLargest(found) => {
+                if found.empty {
+                    self.recent.push(number, RecentData::Empty, recycled);
+                } else {
+                    self.recent.push(
+                        number,
+                        RecentData::Luminance(luminance.clone(), opt_block_ranges(block_ranges)),
+                        recycled,
+                    );
+                    self.recent.0.back_mut().unwrap().mapped = None;
+                }
+                self.last_bound = LastBound::UnderMapped(found.dropped());
+                Some((found.dropped(), 0))
             }
             PreScanned::MappedZero(dropped) => {
                 self.recent.push(number, RecentData::Empty, recycled);

@@ -1409,6 +1409,11 @@ pub(crate) struct BoundLines {
     /// video say so. For other video, the first search of a frame reads part of the lines first
     /// wherever it may.
     pub(super) part_was_too_little: bool,
+    /// The place of the frame in a run of frames with an uncounted area over the limits.
+    pub(super) run: Option<super::largest::RunPlace>,
+    /// Set where the frame can't hold the largest uncounted area of its run. The planes then hold
+    /// the strong chains only.
+    pub(super) not_largest: Option<super::largest::NotLargest>,
 }
 
 impl BoundLines {
@@ -1740,6 +1745,8 @@ impl BoundLines {
             tile_touched: [Vec::new(), Vec::new()],
             step: ScanStep::default(),
             part_was_too_little: false,
+            run: None,
+            not_largest: None,
         }
     }
 }
@@ -2955,6 +2962,114 @@ fn tile_needs_diag_weak(
     any_fine && strong > 0 && 2 * rc >= strong
 }
 
+/// Whether the strong chains in `planes` show that the frame can't hold the largest uncounted area of
+/// its run, see [`super::largest`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the planes with their geometry, the rule and the run"
+)]
+fn not_largest(
+    planes: &[Vec<u16>; 4],
+    width: usize,
+    height: usize,
+    tiles: super::frame_map::Tiles,
+    least: u8,
+    finest: u64,
+    min_fine_period: u16,
+    fine_tile_mask: &[u64],
+    run: &super::largest::RunPlace,
+    exceeds: &dyn Fn(u64) -> bool,
+) -> Option<super::largest::NotLargest> {
+    let side = tiles.side;
+    let marked = |mask: &[u64]| {
+        let mut marked = Vec::new();
+        for (index, &word) in mask.iter().enumerate() {
+            let mut word = word;
+            while word != 0 {
+                let tile = index * 64 + word.trailing_zeros() as usize;
+                word &= word - 1;
+                if tile < tiles.count() {
+                    marked.push(tile);
+                }
+            }
+        }
+        marked
+    };
+    let fine: Vec<(usize, u64)> = marked(fine_tile_mask)
+        .into_iter()
+        .map(|tile| {
+            let pixels = count_tile_fine_pixels(
+                planes,
+                width,
+                height,
+                side,
+                tiles.columns,
+                tile,
+                min_fine_period,
+            );
+            (tile, pixels)
+        })
+        .collect();
+    let at_most: u64 = fine.iter().map(|&(_, pixels)| pixels).sum();
+    if at_most < run.over_every {
+        return None;
+    }
+    let rule = super::frame_map::MapRule {
+        strong_pairs: least,
+        finest,
+        checkerboards_exempt: false,
+        dot_pitch: None,
+    };
+    let mut can_count = vec![0_u64; fine_tile_mask.len()];
+    for &(tile, _) in &fine {
+        if super::frame_map::compact_tile_is_coherent(planes, tiles, width, rule, tile) {
+            can_count[tile >> 6] |= 1 << (tile & 63);
+            for (_, beside) in tiles.neighbours(tile) {
+                if tile_mask_bit(fine_tile_mask, beside) {
+                    can_count[beside >> 6] |= 1 << (beside & 63);
+                }
+            }
+        }
+    }
+    let at_least = at_most
+        - fine
+            .iter()
+            .filter(|&&(tile, _)| tile_mask_bit(&can_count, tile))
+            .map(|&(_, pixels)| pixels)
+            .sum::<u64>();
+    run.found(at_least);
+    if at_least < run.over_every || at_most > run.largest_before() {
+        return None;
+    }
+    let mut rows = vec![0_u64; height.div_ceil(64)];
+    let mut columns = vec![0_u64; width.div_ceil(64)];
+    let mut mapped = 0_u64;
+    let can_count = marked(&can_count);
+    for &tile in &can_count {
+        let (of_rows, of_columns) = tiles.pixels(tile, width, height);
+        for row in of_rows.clone() {
+            rows[row / 64] |= 1 << (row % 64);
+            mapped += of_columns
+                .clone()
+                .filter(|column| {
+                    let pixel = row * width + column;
+                    planes.iter().fold(0, |any, plane| any | plane[pixel]) >= 1 << 15
+                })
+                .count() as u64;
+        }
+        for column in of_columns {
+            columns[column / 64] |= 1 << (column % 64);
+        }
+    }
+    (!exceeds(mapped)).then_some(super::largest::NotLargest {
+        at_least,
+        at_most,
+        empty: can_count.is_empty(),
+        rows,
+        columns,
+    })
+}
+
 /// Counts exact strong fine pixels (`v >= 32768` with minimum strong period `>= min_fine_period`)
 /// in `tile_idx` using only strong runs written by Phase 1 (`StrongOnly`).
 #[inline]
@@ -3335,6 +3450,7 @@ fn compact_planes_impl(
         dirty_bands,
         valid_dims,
     } = compact_out;
+    let run_place = lines.run.take();
     let mut updated = Vec::new();
     let (earlier, dirty) = match peer {
         Some((cache, tiles)) => (Some(cache), tiles),
@@ -3499,7 +3615,13 @@ fn compact_planes_impl(
                 &mut local_fine
             };
             let mut any_fine = false;
-            let single_pass_all = (direct_all && checkerboards_exempt) || least <= weak_least;
+            lines.not_largest = None;
+            let run = run_place.filter(|_| {
+                fine_mode == FineTileMode::All && checkerboards_exempt && least > weak_least
+            });
+            let in_a_run = run.as_ref().is_some_and(|run| run.largest_before() > 0);
+            let single_pass_all =
+                (direct_all && checkerboards_exempt && !in_a_run) || least <= weak_least;
             // Phase 1: when `single_pass_all`, run 1-pass `AllWithFineMask` on all 4 directions
             // (zero double-pass on dense frames). Otherwise run `StrongOnly` (`w_len = 9`, keeping
             // `wide_probed == 1` skip!) on all 4 directions and lazily cascade weak runs.
@@ -3875,6 +3997,27 @@ fn compact_planes_impl(
                     .map(|&w| u64::from(w.count_ones()))
                     .sum();
                 let upper_fine = fine_tiles.saturating_mul(tile_area);
+                if let Some(run) = &run
+                    && exceeds_fn(upper_fine)
+                {
+                    lines.not_largest = not_largest(
+                        output,
+                        width,
+                        height,
+                        tiles,
+                        least,
+                        band.finest,
+                        min_fine_period,
+                        fine_tile_mask,
+                        run,
+                        exceeds_fn,
+                    );
+                    if lines.not_largest.is_some() {
+                        lines.rc_weak_mask.clear();
+                        lines.diag_fine_mask.clear();
+                        return true;
+                    }
+                }
                 let total_fine_opt = if exceeds_fn(upper_fine) {
                     let mut exact_fine = 0_u64;
                     let mut exceeded = false;

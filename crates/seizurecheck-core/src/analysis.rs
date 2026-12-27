@@ -761,11 +761,12 @@ impl Analyzer {
             timestamp,
             offered_end,
             snapshots,
-            prescanned,
+            mut prescanned,
             clean_groups,
             cancelled,
             restart,
             was_sampled,
+            uncounted,
         } = done;
         if cancelled || self.unresolved {
             for snap in snapshots {
@@ -816,6 +817,16 @@ impl Analyzer {
             .ledger
             .as_deref_mut()
             .map_or_default(|l| core::mem::take(&mut l.bound_scratches));
+        check_not_largest(
+            &mut prescanned,
+            &snapshots,
+            &self.patterns,
+            self.ledger.as_ref().map_or(&[], |l| &l.largest_uncounted),
+            &mut scratch_pool,
+            &self.bands,
+            &limits,
+            pixels,
+        );
         let aux_owner = self.patterns.iter().position(|s| s.detector.is_some());
         let mut staging_aux = aux_owner.map_or_else(Box::<Staging>::default, |idx| {
             let det = self.patterns[idx]
@@ -866,6 +877,16 @@ impl Analyzer {
                 pixels,
             );
             ledger.bound_scratches = scratch_pool;
+            follow_uncounted_runs(
+                number,
+                result.as_deref(),
+                self.patterns.len(),
+                &limits,
+                pixels,
+                !self.gate.limited,
+                &mut ledger.largest_uncounted,
+                &uncounted,
+            );
         }
         self.note_restart(
             number,
@@ -899,6 +920,95 @@ impl Analyzer {
             .all(|p| {
                 p.changing_pairs == 6 && !p.stationary_area.is_exceeded(pixels * 2 / 5, pixels)
             })
+    }
+}
+
+/// Checks each claim of the searches of a frame that the frame can't hold the largest uncounted
+/// area of its run, now that the frames before are applied. Where one doesn't hold, the stage is
+/// searched again for the exact area.
+fn check_not_largest(
+    prescanned: &mut [Option<crate::pattern::PreScanned>],
+    snapshots: &[BoundStageSnapshot],
+    patterns: &[PatternStage],
+    largest: &[u64],
+    scratch_pool: &mut Vec<crate::pattern::PreScanScratch>,
+    bands: &Bands,
+    limits: &[crate::rule_set::AreaLimit],
+    pixels: u64,
+) {
+    let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
+    let mut source: Vec<usize> = (0..patterns.len()).collect();
+    for stage in 0..patterns.len() {
+        if prescanned[stage].is_none() {
+            let of = patterns[stage].stand_in.map(|stand_in| stand_in.index);
+            if let Some(of) = of.or(snapshots[stage].peer_index) {
+                source[stage] = source[of];
+            }
+        }
+    }
+    for stage in 0..patterns.len() {
+        let Some(crate::pattern::PreScanned::NotLargest(found)) = &prescanned[stage] else {
+            continue;
+        };
+        let holds = source
+            .iter()
+            .enumerate()
+            .filter(|&(_, &of)| of == stage)
+            .all(|(reader, _)| largest.get(reader).is_some_and(|&area| found.at_most <= area));
+        if holds {
+            continue;
+        }
+        let snap = &snapshots[stage];
+        let key = &patterns[stage].key;
+        let mut scratch = scratch_pool.pop().unwrap_or_default();
+        let (exact, _) = crate::pattern::pre_scan_bound_single(
+            &snap.luminance,
+            bands.width(),
+            key.critical_difference,
+            &patterns[stage].band,
+            key.least_pairs,
+            key.checkerboards_exempt,
+            &snap.block_ranges,
+            snap.range,
+            false,
+            false,
+            true,
+            None,
+            bands,
+            &mut scratch,
+            &exceeds,
+        );
+        scratch_pool.push(scratch);
+        prescanned[stage] = Some(exact);
+    }
+}
+
+/// Follows the runs of frames with an uncounted area over every limit for changing patterns.
+fn follow_uncounted_runs(
+    number: u32,
+    result: Option<&[(crate::pattern::Dropped, u64, u64)]>,
+    stages: usize,
+    limits: &[crate::rule_set::AreaLimit],
+    pixels: u64,
+    reports_every_frame: bool,
+    largest: &mut Vec<u64>,
+    uncounted: &crate::pattern::UncountedAreas,
+) {
+    largest.resize(stages, 0);
+    for (stage, largest) in largest.iter_mut().enumerate() {
+        let area = result
+            .filter(|_| reports_every_frame)
+            .and_then(|bounds| bounds.get(stage))
+            .map_or(0, |(dropped, _, _)| dropped.either);
+        let over_every = limits
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .all(|limit| limit.is_exceeded(area, pixels));
+        *largest = if over_every { area.max(*largest) } else { 0 };
+        if reports_every_frame {
+            uncounted.applied(stage, number, *largest);
+        }
     }
 }
 
@@ -1498,10 +1608,11 @@ fn apply_prescanned_pattern_parts(
             timestamp,
             offered_end,
             snapshots,
-            prescanned,
+            mut prescanned,
             cancelled,
             restart,
             was_sampled,
+            uncounted,
             ..
         } = done;
         if cancelled {
@@ -1520,6 +1631,16 @@ fn apply_prescanned_pattern_parts(
         let prescanned_presence =
             prescanned_proven_presence_mask(&prescanned, &snapshots, patterns);
         let can_probe = can_probe_rules && ledger.worth_probing(number);
+        check_not_largest(
+            &mut prescanned,
+            &snapshots,
+            patterns,
+            &ledger.largest_uncounted,
+            &mut scratch_pool,
+            bands,
+            limits,
+            pixels,
+        );
         let mut result = apply_prescanned_bounds_into(
             can_probe,
             patterns,
@@ -1552,6 +1673,16 @@ fn apply_prescanned_pattern_parts(
             None,
             limits,
             pixels,
+        );
+        follow_uncounted_runs(
+            number,
+            result.as_deref(),
+            patterns.len(),
+            limits,
+            pixels,
+            !gate.limited,
+            &mut ledger.largest_uncounted,
+            &uncounted,
         );
         replay::note_restart_parts(
             ledger,
@@ -4416,6 +4547,7 @@ fn apply_prescanned_bounds_into(
                     | crate::pattern::PreScanned::UnderCovered { .. }
                     | crate::pattern::PreScanned::MappedZero(_)
                     | crate::pattern::PreScanned::UnderMapped { .. }
+                    | crate::pattern::PreScanned::NotLargest(_)
                     | crate::pattern::PreScanned::Unresolved(_),
                 ) => false,
                 Some(

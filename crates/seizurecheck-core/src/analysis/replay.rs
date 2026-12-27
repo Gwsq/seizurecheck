@@ -488,6 +488,9 @@ pub(super) struct Ledger {
     /// The dropped pixels of the previous frame, for each stage that had them counted exactly after
     /// its detector set the bound.
     pub(super) exact_dropped: [Option<Dropped>; 8],
+    /// The largest uncounted area, per stage, of the unbroken run of frames up to the newest applied
+    /// one that are over every limit for changing patterns, or 0 without such a run.
+    pub(super) largest_uncounted: Vec<u64>,
     /// Exact consumption-side state: true after any `triggers_retro` frame until a clean
     /// (`!triggers_retro`) frame completes and closes the span.
     pub(super) in_dropped_span: bool,
@@ -971,6 +974,7 @@ impl Analyzer {
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
             exact_dropped: [None; 8],
+            largest_uncounted: Vec::new(),
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
@@ -8741,6 +8745,7 @@ mod tests {
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
             exact_dropped: [None; 8],
+            largest_uncounted: Vec::new(),
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
@@ -10066,6 +10071,7 @@ mod tests {
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
             exact_dropped: [None; 8],
+            largest_uncounted: Vec::new(),
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),

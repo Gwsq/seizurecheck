@@ -16,6 +16,7 @@ mod detector;
 mod dot_rows;
 mod events;
 mod frame_map;
+mod largest;
 mod level;
 mod motion;
 mod scan;
@@ -35,6 +36,7 @@ pub(crate) use detector::{
 };
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;
+pub(crate) use largest::{RunPlace, UncountedAreas};
 pub(crate) use motion::MotionPeerDiverge;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use motion::WINDOW as MOTION_WINDOW;
