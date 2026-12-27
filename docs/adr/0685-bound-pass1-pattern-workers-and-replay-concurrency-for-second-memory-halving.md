@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Bound Pass-1 pattern workers, replay concurrency and idle pools for the second memory reduction
 
+Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): `M_MMAP_THRESHOLD` is
+128 KiB and `M_TRIM_THRESHOLD` is no longer set.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
