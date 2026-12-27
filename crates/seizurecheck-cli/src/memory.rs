@@ -15,6 +15,8 @@
 //! condition counts:
 //! `docs/adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md`.
 
+use std::sync::{Mutex, PoisonError};
+
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use sysinfo::{ProcessesToUpdate, System};
@@ -66,15 +68,7 @@ pub fn reclaim_heap() {
     // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
     // In a program that uses the library with another allocator this finds nothing to give back.
     #[cfg(target_env = "musl")]
-    {
-        #[expect(
-            unsafe_code,
-            reason = "mi_collect takes no pointer, may run on any thread, and only frees unused memory"
-        )]
-        unsafe {
-            libmimalloc_sys::mi_collect(true);
-        }
-    }
+    mimalloc::collect(true);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
@@ -91,6 +85,80 @@ pub fn reclaim_heap() {
         unsafe {
             let _ = malloc_trim(0);
         }
+    }
+}
+
+/// While one of these lives, mimalloc gives freed memory back to the system at once and not after its
+/// delay. The replay of the patterns holds the most memory where many of its buffers come and go, and
+/// what waits for the delay counts on top.
+///
+/// It is for the whole process. Checks that run at the same time share it, and the last one to end
+/// its replay brings the earlier value back. With another allocator it changes nothing.
+pub struct GivesBackAtOnce(());
+
+/// How many [`GivesBackAtOnce`] live, and the value from before the first of them.
+#[derive(Default)]
+struct AtOnce {
+    held: usize,
+    before: std::ffi::c_long,
+}
+
+static AT_ONCE: Mutex<AtOnce> = Mutex::new(AtOnce { held: 0, before: 0 });
+
+impl AtOnce {
+    /// Every block is at least 0 KiB large. The delay itself stays: without one, mimalloc would never
+    /// give back what waits for it already, not even in [`reclaim_heap`].
+    const EVERY_BLOCK: std::ffi::c_long = 0;
+
+    fn hold(&mut self, exchange: impl FnOnce(std::ffi::c_long) -> std::ffi::c_long) {
+        if self.held == 0 {
+            self.before = exchange(Self::EVERY_BLOCK);
+        }
+        self.held += 1;
+    }
+
+    fn release(&mut self, exchange: impl FnOnce(std::ffi::c_long) -> std::ffi::c_long) {
+        self.held -= 1;
+        if self.held == 0 {
+            exchange(self.before);
+        }
+    }
+}
+
+/// Sets from which size on, in KiB, mimalloc gives a freed block back at once, and gives the value
+/// from before. Other threads may allocate and free meanwhile: the option is atomic, and mimalloc
+/// reads it anew for every block.
+fn give_back_at_once_from(kib: std::ffi::c_long) -> std::ffi::c_long {
+    #[cfg(target_env = "musl")]
+    {
+        let option = mimalloc::sys::mi_option_arena_purge_immediate_size;
+        let before = mimalloc::option_get(option);
+        mimalloc::option_set(option, kib);
+        before
+    }
+    #[cfg(not(target_env = "musl"))]
+    kib
+}
+
+impl GivesBackAtOnce {
+    /// Gives back what is free now and, until this is dropped, everything that is freed.
+    pub fn start() -> Self {
+        AT_ONCE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hold(give_back_at_once_from);
+        // After the change, so that nothing starts to wait in between.
+        reclaim_heap();
+        Self(())
+    }
+}
+
+impl Drop for GivesBackAtOnce {
+    fn drop(&mut self) {
+        AT_ONCE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(give_back_at_once_from);
     }
 }
 
@@ -1141,6 +1209,27 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(super::available().is_some_and(|bytes| bytes > 0));
         }
+    }
+
+    #[test]
+    fn the_last_of_two_replays_brings_the_earlier_value_back() {
+        let value = std::cell::Cell::new(4_194_304);
+        let changes = std::cell::Cell::new(0);
+        let exchange = |new| {
+            changes.set(changes.get() + 1);
+            value.replace(new)
+        };
+        let mut at_once = super::AtOnce::default();
+
+        at_once.hold(exchange);
+        assert_eq!(value.get(), 0);
+        at_once.hold(exchange);
+        at_once.release(exchange);
+        assert_eq!(value.get(), 0, "the other replay still runs");
+        at_once.release(exchange);
+
+        assert_eq!(value.get(), 4_194_304);
+        assert_eq!(changes.get(), 2, "one change and one change back");
     }
 
     #[test]

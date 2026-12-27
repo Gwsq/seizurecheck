@@ -1,22 +1,15 @@
-# Experiment: the programs of a release for runs of the film. Never merged.
+# Experiment: the program of a release that gives memory back at once only in the replay. Never merged.
 name: Film program with allocators
 on:
   push:
-    branches: [exp/film-n5se]
+    branches: [exp/film-n5se-switch]
 permissions:
   contents: read
 jobs:
   musl:
-    name: ${{ matrix.variant }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { variant: n5se-3x4, allocator: 3.7.2, workers: 3, batch: 4 }
-          - { variant: n5se-4x6, allocator: 3.7.2, workers: 4, batch: 6 }
-          - { variant: n5se-plain-3x4, allocator: plain, workers: 3, batch: 4 }
+    name: n5se-switch-3x4
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:
@@ -24,18 +17,31 @@ jobs:
         with:
           persist-credentials: false
       - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - run: gate/variant.sh ${{ matrix.allocator }}
-      - run: |
-          r=crates/seizurecheck-cli/src/run.rs b=crates/seizurecheck-core/src/analysis/replay.rs
-          sed -i 's/(threads >= 8).then(|| (threads \/ 6).clamp(2, 3))/(threads >= 8).then(|| (threads \/ 6).clamp(2, ${{ matrix.workers }}))/' $r
-          test "$(grep -c '(threads >= 8).then(|| (threads / 6).clamp(2, ${{ matrix.workers }}))' $r)" = 1
-          sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 4;$/const REPLAY_BATCH_FRAMES: usize = ${{ matrix.batch }};/' $b
-          test "$(grep -c '^const REPLAY_BATCH_FRAMES: usize = ${{ matrix.batch }};$' $b)" = 1
-          git diff -- crates Cargo.toml Cargo.lock | cat
       - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
       - run: ci/run bash -c 'cargo xtask smoke-test --archive dist/seizurecheck-*-x86_64-unknown-linux-musl.tar.gz'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: film-program-${{ matrix.variant }}
+          name: film-program-n5se-switch-3x4
           path: dist/*.tar.gz
           retention-days: 7
+      # The other tests run with glibc, where mimalloc is not in the program.
+      - name: the switch in a musl program
+        run: |
+          ci/run bash -c 'FFMPEG_DIR="$FFMPEG_DIR-x86_64-unknown-linux-musl" cargo test --locked --target x86_64-unknown-linux-musl -p seizurecheck-cli --test given_back_at_once'
+      - name: the test finds a switch that stays on
+        run: |
+          sed -i 's/^    drop(gives_back_at_once);$/    std::mem::forget(gives_back_at_once);/' crates/seizurecheck-cli/src/run.rs
+          test "$(grep -c 'mem::forget(gives_back_at_once)' crates/seizurecheck-cli/src/run.rs)" = 1
+          if ci/run bash -c 'FFMPEG_DIR="$FFMPEG_DIR-x86_64-unknown-linux-musl" cargo test --locked --target x86_64-unknown-linux-musl -p seizurecheck-cli --test given_back_at_once' > fault.txt 2>&1; then cat fault.txt; exit 1; fi
+          tail -30 fault.txt; grep -q 'only_the_replay_gives_memory_back_at_once ... FAILED' fault.txt
+  tests:
+    name: tests (command and report)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/run bash -c "cargo xtask fetch-ffmpeg && cargo test --locked --no-fail-fast -p seizurecheck-cli -p seizurecheck-report"

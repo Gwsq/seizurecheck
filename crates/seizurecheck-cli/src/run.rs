@@ -938,6 +938,7 @@ fn check_using(
     });
     let frames_read_from_memory = analyzer.frames_read_from_memory();
     analyzer.allow_retry();
+    let mut gives_back_at_once = None;
     let replay_handled_parallel = if let Some(workers) = replay_worker_count(check.threads.get()) {
         type StretchReq = (
             u64,
@@ -1139,7 +1140,7 @@ fn check_using(
                 }
             };
         if analyzer.release_pass1_buffers_if_ready() {
-            memory::reclaim_heap();
+            gives_back_at_once.get_or_insert_with(memory::GivesBackAtOnce::start);
         }
         if let Some(picture_capture) = pictures.capture_handle() {
             analyzer.replay_parallel_with_pictures(
@@ -1163,7 +1164,7 @@ fn check_using(
     if !replay_handled_parallel {
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {
-            memory::reclaim_heap();
+            gives_back_at_once.get_or_insert_with(memory::GivesBackAtOnce::start);
         }
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
         if !stretches.is_empty() && {
@@ -1198,6 +1199,8 @@ fn check_using(
             }
         }
     }
+    // Another first pass can follow in this process, of this file or of another one.
+    drop(gives_back_at_once);
     progress.step("finishing analysis", 85);
     let Some(mut analysis) = file_read
         .finish(analyzer)
