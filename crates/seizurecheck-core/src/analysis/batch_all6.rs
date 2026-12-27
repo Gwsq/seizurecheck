@@ -14217,6 +14217,45 @@ mod tests {
         assert!(left_out > 0, "every area was read in full");
     }
 
+    /// Two spans of flashing near the limit, the second of them red, with a still picture between
+    /// them. A small patch at another place every one and a half seconds widens the bounds.
+    #[test]
+    fn a_warning_has_the_same_bounds_in_batches() {
+        let format = test_format(128, 64);
+        let time_base = TimeBase::new(1, 24).expect("24fps");
+        let frames: Vec<Frame> = (0..410_i64)
+            .map(|pts| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let patches = [(0, 60), (30, 5), (2, 122), (60, 0), (57, 124), (20, 100)];
+                    let place = usize::try_from(pts / 36).expect("a small number") % patches.len();
+                    let (top, left) = patches[place];
+                    let flashes = (8..56).contains(&row) && (20..70).contains(&col)
+                        || (top..top + 4).contains(&row) && (left..left + 4).contains(&col);
+                    match pts {
+                        _ if !flashes => (60, 128, 128),
+                        150..270 => (30, 128, 128),
+                        _ if pts / 6 % 2 == 0 => (30, 128, 128),
+                        0..150 => (200, 128, 128),
+                        _ => (82, 90, 240),
+                    }
+                })
+            })
+            .collect();
+        let (expected, actual) = run_direct_and_parallel(format, &frames);
+        assert_eq!(actual, expected);
+        let two_wide_ones = expected.results.iter().any(|of| {
+            let extended = of
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::ExtendedFlashing);
+            extended
+                .filter(|warning| warning.bounds.left < 20 && warning.bounds.right > 70)
+                .count()
+                > 1
+        });
+        assert!(two_wide_ones, "{:?}", expected.results[0].warnings);
+    }
+
     /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
     /// without running counts, without the snapshots of other tasks, and with a twin read
     /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
