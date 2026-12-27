@@ -12952,17 +12952,24 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let actual = run_parallel(format, frames, 4, |_| {});
+        let (actual, _) = run_parallel(format, frames, 4, |_| {});
         (expected, actual)
     }
 
+    /// What an analyzer knows of moving flashes.
+    fn known_of_moving_flashes(analyzer: &Analyzer) -> String {
+        let states: Vec<_> = analyzer.rules.iter().map(|rule| &rule.moving).collect();
+        format!("{:?} {states:?}", analyzer.lit_areas)
+    }
+
     /// Analyses `frames` in batches on `threads` threads, after `prepare` has seen the analyzer.
+    /// Gives the result, and what was known of moving flashes after the last frame.
     fn run_parallel(
         format: FrameFormat,
         frames: &[Frame],
         threads: usize,
         prepare: impl FnOnce(&mut Analyzer),
-    ) -> super::super::Analysis {
+    ) -> (super::super::Analysis, String) {
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
             ViewingCondition::Default,
@@ -12986,16 +12993,18 @@ mod tests {
                 |_, _| {},
             )
             .expect("feed");
+        let known = known_of_moving_flashes(parallel.primary_mut());
         parallel.replay_recent(None, |_, _| {});
         for (first, last) in parallel.replay_stretches(None) {
             for pos in first..=last {
                 parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
             }
         }
-        parallel
+        let analysis = parallel
             .finish(None)
             .expect("parallel finish")
-            .expect("parallel resolved")
+            .expect("parallel resolved");
+        (analysis, known)
     }
 
     fn gentle_flashes_with_red(
@@ -16149,17 +16158,27 @@ mod tests {
         assert_eq!(actual, expected);
 
         // Work that starts late changes nothing, because the batch waits for it.
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
+        hold_back_moving_flashes(&mut direct);
+        for frame in &frames {
+            direct.push(frame).expect("frames in order");
+        }
+        let known = known_of_moving_flashes(&direct);
         for threads in [1, 4, 24] {
             let late = run_parallel(format, &frames, threads, hold_back_moving_flashes);
-            assert_eq!(late, expected, "{threads} threads");
+            assert!(
+                late == (expected.clone(), known.clone()),
+                "{threads} threads"
+            );
         }
 
         let (mut analyzer, mut prepared) = prepared_first_batch(format, &frames);
         hold_back_moving_flashes(&mut analyzer);
         let (counted, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prepared, None, None);
-        let before_the_commit = format!("{:?}", analyzer.lit_areas);
+        let before_the_commit = known_of_moving_flashes(&analyzer);
         analyzer.commit_all6_p2(prepared, counted, 3, &mut |_, _| {});
-        assert_eq!(format!("{:?}", analyzer.lit_areas), before_the_commit);
+        assert_eq!(known_of_moving_flashes(&analyzer), before_the_commit);
     }
 
     /// The shared pattern scan serves two rule sets at once. The release check and the test of the
