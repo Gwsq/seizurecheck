@@ -2,7 +2,7 @@
 name: Film program with allocators
 on:
   push:
-    branches: [exp/film-n5se]
+    branches: [exp/film-n5se332]
 permissions:
   contents: read
 jobs:
@@ -12,9 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: n5se-3x4, allocator: 3.7.2, workers: 3, batch: 4 }
-          - { variant: n5se-4x6, allocator: 3.7.2, workers: 4, batch: 6 }
-          - { variant: n5se-plain-3x4, allocator: plain, workers: 3, batch: 4 }
+          - { variant: n5se-332-3x4, allocator: 3.3.2, workers: 3, batch: 4 }
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
