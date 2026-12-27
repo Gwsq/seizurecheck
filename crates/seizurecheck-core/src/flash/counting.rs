@@ -13540,6 +13540,7 @@ fn record_bs_tile_inner<const WRITE_NS_PN: bool, const TRACK_TILE: bool>(
                     pure_exp &= pure_exp - 1;
                     let exp = bs.start_ring[old_ring_base + local0 + i];
                     if exp != 0 {
+                        crate::dbg_count::add(207, 1);
                         bs.dec_block_exp_acc_t::<TRACK_TILE>(
                             chunk_blk0 + i,
                             exp,

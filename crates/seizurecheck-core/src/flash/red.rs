@@ -425,6 +425,18 @@ pub(crate) fn detect_pair_fifth_8_soa(
         if cand == 0 {
             continue;
         }
+        crate::dbg_count::add(150, 1); crate::dbg_count::add(151, u64::from(cand.count_ones()));
+        {
+            let mut m = cand; let mut near = [0_u64; 4]; let mut far = 0_u64;
+            while m != 0 { let k = m.trailing_zeros() as usize; m &= m - 1; let p = base + k;
+                let d = now_r[p].abs_diff(before_r[p]).max(now_g[p].abs_diff(before_g[p])).max(now_b[p].abs_diff(before_b[p]));
+                let mx = now_r[p].max(before_r[p]);
+                if d <= mx / 8 { near[0] += 1; } if d <= mx / 4 { near[1] += 1; } if mx < 32 { near[2] += 1; } if mx < 16 { near[3] += 1; }
+                if dist_a.separates(photometer.chroma8_exact([now_r[p], now_g[p], now_b[p]]), photometer.chroma8_exact([before_r[p], before_g[p], before_b[p]])) { far += 1; }
+            }
+            for i in 0..4 { crate::dbg_count::add(152 + i, near[i]); }
+            crate::dbg_count::add(156, far);
+        }
         let mut ra_w = 0_u64;
         let mut fa_w = 0_u64;
         let mut rb_w = 0_u64;
@@ -1645,6 +1657,12 @@ pub(crate) fn detect_single_channel_pair_8_soa(
                 active_b[block_idx] = act_b;
             }
             continue;
+        }
+        {
+            use crate::dbg_count::add;
+            add(160, 1); add(161, u64::from(cand_u.count_ones())); add(162, u64::from((cand_u & (act_a | act_b)).count_ones()));
+            add(163, u64::from((cand_u & !(act_a | act_b) & (b_red_a | n_red_a | b_red_b | n_red_b)).count_ones()));
+            add(164, u64::from((cand_u & !(act_a | act_b) & !(b_red_a | n_red_a | b_red_b | n_red_b)).count_ones()));
         }
         let base = block_idx * BLOCK;
         let mut rise_a = 0_u64;
@@ -8744,6 +8762,18 @@ pub(crate) fn share_single_with_tables_soa(
         let b64: &[u8; 64] = now_b[base..base + 64].try_into().expect("64-pixel block");
 
         let red_mask = if no_red { 0 } else { band.red_block_now(block) };
+        let dk = (band.hot.as_ptr() as usize >> 8) + block;
+        let dlast = &crate::dbg_count::LAST_RED[dk & 65535];
+        if red_mask != 0 { dlast.store(u64::from(number) + 1, std::sync::atomic::Ordering::Relaxed); }
+        {
+            use crate::dbg_count::add;
+            let l = dlast.load(std::sync::atomic::Ordering::Relaxed);
+            let age = if l == 0 { 0 } else { 1 + (u64::from(number) + 1 - l) };
+            add(match age { 0 => 1, 1 => 2, 2..=26 => 3, 27..=250 => 4, _ => 5 }, 1);
+            add(6, u64::from(mask.count_ones()));
+            add(7, u64::from((mask & red_mask).count_ones()));
+            add(8, u64::from((mask & red_mask) != 0));
+        }
         let red_ch = mask & red_mask;
         let non_red = mask & !red_ch;
 
@@ -8775,6 +8805,42 @@ pub(crate) fn share_single_with_tables_soa(
         let may_have_wt = (bmr_init & SHARE_WAS_TURNING_BIT) != 0;
 
         if non_red != 0 {
+            let dq = |band: &ShareBand<'_>, m: u64, at: usize| {
+                // The simulated test in the code domain, for the pixels of `m`.
+                use crate::dbg_count::add;
+                if (dk + number as usize) & 15 != 0 { return; }
+                let mut px_fail = 0_u64; let mut exact_fail = 0_u64; let mut turning = 0_u64; let mut mm = m;
+                let mut wt = 0_u64;
+                while mm != 0 {
+                    let k = mm.trailing_zeros() as usize; mm &= mm - 1;
+                    let (r, g, b) = (r64[k], g64[k], b64[k]);
+                    let raw = band.min_ratio[base + k]; let q = raw & !SHARE_WAS_TURNING_BIT;
+                    if raw != q { wt += 1; }
+                    let sr = u64::from(band.table[usize::from(r)]);
+                    let so = u64::from(band.table[usize::from(g)]) + u64::from(band.table[usize::from(b)]);
+                    if !(r >= min_u8 && (q == 0 || (sr << 12) > u64::from(q) * so)) { exact_fail |= 1 << k; }
+                    let t = light_8(band.table, band.hot[base + k].turning);
+                    if sr * (t[1] + t[2]) <= t[0] * so { turning |= 1 << k; }
+                    // code domain: r^2.4 > q/4096 (g^2.4 + b^2.4)
+                    let c = crate::dbg_count::code_ratio(q);
+                    let (mx, mn) = (f64::from(g.max(b)), f64::from(g.min(b)));
+                    let n = (mx + 0.1501 * mn).max(0.815 * mx + 0.5201 * mn);
+                    if !(r >= min_u8 && f64::from(r) > c * n + 0.02) { px_fail |= 1 << k; }
+                }
+                add(at, u64::from(m.count_ones())); add(at + 1, u64::from(m != 0)); add(at + 2, u64::from(m.count_ones() > 8));
+                add(at + 3, u64::from(px_fail.count_ones())); add(at + 4, u64::from(px_fail != 0));
+                add(at + 5, u64::from(exact_fail.count_ones())); add(at + 6, u64::from(exact_fail != 0));
+                add(at + 7, u64::from(turning.count_ones())); add(at + 8, wt);
+            };
+            {
+                use crate::dbg_count::add;
+                let u = non_red & uv_init; let l = non_red & !uv_init & !dark_init;
+                add(10, u64::from(u.count_ones())); add(11, u64::from(u != 0)); add(12, u64::from(u.count_ones() > 4));
+                add(13, u64::from((non_red & !uv_init & dark_init).count_ones()));
+                add(14, u64::from(l.count_ones())); add(15, u64::from(l != 0));
+                add(16 + if bmr_q == 0 { 0 } else { q_bucket(bmr_q) }, u64::from(l != 0));
+                dq(band, l, 40);
+            }
             let mut wake = non_red & uv_init;
             let mut proven_uv = 0_u64;
             if wake != 0 && fifth {
@@ -8796,6 +8862,26 @@ pub(crate) fn share_single_with_tables_soa(
                 );
                 wake = rem_u;
                 proven_uv = p_u;
+            }
+            if wake != 0 || proven_uv != 0 {
+                use crate::dbg_count::add;
+                add(60, u64::from(wake.count_ones())); add(61, u64::from(wake != 0));
+                add(62, u64::from((wake & proven_uv).count_ones()));
+                let mut m = wake;
+                while m != 0 {
+                    let k = m.trailing_zeros() as usize; m &= m - 1;
+                    let ph = usize::from(band.hot[base + k].phase & PHASE_VALUE_MASK);
+                    let q = band.min_ratio[base + k] & !SHARE_WAS_TURNING_BIT;
+                    let q5 = (q >> 9) & 0x1f;
+                    let was = band.is_red_prev(base + k);
+                    add(80 + ph, 1); add(100 + usize::from(q == SHARE_RATIO_SENTINEL), 1); add(102 + usize::from(was), 1);
+                    if q < SHARE_BMR_UNINIT { add(110 + usize::from(q5), 1); }
+                    if [r64[k], g64[k], b64[k]] == band.hot[base + k].turning { add(104, 1); }
+                    let t = light_8(band.table, band.hot[base + k].turning); let c = light_8(band.table, [r64[k], g64[k], b64[k]]);
+                    if c[0] * (t[1] + t[2]) <= t[0] * (c[1] + c[2]) { add(105, 1); }
+                    let (sr, so) = (c[0], c[1] + c[2]);
+                    if q5 < 31 && (q5 == 0 || (sr << 6) > u64::from(Q5_THRESH[usize::from(q5)]) * so) { add(106, 1); }
+                }
             }
             let non_uv = non_red & !uv_init;
             let dark_ch = non_uv & dark_init;
@@ -8839,6 +8925,8 @@ pub(crate) fn share_single_with_tables_soa(
             } else {
                 lit
             };
+            dq(band, rem, 50);
+            crate::dbg_count::add(59, u64::from(is_dense_u64(rem)));
             let wt_now = (meta.bmr & SHARE_WAS_TURNING_BIT) != 0;
             let mut todo = wake;
             let mut skip_dz = false;
@@ -8862,6 +8950,7 @@ pub(crate) fn share_single_with_tables_soa(
                 skip_dz = wake == 0 && all_r_ge;
             }
             if todo != 0 {
+                dq(band, todo & !wake, 64);
                 any |= share_pair_todo_nonred_soa(
                     band,
                     base,

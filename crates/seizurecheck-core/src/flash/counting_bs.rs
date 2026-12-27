@@ -1686,6 +1686,7 @@ pub(crate) struct BandCntWalker<'a> {
 impl<'a> BandCntWalker<'a> {
     #[inline]
     pub(crate) fn new(bs: &'a BitSlicedBand) -> Self {
+        crate::dbg_count::add(210, 1);
         let fast_ge4 = bs.num_blocks <= 1024;
         let mut blk_ge4 = [0_u64; 16];
         let mut cnt = Vec::with_capacity(bs.core.len());
@@ -1726,6 +1727,7 @@ impl<'a> BandCntWalker<'a> {
 
     #[inline]
     fn apply_frame_delta<const INC: bool>(&mut self, t: FrameNumber) {
+        crate::dbg_count::add(211, 1);
         let slot = (t as usize) & BS_RING_MASK;
         if self.bs.slot_frame[slot] != t {
             return;
@@ -1747,6 +1749,7 @@ impl<'a> BandCntWalker<'a> {
                     let s = self.bs.start_ring[ring_base + t_blk];
                     if s != 0 {
                         let blk = tile_blk0 + t_blk;
+                        crate::dbg_count::add(212, 1);
                         let c = &mut self.cnt[blk];
                         if INC {
                             inc_u6(c, s);
@@ -3024,6 +3027,10 @@ impl BitSlicedBand {
     ) -> (u64, u64, bool) {
         debug_assert_eq!(TRACK_TILE, self.tile_hist_bpr != 0);
         let tr = rise | fall;
+        crate::dbg_count::add(200, 1);
+        crate::dbg_count::add(201, u64::from(tr.count_ones()));
+        crate::dbg_count::add(202, u64::from(exp != 0));
+        crate::dbg_count::add(203, u64::from(tr.count_ones() <= 4));
         let (new_start, paused_new) = if tr == 0 {
             (0_u64, 0_u64)
         } else {
@@ -3084,6 +3091,8 @@ impl BitSlicedBand {
             (ns, pn)
         };
 
+        crate::dbg_count::add(204, u64::from(new_start != 0)); crate::dbg_count::add(205, u64::from(new_start.count_ones()));
+        crate::dbg_count::add(206, u64::from(paused_new != 0));
         let both = exp & new_start;
         let dec = exp & !both;
         let inc = new_start & !both;

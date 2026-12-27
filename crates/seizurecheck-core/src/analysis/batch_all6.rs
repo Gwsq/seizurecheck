@@ -7347,6 +7347,18 @@ impl Analyzer {
             self.whole_snapshots_asked_for +=
                 in_phase_1.filter(|&&asked| asked).count() + later.count();
         }
+        {
+            use crate::dbg_count::add;
+            add(220, k as u64); add(221, 1);
+            for t in &fused_tasks { let b = 230 + 4 * t.bpos; add(b, u64::from(!t.balance_only)); add(b + 1, u64::from(t.balance_only)); }
+            for j in &bounds_jobs { let b = 230 + 4 * j.bpos; add(if j.is_near { b + 2 } else { b + 3 }, 1); }
+            for f in 0..k { add(222, u64::from(!tasks_by_frame[f].is_empty())); add(223, u64::from(bounds_jobs.iter().any(|j| j.f == f && j.is_near)));  add(224, u64::from(bounds_jobs.iter().any(|j| j.f == f && !j.is_near))); }
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| for (bpos, &ci) in plan.batch_counts.iter().enumerate() {
+                let st = &self.countings[ci];
+                eprintln!("DBGC bpos {bpos} ci {ci} det {:?} limit {} parent {:?} near {:?} ef {:?} checks {:?}", batch_count_dets[bpos], st.transition_limit, plan.twin_parent_pos[bpos], plan.near_place[bpos], plan.edge_frames[bpos], st.area_checks);
+            });
+        }
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
