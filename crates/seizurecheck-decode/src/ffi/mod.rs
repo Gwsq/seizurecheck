@@ -3362,11 +3362,8 @@ impl Source {
             }
             timestamps.output(facts);
         }
-        let picture = Picture::new(frame, facts, layout).map_err(|message| self.fault(message))?;
-        Ok(Picture {
-            finished: self.returns_finished_pictures(),
-            ..picture
-        })
+        let finished = self.returns_finished_pictures();
+        Picture::new(frame, facts, layout, finished).map_err(|message| self.fault(message))
     }
 
     /// Whether the decoder is known to write to no picture that it has returned. FFmpeg's H.264
@@ -5015,7 +5012,12 @@ pub(crate) struct Picture {
 
 impl Picture {
     /// Works out which bytes of the frame hold samples and checks that the frame has them.
-    fn new(frame: Video, facts: FrameFacts, layout: Arc<Layout>) -> Result<Self, String> {
+    fn new(
+        frame: Video,
+        facts: FrameFacts,
+        layout: Arc<Layout>,
+        finished: bool,
+    ) -> Result<Self, String> {
         let unusable = || {
             format!(
                 "the decoder gave a {} frame it has no rows for",
@@ -5075,7 +5077,7 @@ impl Picture {
             row_bytes,
             rows,
             after_an_edit_boundary: false,
-            finished: false,
+            finished,
             group_time_code: None,
         })
     }
