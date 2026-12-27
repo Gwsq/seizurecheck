@@ -4735,8 +4735,9 @@ fn run_all6_p1_parts(
                                                     } else {
                                                         None
                                                     };
-                                                    // The tier keeps every start, also those in tiles
-                                                    // without a strong change.
+                                                    // The tier notes the start of every run that
+                                                    // starts weak, also in tiles without a strong
+                                                    // change.
                                                     let out_ns_pn = tier_slot
                                                         .filter(|&ts| {
                                                             det_any[tier_metas_ref[ts].det_idx]
@@ -5280,7 +5281,6 @@ fn run_all6_p1_parts(
                                             let parent_counter = p_bs_arg.map(|(p_ring, det)| {
                                                 (p_ring.bs_ref().expect("parent bs"), det)
                                             });
-                                            let any_strong_turns = scratch.strong_turns_dirty;
                                             let before_tile = if before_band.is_empty() {
                                                 &mut [][..]
                                             } else {
@@ -5299,7 +5299,6 @@ fn run_all6_p1_parts(
                                                         ns_sl,
                                                         pn_sl,
                                                         strong_bits_arg,
-                                                        any_strong_turns,
                                                         org_slice,
                                                         lum_slice,
                                                         number,
@@ -5320,7 +5319,6 @@ fn run_all6_p1_parts(
                                                         ns_sl,
                                                         pn_sl,
                                                         strong_bits_arg,
-                                                        any_strong_turns,
                                                         org_slice,
                                                         lum_slice,
                                                         number,
@@ -5341,7 +5339,6 @@ fn run_all6_p1_parts(
                                                         ns_sl,
                                                         pn_sl,
                                                         strong_bits_arg,
-                                                        any_strong_turns,
                                                         org_slice,
                                                         lum_slice,
                                                         number,
@@ -5362,7 +5359,6 @@ fn run_all6_p1_parts(
                                                         ns_sl,
                                                         pn_sl,
                                                         strong_bits_arg,
-                                                        any_strong_turns,
                                                         org_slice,
                                                         lum_slice,
                                                         number,
@@ -15587,11 +15583,10 @@ mod tests {
     #[test]
     fn wave228d_rank56_tier0_gate_and_changed_bounds_match_direct() {
         // Differential parity test vs direct `Analyzer`:
-        // 1. Phase A (pts 0..18): weak below-cutoff flashes (Y=16 <-> Y=140) with
-        //    `!strong_turns_dirty && !has_run_strong_in`, where the tier only notes the starts.
-        // 2. Phase B (pts 18..38): strong flashes setting `strong_turns_dirty` & `has_run_strong_in`,
-        //    followed by weak transitions while `has_run_strong_in` is still true; bright >160 cd/m²
-        //    oscillation and reconvergence.
+        // 1. Phase A (pts 0..18): weak below-cutoff flashes (Y=16 <-> Y=140) without any strong
+        //    change, where the tier only notes the starts.
+        // 2. Phase B (pts 18..38): strong flashes, followed by weak transitions while runs are still
+        //    strong; bright >160 cd/m² oscillation and reconvergence.
         // 3. Phase C (pts 38..60): small localized burst surrounded by sub-black Y=0..=16 noise
         //    exercising O(1) `changed_bounds_from_mask_64` and hoisted `other_row_masks`.
         let width = 256_usize;

@@ -191,7 +191,7 @@ impl StrengthUndo {
     }
 }
 
-/// Per-band bit-sliced NHK tier strength state (`num_blocks * 64` bytes, ~30 KiB at 1080p).
+/// Per-band bit-sliced NHK tier strength state (128 bytes for each block, about 60 KiB at 1080p).
 #[derive(Clone, Debug)]
 pub(crate) struct BitSlicedStrengthBand {
     pub(crate) blocks: Vec<BitSlicedStrengthBlock>,
@@ -202,7 +202,6 @@ pub(crate) struct BitSlicedStrengthBand {
     /// Rare historical block overwrites during the active batch.
     pub(crate) undo: StrengthUndo,
     /// 1 bit per 64-pixel block: set iff `blocks[blk].run_strong != 0`.
-    /// Lets `SAME_ORIGIN_RUN` skip an entire tile in 1 branch when `!any_strong_turns`.
     pub(crate) run_strong_nz: Vec<u64>,
     weak_starts: Vec<WeakStarts>,
 }
@@ -217,32 +216,6 @@ impl BitSlicedStrengthBand {
             run_strong_nz: vec![0_u64; num_blocks.div_ceil(64)],
             weak_starts: vec![WeakStarts::default(); num_blocks],
         }
-    }
-
-    #[inline]
-    pub(crate) fn has_run_strong_in(&self, blk0: usize, blk1: usize) -> bool {
-        if blk0 >= blk1 {
-            return false;
-        }
-        let bw0 = blk0 >> 6;
-        let bw1 = (blk1 - 1) >> 6;
-        for (offset, &word) in self.run_strong_nz[bw0..=bw1].iter().enumerate() {
-            let mut m = word;
-            if m == 0 {
-                continue;
-            }
-            let word_start = (bw0 + offset) * 64;
-            if blk0 > word_start {
-                m &= !0_u64 << (blk0 - word_start);
-            }
-            if blk1 < word_start + 64 {
-                m &= (1_u64 << (blk1 - word_start)) - 1;
-            }
-            if m != 0 {
-                return true;
-            }
-        }
-        false
     }
 
     /// Rebases `self.band_epoch` up to `new_epoch`, shifting `blocks[*].off` while preserving
@@ -844,7 +817,6 @@ impl RunStrengths {
         new_start_words: &[u64],
         paused_new_words: &[u64],
         strong_bits: Option<&[u64]>,
-        any_strong_turns: bool,
         origins: &[u32],
         luminance: &[u32],
         now: FrameNumber,
@@ -853,21 +825,9 @@ impl RunStrengths {
         parent_counter: Option<(&BitSlicedBand, &[u64])>,
     ) {
         let n_blocks = rise.len().min(fall.len());
-        let nothing_strong = SAME_ORIGIN_RUN
-            && !any_strong_turns
-            && !bs_band.has_run_strong_in(t_blk0, t_blk0 + n_blocks);
         let now_cm = bs_band.ensure_band_epoch(now, new_wf);
         let ep = bs_band.band_epoch;
         let weak_starts = &mut bs_band.weak_starts[t_blk0..t_blk0 + n_blocks];
-        if nothing_strong {
-            for (block, starts) in weak_starts.iter_mut().enumerate() {
-                // The words of the other blocks are left over from an earlier tile.
-                if (rise[block] | fall[block]) != 0 && new_start_words[block] != 0 {
-                    starts.start(new_start_words[block], paused_new_words[block], now, ep);
-                }
-            }
-            return;
-        }
         let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
         let change_u32 = u32::try_from(u64::from(limit.change_cd_m2) * units)
             .expect("simple SDR tier threshold fits u32");
@@ -2007,7 +1967,9 @@ mod tests {
     use core::num::NonZeroUsize;
 
     use super::*;
-    use crate::flash::counting::{DirectionWords, Run};
+    use crate::flash::counting::{
+        DirectionWords, LONGEST_SLICED_BATCH, LONGEST_SLICED_WINDOW, Run,
+    };
     use crate::rule_set::{Comparison, ShareOfTheDarkerState, StrengthLimit};
 
     #[test]
@@ -2451,7 +2413,7 @@ mod tests {
         }
     }
 
-    /// The band that keeps the starts of weak runs against one that forgets them before each frame
+    /// The band that keeps the starts of weak runs against one that forgets them before each tile
     /// and so searches the counter's ring for every run that grows strong.
     #[test]
     #[expect(
@@ -2465,6 +2427,9 @@ mod tests {
             comparison: Comparison::MoreThan,
             bright_state_share: None,
         };
+        let bands = Bands::new(BLOCKS * 64 / crate::bands::BAND_ROWS);
+        let longest_window = FrameNumber::try_from(LONGEST_SLICED_WINDOW).expect("a window");
+        let longest_batch = u64::try_from(LONGEST_SLICED_BATCH).expect("a batch");
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         let mut random = move || {
             state ^= state << 13;
@@ -2472,25 +2437,34 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let mut searched = 0;
-        for round in 0..40 {
-            // Windows from 3 to 42 frames, and batches of up to 16.
-            let window = 3 + round % 42;
+        let (mut known, mut searched, mut single) = (0, 0, 0);
+        for round in 0..45 {
+            let window = 3 + round % (longest_window - 2);
+            // In every fourth round few changes are strong, so most tiles have none.
+            let few_strong = round % 4 == 0;
             let mut counters = [(); 2].map(|()| BitSlicedBand::new(BLOCKS * 64));
             let detached = [random() & 0b11111];
-            let mut kept = BitSlicedStrengthBand::new(BLOCKS);
-            let mut forgets = BitSlicedStrengthBand::new(BLOCKS);
+            let mut tiers = [(); 2].map(|()| RunStrengths::new(BLOCKS * 64, limit));
             let (mut now, mut before_from) = (1, 1);
             while now < 400 {
-                let length = 1 + u32::try_from(random() % 16).expect("a batch");
+                let length = 1 + FrameNumber::try_from(random() % longest_batch).expect("a batch");
                 let from = |frame: FrameNumber| frame.saturating_sub(window - 1).max(1);
                 let last = now + length - 1;
+                // Frames on their own turn the bits into one slot for each pixel. What the tier
+                // does with such a frame doesn't matter here, only that runs start meanwhile.
+                let on_their_own = random() % 8 == 0;
                 for counter in &mut counters {
                     counter.begin_batch_frames(now, last, from(now));
                 }
-                for band in [&mut kept, &mut forgets] {
-                    band.begin_batch_frames(from(now), last);
+                for tier in &mut tiers {
+                    if on_their_own {
+                        tier.ensure_dense_synced();
+                    } else {
+                        tier.split_all6_bands_mut(&bands, from(now), true, true);
+                        tier.bs_bands[0].begin_batch_frames(from(now), last);
+                    }
                 }
+                single += u32::from(on_their_own);
                 for frame in now..=last {
                     let mut words = [[0_u64; BLOCKS]; 5];
                     for block in 0..BLOCKS {
@@ -2519,43 +2493,63 @@ mod tests {
                         words[2][block] = if busy == 0 { random() } else { new };
                         words[3][block] = if busy == 0 { random() } else { paused };
                         words[4][block] = busy & random() & random() & random();
-                    }
-                    if random() % 4 == 0 {
-                        words[4] = [0; BLOCKS];
+                        if few_strong && random() % 32 != 0 {
+                            words[4][block] = 0;
+                        }
                     }
                     before_from = from(frame);
                     for counter in &mut counters {
                         counter.cur_wf = from(frame);
                         counter.last_now = frame;
                     }
+                    if on_their_own {
+                        continue;
+                    }
                     let [child, parent] = &counters;
                     let [rise, fall, new, paused, strong] = &words;
-                    let any_strong = strong.iter().any(|&word| word != 0);
-                    forgets.weak_starts.fill(WeakStarts::default());
-                    for band in [&mut kept, &mut forgets] {
-                        RunStrengths::record_tile_bs_simple::<true, true>(
-                            limit,
-                            band,
-                            &mut [],
-                            0,
-                            rise,
-                            fall,
-                            None,
-                            new,
-                            paused,
-                            Some(strong),
-                            any_strong,
-                            &[],
-                            &[],
-                            frame,
-                            from(frame),
-                            child,
-                            Some((parent, &detached)),
-                        );
+                    let was_strong: Vec<u64> = tiers[0].bs_bands[0]
+                        .blocks
+                        .iter()
+                        .map(|block| block.run_strong)
+                        .collect();
+                    tiers[1].bs_bands[0].weak_starts.fill(WeakStarts::default());
+                    for tier in &mut tiers {
+                        for blocks in [0..2, 2..BLOCKS] {
+                            RunStrengths::record_tile_bs_simple::<true, true>(
+                                limit,
+                                &mut tier.bs_bands[0],
+                                &mut [],
+                                blocks.start,
+                                &rise[blocks.clone()],
+                                &fall[blocks.clone()],
+                                None,
+                                &new[blocks.clone()],
+                                &paused[blocks.clone()],
+                                Some(&strong[blocks]),
+                                &[],
+                                &[],
+                                frame,
+                                from(frame),
+                                child,
+                                Some((parent, &detached)),
+                            );
+                        }
+                    }
+                    let kept = &tiers[0].bs_bands[0];
+                    for block in 0..BLOCKS {
+                        let grown = (rise[block] | fall[block])
+                            & !new[block]
+                            & !was_strong[block]
+                            & strong[block];
+                        let has_start =
+                            ge_u6(&kept.weak_starts[block].counted_from(kept.band_epoch), 1);
+                        known += (grown & has_start).count_ones();
+                        searched += (grown & !has_start).count_ones();
                     }
                     // Nobody asks whether a run paused once its start has left the window, and the
                     // counter forgets it then.
-                    let state = |band: &BitSlicedStrengthBand| {
+                    let state = |tier: &RunStrengths| {
+                        let band = &tier.bs_bands[0];
                         let first = from(frame).saturating_sub(band.band_epoch) + 1;
                         let mut blocks = band.blocks.clone();
                         for block in &mut blocks {
@@ -2564,16 +2558,35 @@ mod tests {
                         (blocks, band.band_epoch, band.band_newest_strong)
                     };
                     assert_eq!(
-                        state(&kept),
-                        state(&forgets),
+                        state(&tiers[0]),
+                        state(&tiers[1]),
                         "window {window}, frame {frame}"
                     );
-                    searched += usize::from(any_strong);
+                }
+                if !on_their_own {
+                    // Each frame of the batch, read back at its end.
+                    for frame in now..=last {
+                        for block in 0..BLOCKS {
+                            let [kept, forgets] = [0, 1].map(|tier: usize| {
+                                tiers[tier].bs_bands[0].strong_masks_at(
+                                    block,
+                                    !0,
+                                    !0,
+                                    frame,
+                                    from(frame),
+                                )
+                            });
+                            assert_eq!(kept, forgets, "window {window}, frame {frame} of {last}");
+                        }
+                    }
                 }
                 now = last + 1;
             }
         }
-        assert!(searched > 5_000, "{searched} frames with a strong change");
+        assert!(
+            known > 10_000 && searched > 1_000 && single > 100,
+            "{known} starts known, {searched} searched, {single} times single frames"
+        );
     }
 
     #[test]
@@ -2776,7 +2789,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     None,
-                    true,
                     &origins,
                     &lum,
                     now,
@@ -2796,7 +2808,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     None,
-                    true,
                     &origins,
                     &lum,
                     now,
@@ -2909,8 +2920,7 @@ mod tests {
             let mut origins = vec![0_u32; pixels];
             let mut lum = vec![0_u32; pixels];
 
-            // Frame 4 is an all-weak frame (zero strong bits!) to exercise the 1-branch tile skip
-            // when `!any_strong_turns && !has_run_strong_in` as well as clearing `run_strong`.
+            // Frame 4 has no strong change at all, so it only clears `run_strong`.
             for px in 0..pixels {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let [a, b, _, _] = seed.to_le_bytes();
@@ -2964,7 +2974,6 @@ mod tests {
                     strong_bits[blk] |= bit;
                 }
             }
-            let any_strong = strong_bits.iter().any(|&w| w != 0);
             let mut ns_words = [0_u64; 4];
             let mut pn_words = [0_u64; 4];
             let mut delta = [0_i32; 11];
@@ -2990,7 +2999,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     Some(&strong_bits),
-                    any_strong,
                     &origins,
                     &lum,
                     now,
@@ -3009,7 +3017,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     Some(&strong_bits),
-                    any_strong,
                     &[],
                     &[],
                     now,
@@ -3029,7 +3036,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     Some(&strong_bits),
-                    any_strong,
                     &origins,
                     &lum,
                     now,
@@ -3048,7 +3054,6 @@ mod tests {
                     &ns_words,
                     &pn_words,
                     Some(&strong_bits),
-                    any_strong,
                     &[],
                     &[],
                     now,
