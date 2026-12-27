@@ -2854,9 +2854,16 @@ pair to pair. The change is the mean of the pairs with its standard error.
 | `big-buck-bunny-fade-to-black-1080p30.mp4` | 35.24 s | -0.43% ± 0.08 |
 | `big-buck-bunny-meadow-1080p60.mp4` | 123.49 s | +0.06% ± 0.26 |
 
-The mean of the eight clips is -0.66%. The last one shows no gain that could be measured. The reports of these
-clips are the same byte for byte before and after with 1, 4 and 24 threads. Other processors
-run the same loop as before.
+The loop does not run on the last clip: at 60 frames per second the program does not take the batched pass the
+loop belongs to, and a profile of the clip shows it nowhere. Its +0.06% compares the rest of two builds. On the
+other seven the loop takes 2.9 to 9.2% of the processor time, and their mean is -0.76%. The reports of all eight
+are the same byte for byte before and after with 1, 4 and 24 threads. Other processors run the same loop as
+before.
+
+On ten one-minute passages of a feature film in HD the whole check took 0.66% ± 0.21 less processor time, and
+the reports were the same. That is the mean of the passages with its standard error, from four runs of each
+program for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a
+warm-up. Single passages changed by -1.74% to +0.40%.
 
 ### Pictures of the HTML report
 
@@ -3221,6 +3228,23 @@ future work does not repeat dead ends unless the listed assumptions change.
     sets sit near the 4 MiB shared L2 limit (revisit only if primary luminance planes shrink from
     `u32` to `u16`).
 
+* **The colour offsets of 16 pixels at once with named instructions.**
+  * *Tried:* On x86-64, added up two table entries of 16 bytes, one for Cb and one for Cr, for the red, green
+    and blue offset of a chroma pair, and spread the offsets of 8 pairs over 16 pixels with the crate `wide`
+    ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)), in place of single 16-bit
+    stores.
+  * *Measured outcome:* The inner loop of the conversion took 83 to 85% of its time in a small program that
+    named its instructions with the crate `safe_arch`. The whole check, against the same program without the
+    change, did not get faster: +0.33% ± 0.25 processor time on ten one-minute passages of a feature film in HD
+    (four runs of each program for each passage, 16 reserved processors). On GitHub's Linux runners, as in the
+    entry on short turns below, the mean of five public clips was 0.00% (-0.08% to +0.10%). A sixth clip, at 60
+    frames per second, never runs this loop and still changed by -0.95% ± 0.32 (12 pairs). The reports were the
+    same. The trial also failed the exact test of its table for the FCC matrix by one unit of green, which was
+    not followed up.
+  * *Root cause:* Not proven. The conversion is about 2% of the processor time on the film, so even the gain of
+    the small program would be about 0.3%, no more than two builds can differ by.
+  * *Revisit criteria:* Only together with a change that takes work out of the steps around the conversion.
+
 ### Flash detection and bit-sliced counting
 
 * **16-bit quantized interval SoA `(skip_lo, skip_hi)` + 16-pixel block envelopes in `flash::detection`.**
@@ -3441,6 +3465,50 @@ future work does not repeat dead ends unless the listed assumptions change.
     was not counted fully for all of them.
   * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
     rules ask for on most frames.
+
+* **The masks of the pixels that may turn, with named instructions.**
+  * *Tried:* `turn_mask_q_block` compares 16 pixels at once, but puts each of its three masks together bit by
+    bit. On x86-64 the comparison and the masks were named with the crate `wide`, with one instruction for 16
+    bits of a mask. A test compared both ways bit for bit, and six planted faults were found.
+  * *Measured outcome:* No gain against the same program without it: +0.46% ± 0.29 processor time on ten
+    one-minute passages of a feature film in HD (four runs of each program for each passage, 16 reserved
+    processors). On GitHub's Linux runners, as in the next entry, the mean of five public clips was 0.00%
+    (-0.17% to +0.18%). A sixth clip, at 60 frames per second, never runs this loop and changed by
+    +0.01% ± 0.07 (18 pairs). The reports were the same.
+  * *Root cause:* Not proven. On the film the function takes about 1.3% of the processor time and the bit by bit
+    part about a quarter of it, so naming the masks alone could gain no more than about 0.4%.
+  * *Revisit criteria:* As for the entry on `filter_dense_directed_*` above.
+
+* **Short turns of 16 pixels at once with named instructions.**
+  * *Tried:* On x86-64, `detect_short_turns_bits_inner` worked out the short turns of 16 pixels at once with
+    the crate `wide` ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)) where all
+    16 had a direction and at least 3, 6 or 10 of them could have turned or gone on. Below that limit the
+    loop went from pixel to pixel as before.
+  * *Measured outcome:* The inner loop alone took 61 to 103% of its time on rows of three passages of a
+    feature film. The whole check, against the same program without it, on GitHub's Linux runners (4 threads,
+    both reports, 24 pairs of runs for each clip of the public reference media): from 3 pixels on a mean of
+    -0.07% processor time over five clips (-0.51% to +0.73%), from 6 pixels on 0.00% over four clips (-0.20% to
+    +0.51%), from 10 pixels on +0.20% (-0.06% to +0.81%). A sixth clip, at 60 frames per second, never runs
+    this loop and still changed by -0.38% ± 0.09 (18 pairs): two builds differ by that much on their own. The
+    reports were the same.
+  * *Root cause:* Not proven. Likely, as for the entry on `filter_dense_directed_*` above: a group of 16
+    costs the same with 3 possible turns as with 16, and most groups have few.
+  * *Revisit criteria:* As for that entry. The function shared by two counters has the same shape. Its loop alone
+    took 74 to 96% of its time and gained less on two of the three passages, so its trial was not built into the
+    program.
+
+* **Putting off the counts of the levels 4 to 7 to the end of a tile.**
+  * *Tried:* The bit-sliced counters put off the changes of the levels 0 to 3 to a carry-save adder and count
+    the bits once per tile. The levels 4 to 7 were added to it, so that `change_levels_from_three` no
+    longer had to test each of them for changes or count their bits. Counters with a histogram of tiles kept their way.
+  * *Measured outcome:* Against the same program without it, -0.14% ± 0.39 processor time on three one-minute
+    passages of a feature film in HD (six runs of each program for each passage, 16 reserved processors), and
+    -0.14% ± 0.16 on the mean of six public clips, from -0.75% to +0.37%, on GitHub's Linux runners as in the
+    entry on short turns. The reports were the same. The gain is too small to keep the change.
+  * *Root cause:* Not proven. A likely reason: each tile has more adders to clear and to empty, which may take
+    back a part of what the branches cost.
+  * *Revisit criteria:* When the counters are changed anyway, or on content where most pixels hold four or more
+    runs.
 
 ### Red flash and lazy red share
 
@@ -4472,6 +4540,18 @@ future work does not repeat dead ends unless the listed assumptions change.
     returning `lum_q` early on proven-clean frames (`BoundPlane::OracleOnly`), capping idle
     `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
     blocking.
+
+* **Three small loops in the closures of the batched pass over all six rule sets.**
+  * *Tried:* Copied and counted strong turns only in blocks that have any, found the blocks with turns eight at
+    a time, and merged the lowest and highest luminance of two blocks at once, the last two with the crate
+    `wide` ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)).
+  * *Measured outcome:* No gain on a feature film against the same program without them: +0.17% ± 0.26 processor
+    time on three one-minute passages in HD (six runs of each program for each passage, 16 reserved processors).
+    Six public clips took 0.30% ± 0.12 less on the mean, from -0.84% to +0.02%, on GitHub's Linux runners as in
+    the entry on short turns. The reports were the same.
+  * *Root cause:* Not proven. The three loops were estimated beforehand at no more than about 0.6% of the processor
+    time of the film, so there was little to gain.
+  * *Revisit criteria:* Only together with a change that makes a copy or a loop unnecessary.
 
 ### Compiler, target codegen and SIMD dispatch
 
