@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 66876cd8b..df3221519 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -10205,7 +10205,7 @@ fn bounds_at_frame_bs_band(
+ 
+     // Pass 3: Outer columns ONLY, on the rows that the passes above have not read in full.
+     let (r0, r1) = match known {
+-        Some(_) => (top_local, bottom - first_row),
++        Some(_) => (top_local, bottom - 1 - first_row),
+         None => (top_local + 1, bottom - 1 - first_row),
+     };
+     if (left > 0 || right < width) && r0 < r1 {

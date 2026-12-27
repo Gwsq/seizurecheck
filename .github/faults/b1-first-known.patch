@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index e975e0a00..5c116b7a9 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -662,7 +662,7 @@ fn add_bounds_job(
+         return None;
+     };
+     let shared = of_frame + shared;
+-    jobs[shared].needed = jobs[shared].needed.and(job.needed);
++    let _ = job.needed;
+     Some(shared)
+ }
+ 
