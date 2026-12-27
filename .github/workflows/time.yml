@@ -1,0 +1,30 @@
+# Experiment: processor time and reports of three programs on public clips. Never merged.
+name: Time comparison
+on:
+  push:
+    branches: [tmp/900-time-ci]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  time:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        clip: [tears-of-steel-bridge-daylight.mov, tears-of-steel-dark-interior.mov, tears-of-steel-street-pan.mov, sintel-cave-dark.mkv, big-buck-bunny-fast-cuts-1080p30.mp4, big-buck-bunny-meadow-1080p60.mp4]
+    name: ${{ matrix.clip }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLIP: ${{ matrix.clip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          R="$GITHUB_REPOSITORY"
+          gh run download 52049371074 -R $R -n base -D a; gh run download 52049371074 -R $R -n new -D b; gh run download 52049282870 -R $R -n new -D c
+          mkdir p; mv a/base p/base; mv b/new p/rc1; mv c/new p/rc3; chmod +x p/*
+          curl -fsSL -o "$CLIP" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/HEAD/clips/$CLIP"
+          python3 .github/time.py "$CLIP"
