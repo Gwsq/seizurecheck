@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # variant.sh plain|3.7.2: the code of round eleven with musl's allocator, or with mimalloc 3.7.2 in place of 3.3.2
 set -euo pipefail
+if [ "${2:-}" = zero ]; then python3 -I gate/zero.py; fi
 case $1 in
   plain) sed -i 's/^#\[global_allocator\]$/#[allow(dead_code)]/' crates/seizurecheck-cli/src/allocator.rs; ! grep -q global_allocator crates/seizurecheck-cli/src/allocator.rs ;;
   count) cp gate/allocator.rs crates/seizurecheck-cli/src/allocator.rs; sed -i 's/^unsafe_code = .*/unsafe_code = "allow"/' Cargo.toml ;;
