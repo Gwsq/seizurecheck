@@ -9697,12 +9697,11 @@ mod tests {
                     false,
                     &mut found,
                 );
-                for y in 0..height {
-                    held[0] +=
-                        next_samples_of_line(&found.row_lanes[y].edges, &plane, y * width, 1);
+                for (y, lane) in found.row_lanes.iter().enumerate().take(height) {
+                    held[0] += next_samples_of_line(&lane.edges, &plane, y * width, 1);
                 }
-                for x in 0..width {
-                    held[1] += next_samples_of_line(&found.col_lanes[x].edges, &plane, x, width);
+                for (x, lane) in found.col_lanes.iter().enumerate().take(width) {
+                    held[1] += next_samples_of_line(&lane.edges, &plane, x, width);
                 }
                 for d in 0..diagonals {
                     let start = if d < height {
