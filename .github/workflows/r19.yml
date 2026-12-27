@@ -1,0 +1,88 @@
+# Experiment: two changes of the batched pass against the code before them. Never merged.
+name: Batch trial
+on:
+  push:
+    branches: [tmp/900-r19-ci]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { which: base, ref: 4dd7f5dfa341562fd99d79b8355b7afd17e77377 }
+          - { which: if10, ref: 9c9505d3410a355c257cac9fd0f7f6e97885416b }
+          - { which: fc1, ref: 38a483a8cac13d0915ca896cb7010469f0852838 }
+    name: build ${{ matrix.which }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.ref }}" }
+      - env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: |
+          cargo xtask fetch-ffmpeg
+          cargo build --locked --release --target x86_64-unknown-linux-gnu -p seizurecheck-cli
+          mkdir out; cp target/x86_64-unknown-linux-gnu/release/seizurecheck out/${{ matrix.which }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "program-${{ matrix.which }}", path: out, retention-days: 7 }
+  pair:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        new: [if10, fc1]
+        clip: [tears-of-steel-dark-interior.mov, tears-of-steel-street-pan.mov, big-buck-bunny-fast-cuts-1080p30.mp4]
+    name: pair ${{ matrix.new }} ${{ matrix.clip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: p, pattern: "program-*", merge-multiple: true }
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; chmod +x p/*; sha256sum p/*
+          curl -sSfL --retry 5 -o "${{ matrix.clip }}" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips/${{ matrix.clip }}"
+          python3 .github/pair.py "${{ matrix.clip }}" ${{ matrix.new }}
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [9c9505d3410a355c257cac9fd0f7f6e97885416b, 38a483a8cac13d0915ca896cb7010469f0852838]
+        part: [lint, "analysis::", "--skip analysis::"]
+    name: check ${{ matrix.which }} ${{ matrix.part }}
+    env:
+      SEIZURECHECK_TEST_MEMORY_MB: 1800
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.which }}" }
+      - if: matrix.part == 'lint'
+        run: |
+          cargo fmt --all; git diff | tee fmt.diff; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings; test ! -s fmt.diff
+      - if: matrix.part != 'lint'
+        run: cargo test --locked -p seizurecheck-core --lib -- $PART
+  faults:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [if10, fc1]
+        part: [0, 1, 2]
+    name: faults ${{ matrix.what }} ${{ matrix.part }}
+    env:
+      SEIZURECHECK_TEST_MEMORY_MB: 1800
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: ci }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: code, ref: "${{ matrix.what == 'if10' && '9c9505d3410a355c257cac9fd0f7f6e97885416b' || '38a483a8cac13d0915ca896cb7010469f0852838' }}" }
+      - run: cd code && python3 ../ci/.github/faults.py ${{ matrix.what }} ${{ matrix.part }}
