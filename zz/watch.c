@@ -24,3 +24,12 @@ void *realloc(void *q, size_t n) { void *p = __libc_realloc(q, n); if (!p && n) 
 void *memalign(size_t a, size_t n) { void *p = __libc_memalign(a, n); if (!p) note("memalign", a, n, errno); return p; }
 void *aligned_alloc(size_t a, size_t n) { return memalign(a, n); }
 int posix_memalign(void **q, size_t a, size_t n) { void *p = memalign(a, n); if (!p) return ENOMEM; *q = p; return 0; }
+// Which of the program's own settings of the allocator count: LEAVE_OUT lists parameters to ignore, e.g. "-3,-1".
+#include <stdlib.h>
+#include <dlfcn.h>
+int mallopt(int what, int value) {
+    char want[16]; const char *l = getenv("LEAVE_OUT"); snprintf(want, sizeof want, "%d,", what);
+    int skip = l && strstr(l, want); fprintf(stderr, "SETTING %d %d %s\n", what, value, skip ? "left out" : "used");
+    if (skip) return 1;
+    int (*real)(int, int) = (int (*)(int, int))dlsym(RTLD_NEXT, "mallopt"); return real ? real(what, value) : 0;
+}

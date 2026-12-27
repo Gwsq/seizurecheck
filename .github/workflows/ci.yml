@@ -15,10 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: none1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: none2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: none3, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: none4, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: loud1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: noall1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: nothreshold1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: notrim1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: onecpu1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: musl1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
