@@ -659,6 +659,8 @@ The program:
   which runs start from the count, and keeps nothing for a pixel; narrows ADR 0591 and ADR 0642
 - [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md): the still frames of
   the HTML report are compressed at the fast level of the `png` crate
+- [ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md): threads
+  read and encode the pictures of the HTML report shortly before the writer needs them
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454 and ADR 0671.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates

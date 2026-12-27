@@ -5,6 +5,7 @@
 //! from the input file can't add markup. Why it is built this way is in
 //! `docs/adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md`.
 
+mod ahead;
 mod brief;
 mod format;
 mod map;
@@ -141,6 +142,14 @@ impl StillData {
     #[must_use]
     pub fn from_png_source(png: Arc<dyn PngSource>) -> Self {
         Self(StillDataRepr::Png(png))
+    }
+
+    /// The PNG file the picture is read from, or `None` where its text is in memory already.
+    fn png_source(&self) -> Option<&dyn PngSource> {
+        match &self.0 {
+            StillDataRepr::InlineUri(_) => None,
+            StillDataRepr::Png(png) => Some(&**png),
+        }
     }
 
     /// Materializes this still as a [`ValidatedPngDataUri`] in memory (used for single-image
@@ -469,7 +478,8 @@ impl Report {
     }
 
     /// Like [`Self::html_writer_with_validated_stills`], accepting [`StillData`] values that can
-    /// stream a PNG file directly to the HTML writer without keeping base64 strings in memory.
+    /// stream a PNG file directly to the HTML writer without keeping base64 strings in memory. Up to
+    /// `threads` threads read and encode them, a few pictures ahead of the writer.
     ///
     /// # Errors
     ///
@@ -494,10 +504,11 @@ impl Report {
         >,
         marks: &[Mark],
         map_frame: Option<&MapFrame>,
+        threads: NonZeroUsize,
     ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
         let page = self.page_with_still_data(stills, marks, map_frame)?;
         Ok(Box::new(move |writer: &mut dyn io::Write| {
-            page.write_into(writer)
+            ahead::write(&page, threads, writer)
         }))
     }
 
@@ -1256,7 +1267,7 @@ mod tests {
     };
     use crate::{ReportError, Still, StillImage};
 
-    fn time(num: u64, den: u64) -> Time {
+    pub(super) fn time(num: u64, den: u64) -> Time {
         Time::new(num, NonZeroU64::new(den).expect("non-zero denominator"))
     }
 
@@ -1340,7 +1351,7 @@ mod tests {
         }
     }
 
-    fn sample_report() -> Report {
+    pub(super) fn sample_report() -> Report {
         Report::new(
             "0.2.1",
             InputFile {

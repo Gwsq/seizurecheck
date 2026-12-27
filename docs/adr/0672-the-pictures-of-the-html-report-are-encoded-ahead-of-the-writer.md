@@ -1,0 +1,96 @@
+---
+status: accepted
+date: 2026-12-27
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# The pictures of the HTML report are encoded ahead of the writer
+
+## Context and Problem Statement
+
+The still frames of the HTML report wait in a temporary file until the report is written
+([ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
+One thread then read each picture, turned it into base64 text and wrote it. For a two-hour film with
+all six rule sets the report has 6.0 GB, and that took about 9 s. The thread was busy only half of the
+time: the pictures had left the memory the system keeps for files, so it waited for the disk. How
+does the report get its pictures sooner?
+
+## Decision Drivers
+
+* The report has the same bytes with any number of threads.
+* The pictures stay out of the memory, as ADR 0642 wants it.
+* A report that doesn't fit on the disk can be written again
+  ([ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md)).
+
+## Considered Options
+
+* Helpers read and encode the pictures shortly before the writer needs them
+* A helper only reads the file ahead
+* Several threads write to places in the report worked out before
+* One thread, as it was
+
+## Decision Outcome
+
+Chosen option: "Helpers read and encode the pictures shortly before the writer needs them", because it
+takes both the waiting and the encoding off the thread that writes.
+
+* Up to four threads help, and never more than `--threads` leaves beside the one that writes. With
+  `--threads 1` nothing changes.
+* The helpers take the pictures in the order of the report. At most 16 encoded pictures wait. Then
+  the helpers wait for the writer.
+* The writer never waits for a picture nobody has begun with. It reads and encodes that one itself,
+  so the report is complete even when no helper could be started.
+* When a helper can't read a picture, the writer tries it again and reports the error as before.
+
+### Consequences
+
+* Good, because a report of 2.7 GB whose pictures had to come from the disk was written in 5.3 to 7.9 s
+  instead of 13.2 to 15.1 s, three times each in turn, while other work ran on the computer
+  ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). The whole check of a film
+  was not measured with it.
+* Bad, because up to 16 pictures as text and four as PNG files are in memory while the report is
+  written. That is a few megabytes, long after the most memory was held.
+* Neutral, because the pictures are still read one after the other: the store lends its file to one
+  thread at a time.
+
+### Confirmation
+
+The tests in `crates/seizurecheck-report/src/html/ahead.rs` compare the report with and without
+helpers, let a picture fail, fill the disk several times and write again, and hold the writer back
+while they count the pictures read.
+
+## Pros and Cons of the Options
+
+### Helpers read and encode the pictures shortly before the writer needs them
+
+Each picture of the page has a place for its text, which a helper fills and the writer empties.
+
+* Good, because the order of the report decides what is read next.
+* Bad, because the threads have to agree about each picture.
+
+### A helper only reads the file ahead
+
+A thread reads the temporary file from start to end, so that the system has it in memory.
+
+* Good, because it is a few lines.
+* Bad, because the file is in the order of the film and the report in the order of the rule sets. On
+  a computer with little free memory the system drops pictures again before they are used.
+* Bad, because the encoding stays on the thread that writes.
+
+### Several threads write to places in the report worked out before
+
+The length of every part is known before, so each thread could write its part to its own place.
+
+* Good, because the writing itself would be shared out too.
+* Bad, because the report also goes to writers that have no places, such as a pipe.
+* Bad, because in a small imitation of it with 3 GB of pictures it was no faster than reading ahead: 6.9 and
+  7.4 s against 4.9 and 5.4 s.
+
+### One thread, as it was
+
+The thread that writes also reads and encodes.
+
+* Good, because nothing is added.
+* Bad, because a long film waits for its disk at the very end.
