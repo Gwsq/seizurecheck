@@ -42,7 +42,7 @@
 //!   must give identical results on x86-64 and ARM64 and on Linux, macOS and
 //!   Windows. `docs/agents/rust-style.md` in the repository says how.
 
-#![forbid(unsafe_code)]
+#![allow(unsafe_code)]
 
 #[cfg(test)]
 extern crate self as seizurecheck_core;

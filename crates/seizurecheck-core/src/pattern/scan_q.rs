@@ -2882,6 +2882,86 @@ impl OpenWindows {
     }
 }
 
+#[inline(never)] fn open_stream<const N: usize, const B: usize>(block: &[EdgeQ; N], longest: i16) -> u64 { unsafe {
+    use std::arch::x86_64::*;
+    let z = _mm_setzero_si128(); let one = _mm_set1_epi16(1); let ones = _mm_set1_epi16(-1); let atm = _mm_set1_epi16(AT_MASK_Q as i16);
+    let load = |i: usize| { let p = block.as_ptr().add(i) as *const __m128i;
+        let (a,b,c,d) = (_mm_loadu_si128(p), _mm_loadu_si128(p.add(1)), _mm_loadu_si128(p.add(2)), _mm_loadu_si128(p.add(3)));
+        let (ab, ab2) = (_mm_unpacklo_epi16(a,b), _mm_unpackhi_epi16(a,b)); let (cd, cd2) = (_mm_unpacklo_epi16(c,d), _mm_unpackhi_epi16(c,d));
+        let (l, h) = (_mm_unpacklo_epi16(ab,ab2), _mm_unpackhi_epi16(ab,ab2)); let (l2,h2) = (_mm_unpacklo_epi16(cd,cd2), _mm_unpackhi_epi16(cd,cd2));
+        (_mm_unpacklo_epi64(l,l2), _mm_unpackhi_epi64(l,l2), _mm_unpacklo_epi64(h,h2), _mm_unpackhi_epi64(h,h2)) };
+    macro_rules! ext { ($a:expr,$b:expr,$n:literal) => { _mm_or_si128(_mm_srli_si128::<{2*$n}>($a), _mm_slli_si128::<{16-2*$n}>($b)) } }
+    let sel = |m, a, b| _mm_or_si128(_mm_and_si128(m, a), _mm_andnot_si128(m, b));
+    let lng = _mm_set1_epi16(longest); let c4095 = _mm_set1_epi16(4095);
+    let (mut f0, mut e0, mut c0, mut p0) = load(0);
+    let brackets = |f0,e0,c0,p0,f1,e1,c1,p1| {
+        let f = ext!(f0,f1,1); let own = _mm_and_si128(f, atm);
+        let falling = _mm_xor_si128(_mm_srai_epi16::<15>(f), ones);
+        let before = _mm_xor_si128(e0, falling); let after = _mm_xor_si128(ext!(e0,e1,1), falling);
+        let cur = _mm_xor_si128(ext!(c0,c1,1), falling); let prev = _mm_xor_si128(ext!(p0,p1,1), falling);
+        let half = _mm_srai_epi16::<1>(_mm_xor_si128(before, after));
+        let down = _mm_add_epi16(_mm_and_si128(before, after), half); let up = _mm_sub_epi16(_mm_or_si128(before, after), half);
+        let refined = _mm_srai_epi16::<15>(_mm_slli_epi16::<1>(f));
+        let cur_after = _mm_cmpgt_epi16(cur, up); let cur_before = _mm_andnot_si128(refined, _mm_cmpgt_epi16(down, cur));
+        let prev_before = _mm_cmpgt_epi16(down, prev); let prev_after = _mm_andnot_si128(refined, _mm_cmpgt_epi16(prev, up));
+        let near = _mm_or_si128(_mm_or_si128(cur_before, prev_before), refined);
+        let low = sel(near, _mm_sub_epi16(own, cur_before), _mm_add_epi16(_mm_and_si128(f0, atm), one));
+        let near = _mm_or_si128(cur_after, refined);
+        let high = sel(near, _mm_add_epi16(own, prev_after), _mm_sub_epi16(_mm_and_si128(ext!(f0,f1,2), atm), one));
+        (low, high) };
+    let (f1,e1,c1,p1) = load(8);
+    let (mut l0, mut h0) = brackets(f0,e0,c0,p0,f1,e1,c1,p1); (f0,e0,c0,p0) = (f1,e1,c1,p1);
+    let period = |l0, h0, l1, h1| { let least = _mm_sub_epi16(ext!(l0,l1,2), h0); let most = _mm_min_epi16(_mm_max_epi16(_mm_sub_epi16(ext!(h0,h1,2), l0), z), c4095); (least, most) };
+    let mut bits = 0_u64; let mut first = true; let (mut lp, mut mp) = (z, z);
+    let mut out = |j: usize, lp, mp, ln, mn| {
+        let (kl, km) = (ext!(lp,ln,1), ext!(mp,mn,1));
+        let long = _mm_cmpgt_epi16(_mm_max_epi16(lp, kl), lng); let short = _mm_cmpgt_epi16(_mm_set1_epi16(2), _mm_min_epi16(mp, km));
+        let x5 = |v| _mm_add_epi16(_mm_slli_epi16::<2>(v), v);
+        let bad = |a, b| _mm_and_si128(_mm_cmpgt_epi16(a, _mm_add_epi16(b, one)), _mm_cmpgt_epi16(x5(a), _mm_slli_epi16::<3>(b)));
+        let no = _mm_or_si128(_mm_or_si128(long, short), _mm_or_si128(bad(kl, mp), bad(lp, km)));
+        bits |= u64::from(!(_mm_movemask_epi8(_mm_packs_epi16(no, z)) as u8)) << (8 * j); };
+    for j in 1..B / 8 { let (f1,e1,c1,p1) = load(8 * j + 8); let (l1, h1) = brackets(f0,e0,c0,p0,f1,e1,c1,p1);
+        let (ln, mn) = period(l0,h0,l1,h1); if !first { out(j - 2, lp, mp, ln, mn); } first = false; (lp, mp) = (ln, mn); (l0,h0) = (l1,h1); (f0,e0,c0,p0) = (f1,e1,c1,p1); }
+    let (ln, mn) = period(l0,h0,z,z); out(B/8-2, lp, mp, ln, mn); out(B/8-1, ln, mn, z, z);
+    bits & ((1_u64 << (B - 3)) - 1)
+} }
+/// As `OpenWindows`, sized to what is left of the line.
+struct OpenSized { from: usize, to: usize, bits: u64 }
+impl OpenSized {
+    #[inline]
+    fn next(&mut self, edges: &[EdgeQ], mut w: usize, last: usize, w_len: usize, longest: usize) -> Option<usize> {
+        let Some(longest) = i16::try_from(longest).ok().filter(|&l| l <= 4095 && w_len <= 32) else { return (w <= last).then_some(w); };
+        while w <= last {
+            if !(self.from..self.to).contains(&w) {
+                match last - w + w_len {
+                    0..=13 => self.look::<24, 16>(edges, w, w_len, longest),
+                    14..=29 => self.look::<40, 32>(edges, w, w_len, longest),
+                    30..=45 => self.look::<56, 48>(edges, w, w_len, longest),
+                    _ => self.look::<72, 64>(edges, w, w_len, longest),
+                }
+            }
+            let left = self.bits >> (w - self.from);
+            if left != 0 {
+                let open = w + left.trailing_zeros() as usize;
+                return (open <= last).then_some(open);
+            }
+            w = self.to;
+        }
+        None
+    }
+    #[inline(never)]
+    fn look<const N: usize, const B: usize>(&mut self, edges: &[EdgeQ], w: usize, w_len: usize, longest: i16) {
+        let mut block = [EdgeQ::sentinel_start(); N];
+        let (skipped, first) = (usize::from(w == 3), w.saturating_sub(4));
+        let near = &edges[first..edges.len().min(w + N - 4)];
+        if let Ok(whole) = <&[EdgeQ; N]>::try_from(near) { block = *whole; } else { block[skipped..skipped + near.len()].copy_from_slice(near); }
+        let mut bits = open_stream::<N, B>(&block, longest);
+        let mut held = 1;
+        while held < w_len { let more = held.min(w_len - held); bits &= bits >> more; held += more; }
+        *self = Self { from: w, to: w + B - 2 - w_len, bits };
+    }
+}
+
 /// Exact Boyer-Moore probe + full interior refinement over non-ambiguous `EdgeQ` (ZERO rescan!).
 #[expect(
     clippy::too_many_arguments,
@@ -3205,16 +3285,17 @@ fn probe_runs_q(
     let timed = crate::dbg_count::Timed::new(false, counted, m);
     let variant = crate::dbg_count::VARIANT.get();
     let mut open = OpenWindows::new();
+    let mut sized = OpenSized { from: 0, to: 0, bits: 0 };
     let mut filter = variant == 1 || variant == 2;
     while w + w_len - 1 <= m {
         if filter {
-            let Some(next) = open.next(edges, w, m + 1 - w_len, w_len, longest) else {
+            let Some(next) = (if variant == 1 { open.next(edges, w, m + 1 - w_len, w_len, longest) } else { sized.next(edges, w, m + 1 - w_len, w_len, longest) }) else {
                 break;
             };
+            debug_assert!(true);
             let passed = next - w;
             ok_bits = if passed < 32 { ok_bits >> passed } else { 0 };
             w = next;
-            filter = variant != 2;
         }
         let end_w = w + w_len - 1;
         if let Some(next) = window_failing_q(
@@ -3250,6 +3331,11 @@ fn probe_runs_q(
     }
     drop(timed);
     if let Some((edges, calls)) = before {
+        let (mut a, mut b) = (OpenWindows::new(), OpenSized { from: 0, to: 0, bits: 0 });
+        for w in 3..=(m + 1).saturating_sub(w_len) {
+            crate::dbg_count::add(380, 1);
+            if a.next(&edges, w, m + 1 - w_len, w_len, longest) != b.next(&edges, w, m + 1 - w_len, w_len, longest) { crate::dbg_count::add(381, 1); }
+        }
         dbg_line(edges, view, base, stride, m, longest, w_len, crate::dbg_count::CALLS.get() - calls);
     }
     Some(false)

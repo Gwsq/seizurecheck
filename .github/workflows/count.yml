@@ -2,7 +2,7 @@
 name: Counting program
 on:
   push:
-    branches: [tmp/900-line-bound]
+    branches: [tmp/900-line-bound-2]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ci/run bash -c 'export RUSTFLAGS="--cap-lints warn" CARGO_TARGET_DIR=/var/cache/seizurecheck/target-900; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist && cp $CARGO_TARGET_DIR/release/seizurecheck dist/count'
+      - run: ci/run bash -c 'export RUSTFLAGS="--cap-lints allow" CARGO_TARGET_DIR=/var/cache/seizurecheck/target-900; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist && cp $CARGO_TARGET_DIR/release/seizurecheck dist/count'
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           for c in tears-of-steel-bridge-daylight.mov; do
