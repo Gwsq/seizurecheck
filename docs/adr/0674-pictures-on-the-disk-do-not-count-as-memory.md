@@ -80,5 +80,7 @@ The same limit with 8 GiB in place of 4.
 
 ### The limit as it is
 
+Pictures on the disk count against the memory that is left, at most 4 GiB.
+
 * Good, because the file of the pictures stays below 4 GiB.
 * Bad, because the film above decodes a part a second time.
