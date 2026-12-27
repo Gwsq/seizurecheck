@@ -47,11 +47,13 @@ already: a write that fails is noticed and handled.
 * When the disk fills up during the analysis, the oldest pictures are dropped until the others fit in
   that memory, and only then the others move there. The dropped ones are decoded again after the
   analysis, as before.
-* Once the video is read, pictures that have left a full disk can get a file again when one finds no room
-  in memory. Most of those that filled the disk may be gone, and leaving it freed the room of the others.
+* Once the video is read, pictures that have left a full disk can get a file again: when one finds no room
+  in memory, or when eight or more are read again. Most of those that filled the disk may be gone, and
+  leaving it freed the room of the others.
 * When an HTML report or a picture finds no room and the memory has none for the pictures, they move
   together in the file, over the gaps that dropped ones left, and the write is tried again. A picture that
-  can't be written to its new place stays in memory. A JSON report that finds no room still takes the
+  can't be written to its new place stays in memory, even over the limit. A new picture that still finds no
+  room waits in memory if that has room for it alone. A JSON report that finds no room still takes the
   pictures off the disk altogether.
 * When less memory is left beside the analysis than one decoded picture takes, 12.4 MB at 1080p, no first or
   last frame of a flash failure is kept while the video is read. A frame that waits to be scaled takes memory
@@ -78,6 +80,7 @@ already: a write that fails is noticed and handled.
 * `a_report_gets_the_room_of_dropped_pictures_when_the_memory_has_none`
 * `pictures_that_come_after_the_analysis_use_all_the_room_there_is`
 * `a_picture_that_cannot_be_moved_is_kept`
+* `a_picture_without_room_on_the_disk_waits_in_memory_beside_the_file`
 * `a_file_in_a_memory_file_system_counts_as_memory`
 
 `pictures_without_room_in_memory_are_given_up_only_when_no_place_takes_the_report` in

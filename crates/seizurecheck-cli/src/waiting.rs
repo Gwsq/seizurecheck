@@ -46,7 +46,7 @@ struct State {
     /// The folder of the report, the first one asked to take the file.
     folder: Option<PathBuf>,
     /// Whether a file was asked for. A store that left the disk goes back to it only once the video
-    /// is read, when a picture finds no room in memory.
+    /// is read: when a picture finds no room in memory, or when many are read again.
     asked_for_a_file: bool,
     file: Option<Box<dyn PictureFile>>,
     /// Whether the file takes memory, as in a `tmpfs`.
@@ -58,7 +58,8 @@ struct State {
     places: HashMap<u64, Place>,
     next: u64,
     in_memory: u64,
-    /// The memory the pictures may take, or `None` when their number is limited elsewhere.
+    /// The memory the pictures may take, or `None` when their number is limited elsewhere, as it is
+    /// while the video is read.
     may_take: Option<u64>,
     gave_up: bool,
 }
@@ -139,7 +140,8 @@ impl WaitingPictures {
         if !kept {
             // Gaps side by side can have the room that none of them has alone.
             state.close_the_gaps();
-            kept = state.write(id, png);
+            // The memory can have room for this one, though not for all those on the disk.
+            kept = state.write(id, png) || state.remember(id, png);
         }
         if !kept {
             state.give_up();
@@ -607,12 +609,25 @@ pub(super) mod tests {
 
         // The same while the pictures are still coming.
         let (pictures, room) = on_a_disk(35, true);
-        pictures.may_take(Some(29));
+        pictures.may_take(Some(9));
         let _kept = keep(&pictures, 0..3);
         assert!(!pictures.gave_up());
         assert!(pictures.keep(&png(3), || ()).is_none());
         assert!(pictures.gave_up());
         assert_eq!(room.load(Ordering::SeqCst), 35);
+    }
+
+    #[test]
+    fn a_picture_without_room_on_the_disk_waits_in_memory_beside_the_file() {
+        let (pictures, _) = on_a_disk(35, true);
+        pictures.may_take(Some(10));
+
+        let kept = keep(&pictures, 0..4);
+
+        assert!(pictures.has_a_file() && !pictures.gave_up());
+        assert_eq!(pictures.in_memory(), 10);
+        assert_unchanged(&kept);
+        assert!(pictures.keep(&png(4), || ()).is_none(), "no room is left");
     }
 
     /// Memory for three pictures, three on the disk and one more. One dropped in time lets the others move.
