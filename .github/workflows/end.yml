@@ -8,7 +8,7 @@ permissions:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  SIDE: 7b9a585d0d946eb7b9cee30f7835fcdac7e3815c
+  SIDE: ccfda99e617b6d289101df65160b5b94a6afef9f
   E4: 7e37c9f136f58da73c54e58223305873caa055c9
 jobs:
   part:
