@@ -2,6 +2,7 @@
 # keeps FFmpeg out of the analysis. See
 # docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md
 [workspace]
+exclude = ["gate"]
 resolver = "3"
 members = [
     "crates/seizurecheck-core",

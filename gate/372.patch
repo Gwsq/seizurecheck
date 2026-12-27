@@ -1,0 +1,139 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 87ef9d779c02fd334b089de4c35ec5b0bba24258..c3d56fc2d685c83b0c37821e6fee3a0a036acb73 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -340,12 +340,6 @@ dependencies = [
+  "memchr",
+ ]
+ 
+-[[package]]
+-name = "cty"
+-version = "0.2.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
+-
+ [[package]]
+ name = "deranged"
+ version = "0.5.9"
+@@ -609,16 +603,6 @@ version = "0.2.16"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+ 
+-[[package]]
+-name = "libmimalloc-sys"
+-version = "0.1.49"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+-dependencies = [
+- "cc",
+- "cty",
+-]
+-
+ [[package]]
+ name = "linux-raw-sys"
+ version = "0.12.1"
+@@ -633,11 +617,18 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+ 
+ [[package]]
+ name = "mimalloc"
+-version = "0.1.52"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
++version = "3.7.2"
+ dependencies = [
+- "libmimalloc-sys",
++ "mimalloc-sys",
++ "rustversion",
++]
++
++[[package]]
++name = "mimalloc-sys"
++version = "3.7.2"
++dependencies = [
++ "cc",
++ "rustversion",
+ ]
+ 
+ [[package]]
+@@ -939,7 +930,6 @@ dependencies = [
+  "anstyle",
+  "base64",
+  "clap",
+- "libmimalloc-sys",
+  "mimalloc",
+  "png",
+  "rustix",
+diff --git a/crates/seizurecheck-cli/Cargo.toml b/crates/seizurecheck-cli/Cargo.toml
+index cadd12f0bec56e20ce79e2571eeb9ca3768b0b5d..210777dc387bb17fe4afc0e6fd9a09295a372fd8 100644
+--- a/crates/seizurecheck-cli/Cargo.toml
++++ b/crates/seizurecheck-cli/Cargo.toml
+@@ -50,8 +50,7 @@ terminal_size = { version = "=0.4.4", default-features = false }
+ # The allocator of the Linux programs of a release, which are built for musl. Huge pages are off:
+ # they cost more time than they save here. See docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md
+ [target.'cfg(target_env = "musl")'.dependencies]
+-libmimalloc-sys = { version = "=0.1.49", default-features = false, features = ["extended", "no_thp"] }
+-mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
++mimalloc = { path = "../../gate/mimalloc-3.7.2/contrib/rust", default-features = false, features = ["no_thp"] }
+ [target.'cfg(target_os = "linux")'.dependencies]
+ # Tells whether the pictures that wait for the report lie in a file system in memory. tempfile uses
+ # this crate too. See docs/adr/0674-pictures-on-the-disk-do-not-count-as-memory.md
+diff --git a/crates/seizurecheck-cli/src/allocator.rs b/crates/seizurecheck-cli/src/allocator.rs
+index 8444f6c6a535f88a2d1d7778897bd448f66e6661..76e847e970beef7844f1dd0f26382fc2ade4e427 100644
+--- a/crates/seizurecheck-cli/src/allocator.rs
++++ b/crates/seizurecheck-cli/src/allocator.rs
+@@ -3,26 +3,20 @@
+ //! Only the program picks it: a program that uses the library keeps its own. Why this one and its
+ //! settings: `docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md`.
+ 
+-use libmimalloc_sys::{mi_option_set, mi_option_t};
+ use mimalloc::MiMalloc;
+ 
+ #[global_allocator]
+ static ALLOCATOR: MiMalloc = MiMalloc;
+ 
+-/// `mi_option_purge_delay` of `mimalloc.h`, which the crate has no name for.
+-const PURGE_DELAY: mi_option_t = 15;
+-
+-/// How long freed memory stays with the program before the system gets it back. A longer delay
+-/// raises the peak memory, a shorter one costs page faults.
+-const PURGE_DELAY_MILLISECONDS: std::ffi::c_long = 100;
++/// How long freed memory stays with the program before the system gets it back: 100 ms, because
++/// mimalloc waits four times this long (its option `arena_purge_mult`). A longer delay raises the peak
++/// memory, a shorter one costs page faults.
++const PURGE_DELAY_MILLISECONDS: std::ffi::c_long = 25;
+ 
+ /// Sets how long the allocator keeps freed memory. Call it before the first analysis.
+ pub fn configure() {
+-    #[expect(
+-        unsafe_code,
+-        reason = "mi_option_set stores a number for a known option and takes no pointer"
+-    )]
+-    unsafe {
+-        mi_option_set(PURGE_DELAY, PURGE_DELAY_MILLISECONDS);
+-    }
++    mimalloc::option_set(
++        mimalloc::sys::mi_option_purge_delay,
++        PURGE_DELAY_MILLISECONDS,
++    );
+ }
+diff --git a/crates/seizurecheck-cli/src/memory.rs b/crates/seizurecheck-cli/src/memory.rs
+index 8de02a0be6bddf03a08899f80373658649a1195d..eb9ada66f452e0b94700ae2c5fb48f8a49e1288b 100644
+--- a/crates/seizurecheck-cli/src/memory.rs
++++ b/crates/seizurecheck-cli/src/memory.rs
+@@ -66,15 +66,7 @@ pub fn reclaim_heap() {
+     // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
+     // In a program that uses the library with another allocator this finds nothing to give back.
+     #[cfg(target_env = "musl")]
+-    {
+-        #[expect(
+-            unsafe_code,
+-            reason = "mi_collect takes no pointer, may run on any thread, and only frees unused memory"
+-        )]
+-        unsafe {
+-            libmimalloc_sys::mi_collect(true);
+-        }
+-    }
++    mimalloc::collect(true);
+     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+     {
+         #[expect(

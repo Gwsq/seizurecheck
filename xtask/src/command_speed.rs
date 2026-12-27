@@ -197,7 +197,22 @@ pub fn compare_against_ref(
 ) -> Result<Comparison, String> {
     benchmark::beside_a_checkout_of(repository, base_ref, |base, base_target| {
         let base = built(base, Some(base_target))?;
-        compare(&base, &built(repository, None)?, clip)
+        let head = built(repository, None)?;
+        let kept = repository.join("dist");
+        let keep = |from: &Path, to: &str| {
+            fs::copy(from, kept.join(to)).map_err(|error| format!("cannot keep it: {error}"))
+        };
+        keep(&base, "prof-base")?;
+        keep(&head, "prof-mimalloc")?;
+        let plain = benchmark::beside_a_checkout_of(repository, "4dd7f5dfa", |plain, target| {
+            let plain = built(plain, Some(target))?;
+            keep(&plain, "prof-round19")?;
+            eprintln!("TABLE round nineteen as it is");
+            compare(&base, &plain, clip)
+        })?;
+        eprintln!("{}", plain.table);
+        eprintln!("TABLE round nineteen with mimalloc 3.7.2, 4G");
+        compare(&base, &head, clip)
     })
 }
 
@@ -249,6 +264,7 @@ pub fn compare(base: &Path, head: &Path, clip: &Path) -> Result<Comparison, Stri
         };
         let mut command = Command::new(program);
         command
+            .env("MIMALLOC_ARENA_PURGE_IMMEDIATE_SIZE", "4G")
             .args(options(help, rule_sets))
             .arg("--json")
             .arg(reports.path().join("report.json"))
