@@ -1,0 +1,18 @@
+# Experiment: a planted fault in the origin of the field order. Never merged.
+name: Planted fault in the origin of the field order
+on:
+  push:
+    branches: [exp/picture-header]
+permissions:
+  contents: read
+jobs:
+  fault:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 906b3579937f6cb1afcefb5fd9bc79af44e1930d }
+      - run: ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-decode --lib every_codec_of'
+      - run: sed -i 's/"hq_hqa" | "hqx" =>/"hq_hqa" =>/' crates/seizurecheck-decode/src/presentation.rs && ! git diff --quiet
+      - run: if ci/run cargo test --locked -p seizurecheck-decode --lib every_codec_of >log 2>&1; then exit 1; fi; tail -25 log; grep -q 'panicked at .*presentation.rs' log
