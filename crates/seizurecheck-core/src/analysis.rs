@@ -6334,7 +6334,7 @@ mod tests {
 
     /// Two seconds of pictures that change at random points: patches of stripes and squares of any
     /// direction, width and strength on a grey ground, some with single pixels of noise. Together
-    /// they cover a tenth to half of the picture, so many lie close to the limits of area.
+    /// they cover a tenth to four fifths of the picture, so some lie close to the limits of area.
     fn random_patches(seed: u32) -> Vec<Frame> {
         let (width, height) = (128_usize, 96_usize);
         let mut state = seed.wrapping_mul(0x9E37_79B9) | 1;
