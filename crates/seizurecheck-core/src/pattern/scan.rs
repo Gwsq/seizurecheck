@@ -2884,10 +2884,42 @@ pub(super) fn pre_scan_rm_q_pair(
     true
 }
 
-#[inline]
-fn close_checkerboard_period(a: u16, b: u16) -> bool {
-    let (a, b) = (u32::from(a), u32::from(b));
-    a.abs_diff(b) <= CHAIN_PERIOD_UNITS.max(a.max(b) >> 2)
+/// Hands the markers of a tile to `visit`, up to 16 pixels of a row at a time and in the order of
+/// [`DIRECTIONS`]. Behind the end of a narrower part stand zeros, which are no markers.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "the loops over the 16 pixels only become vectors inside their caller"
+)]
+fn each_sixteen_markers(
+    output: &[Vec<u16>; 4],
+    width: usize,
+    height: usize,
+    side: usize,
+    tile_cols: usize,
+    tile_idx: usize,
+    mut visit: impl FnMut([&[u16; 16]; 4]),
+) {
+    let (r0, c0) = (tile_idx / tile_cols * side, tile_idx % tile_cols * side);
+    let (r1, c1) = ((r0 + side).min(height), (c0 + side).min(width));
+    let mut narrow = [[0_u16; 16]; 4];
+    for r in r0..r1 {
+        for c in (c0..c1).step_by(16) {
+            let part = r * width + c..r * width + c1.min(c + 16);
+            if part.len() == 16 {
+                visit(
+                    output
+                        .each_ref()
+                        .map(|plane| plane[part.clone()].try_into().expect("16 pixels")),
+                );
+            } else {
+                for (lanes, plane) in narrow.iter_mut().zip(output) {
+                    lanes[..part.len()].copy_from_slice(&plane[part.clone()]);
+                }
+                visit(narrow.each_ref());
+            }
+        }
+    }
 }
 
 /// Returns `true` iff `tile_idx` has `fine > 0` (when `require_fine`) and
@@ -2895,7 +2927,9 @@ fn close_checkerboard_period(a: u16, b: u16) -> bool {
 /// `two_directional(tile)` in `frame_map`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "tile geometry, compact planes and fine period threshold"
+    clippy::needless_bitwise_bool,
+    reason = "tile geometry, compact planes and fine period threshold; a lazy `&&` would keep the \
+              loop from running in vectors"
 )]
 fn tile_needs_diag_weak(
     output: &[Vec<u16>; 4],
@@ -2907,52 +2941,58 @@ fn tile_needs_diag_weak(
     min_fine_period: u16,
     require_fine: bool,
 ) -> bool {
-    let tr = tile_idx / tile_cols;
-    let tc = tile_idx % tile_cols;
-    let r0 = tr * side;
-    let r1 = (r0 + side).min(height);
-    let c0 = tc * side;
-    let c1 = (c0 + side).min(width);
-    let rows = &output[0];
-    let cols = &output[1];
-    let dr = &output[2];
-    let dl = &output[3];
-    let mut strong = 0_u32;
-    let mut rc = 0_u32;
-    let mut any_fine = !require_fine;
-    for r in r0..r1 {
-        let base = r * width;
-        for c in c0..c1 {
-            let p = base + c;
-            let rv = rows[p];
-            let cv = cols[p];
-            let drv = dr[p];
-            let dlv = dl[p];
-            if (rv | cv | drv | dlv) >= 32768 {
-                strong += 1;
-                if !any_fine {
-                    let mut best = u16::MAX;
-                    for v in [rv, cv, drv, dlv] {
-                        if v >= 32768 {
-                            best = best.min(v & 0x3fff);
-                        }
-                    }
-                    if best >= min_fine_period {
-                        any_fine = true;
-                    }
-                }
-                if rv != 0 && cv != 0 && close_checkerboard_period(rv & 0x3fff, cv & 0x3fff) {
-                    rc += 1;
-                }
+    let (mut strong, mut rc) = (0_u32, 0_u32);
+    each_sixteen_markers(
+        output,
+        width,
+        height,
+        side,
+        tile_cols,
+        tile_idx,
+        |[rows, cols, dr, dl]| {
+            let (mut strong_here, mut rc_here) = (0_u8, 0_u8);
+            for i in 0..16 {
+                let is_strong = (rows[i] | cols[i] | dr[i] | dl[i]) >= 32768;
+                // Periods have 14 bits, so they fit the signed lanes that have a minimum in SSE2.
+                let (a, b) = (
+                    (rows[i] & 0x3fff).cast_signed(),
+                    (cols[i] & 0x3fff).cast_signed(),
+                );
+                let (short, long) = (a.min(b), a.max(b));
+                let close = long - short <= (long >> 2).max(CHECKERBOARD_LEAST_TOLERANCE);
+                strong_here += u8::from(is_strong);
+                rc_here += u8::from(is_strong & (rows[i] != 0) & (cols[i] != 0) & close);
             }
-        }
-    }
-    any_fine && strong > 0 && 2 * rc >= strong
+            strong += u32::from(strong_here);
+            rc += u32::from(rc_here);
+        },
+    );
+    strong > 0
+        && 2 * rc >= strong
+        && (!require_fine
+            || count_tile_fine_pixels(
+                output,
+                width,
+                height,
+                side,
+                tile_cols,
+                tile_idx,
+                min_fine_period,
+            ) > 0)
 }
+
+/// How far two periods of a checkerboard may differ however short they are, in 1/16 pixel.
+const CHECKERBOARD_LEAST_TOLERANCE: i16 = {
+    assert!(CHAIN_PERIOD_UNITS == 16);
+    16
+};
 
 /// Counts exact strong fine pixels (`v >= 32768` with minimum strong period `>= min_fine_period`)
 /// in `tile_idx` using only strong runs written by Phase 1 (`StrongOnly`).
-#[inline]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "a lazy `&&` would keep the loop from running in vectors"
+)]
 fn count_tile_fine_pixels(
     output: &[Vec<u16>; 4],
     width: usize,
@@ -2962,46 +3002,34 @@ fn count_tile_fine_pixels(
     tile_idx: usize,
     min_fine_period: u16,
 ) -> u64 {
-    let tr = tile_idx / tile_cols;
-    let tc = tile_idx % tile_cols;
-    let r0 = tr * side;
-    let r1 = (r0 + side).min(height);
-    let c0 = tc * side;
-    let c1 = (c0 + side).min(width);
-    let rows = &output[0];
-    let cols = &output[1];
-    let dr = &output[2];
-    let dl = &output[3];
-    let mut fine = 0_u64;
-    for r in r0..r1 {
-        let base = r * width;
-        let mut any = 0_u16;
-        for c in c0..c1 {
-            let p = base + c;
-            any |= rows[p] | cols[p] | dr[p] | dl[p];
-        }
-        if any < 32768 {
-            continue;
-        }
-        for c in c0..c1 {
-            let p = base + c;
-            let rv = rows[p];
-            let cv = cols[p];
-            let drv = dr[p];
-            let dlv = dl[p];
-            if (rv | cv | drv | dlv) >= 32768 {
-                let mut best = u16::MAX;
-                for v in [rv, cv, drv, dlv] {
-                    if v >= 32768 {
-                        best = best.min(v & 0x3fff);
-                    }
-                }
-                if best >= min_fine_period {
-                    fine += 1;
-                }
-            }
-        }
+    /// A period has 14 bits, so this stands for a pixel without a strong chain.
+    const NONE: i16 = 1 << 14;
+    /// The period of a strong marker, at least `NONE` for a weak one or none.
+    #[inline]
+    fn strong_period(marker: u16) -> i16 {
+        ((marker & 0x3fff) | ((!marker & 0x8000) >> 1)).cast_signed()
     }
+    let least = min_fine_period.min(NONE.cast_unsigned()).cast_signed();
+    let mut fine = 0_u64;
+    each_sixteen_markers(
+        output,
+        width,
+        height,
+        side,
+        tile_cols,
+        tile_idx,
+        |[rows, cols, dr, dl]| {
+            let mut fine_here = 0_u8;
+            for i in 0..16 {
+                let shortest = strong_period(rows[i])
+                    .min(strong_period(cols[i]))
+                    .min(strong_period(dr[i]))
+                    .min(strong_period(dl[i]));
+                fine_here += u8::from((shortest >= least) & (shortest < NONE));
+            }
+            fine += u64::from(fine_here);
+        },
+    );
     fine
 }
 
@@ -18470,6 +18498,87 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_tests_of_a_tile_count_each_of_its_pixels() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut draw = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut answers = [0; 2];
+        for side in [1, 5, 16, 17, 32, 40] {
+            for _ in 0..150 {
+                let width = 1 + usize::try_from(draw(90)).unwrap();
+                let height = 1 + usize::try_from(draw(50)).unwrap();
+                let (kind, near) = (draw(4), draw(16384));
+                let output: [Vec<u16>; 4] = std::array::from_fn(|_| {
+                    (0..width * height)
+                        .map(|_| {
+                            let period = if draw(2) == 0 {
+                                (near + draw(40)).min(16383)
+                            } else {
+                                draw(16384)
+                            };
+                            let marker = period | draw(4) << 14;
+                            u16::try_from(if draw(4) < kind { 0 } else { marker }).unwrap()
+                        })
+                        .collect()
+                });
+                let least = [0, 1, near, 16383, 16384, 65535][usize::try_from(draw(6)).unwrap()];
+                let least = u16::try_from(least).unwrap();
+                let tile_cols = width.div_ceil(side);
+                for tile in 0..tile_cols * height.div_ceil(side) {
+                    let (mut strong, mut both, mut fine) = (0, 0, 0);
+                    for y in (0..height).filter(|y| y / side == tile / tile_cols) {
+                        for x in (0..width).filter(|x| x / side == tile % tile_cols) {
+                            let markers = output.each_ref().map(|plane| plane[y * width + x]);
+                            let Some(shortest) = markers
+                                .into_iter()
+                                .filter(|marker| marker >> 15 == 1)
+                                .map(|marker| marker & 0x3fff)
+                                .min()
+                            else {
+                                continue;
+                            };
+                            strong += 1;
+                            fine += u64::from(shortest >= least);
+                            let [a, b, ..] = markers.map(|marker| u32::from(marker & 0x3fff));
+                            let close = a.abs_diff(b) <= (a.max(b) / 4).max(16);
+                            both += u32::from(markers[0] != 0 && markers[1] != 0 && close);
+                        }
+                    }
+                    assert_eq!(
+                        super::count_tile_fine_pixels(
+                            &output, width, height, side, tile_cols, tile, least
+                        ),
+                        fine
+                    );
+                    for require_fine in [false, true] {
+                        let expected =
+                            strong > 0 && 2 * both >= strong && (!require_fine || fine > 0);
+                        assert_eq!(
+                            super::tile_needs_diag_weak(
+                                &output,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tile,
+                                least,
+                                require_fine
+                            ),
+                            expected
+                        );
+                        answers[usize::from(expected)] += 1;
+                    }
+                }
+            }
+        }
+        assert!(answers.iter().all(|&count| count > 1000), "{answers:?}");
     }
 
     #[test]
