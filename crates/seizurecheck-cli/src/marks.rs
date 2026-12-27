@@ -2,18 +2,25 @@
 //! limit in white.
 //!
 //! The analysis keeps no picture of the pixels it counts. For the first failures of each rule set
-//! the frames before the failure are decoded and counted once more, after the analysis has ended,
-//! and only when an HTML report is written. Why:
-//! `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md`.
+//! the frames before the failure are decoded and counted once more, beside the replay or else after
+//! the analysis, and only when an HTML report is written. Why:
+//! `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md` and
+//! `docs/adr/0675-the-marked-pixels-are-counted-beside-the-replay.md`.
 
+use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
 
 use seizurecheck_core::analysis::{
-    Analysis, Bounds, Failure, FrameArea, Limit, MarkedPixels, Marker, SecondCount, ToMark,
+    Analysis, Bounds, Failure, FlashFailures, FrameArea, Limit, MarkedPixels, Marker, SecondCount,
+    ToMark,
 };
-use seizurecheck_core::frame::{Frame, Timestamp};
+use seizurecheck_core::frame::{Frame, FrameFormat, Timestamp};
 use seizurecheck_core::time_range::Seconds;
+use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{Options, Presentation, PresentedVideo};
 use seizurecheck_report::{Mark, MarkedPicture, NotMarked, TwoAreas};
 
@@ -29,12 +36,16 @@ const MARKED_FAILURES: NonZeroU32 = NonZeroU32::new(3).expect("three is above 0"
 const READ_FROM_THE_START: u64 = 1_000;
 
 /// The file as the analysis read it.
+#[derive(Clone, Copy)]
 pub(super) struct Source<'a> {
     pub(super) path: &'a Path,
     pub(super) options: &'a Options,
     /// The timestamp of the first frame.
     pub(super) first: Timestamp,
     pub(super) threads: NonZeroUsize,
+    /// How the analysis read the frames.
+    pub(super) format: FrameFormat,
+    pub(super) viewing_condition: ViewingCondition,
 }
 
 /// A failure to mark, with where its mark goes.
@@ -50,7 +61,18 @@ struct Wanted {
 struct Stretch {
     from: Timestamp,
     to: Timestamp,
-    wanted: Vec<Wanted>,
+    /// The failures, each with its place in the list of all.
+    wanted: Vec<(usize, ToMark)>,
+}
+
+/// What a second count gave for one failure.
+enum Counted {
+    /// The pixels over the limit and the picture of its first frame.
+    Pixels(MarkedPixels, Scaled),
+    /// The count is too far from the analysis, and would be another time. The flash area it found.
+    Differs(Option<FrameArea>),
+    /// The frames were not all counted, because of an error or because the count was stopped.
+    Incomplete,
 }
 
 /// What the report shows of the pixels over the limit, before any frame is counted once more.
@@ -117,25 +139,160 @@ impl Plan {
         !self.wanted.is_empty()
     }
 
-    /// Counts the frames before the failures to mark once more, one stretch after the other, and
-    /// gives the mark of every failure.
-    pub(super) fn carry_out(
-        self,
-        source: &Source<'_>,
-        analysis: &Analysis,
-        progress: &dyn Progress,
-    ) -> Vec<Mark> {
-        let mut marks = self.marks;
+    /// Draws the marks from a count that was begun before the analysis ended, when it is of the
+    /// failures to mark here. Then no frame is left to count.
+    pub(super) fn use_the_count(&mut self, ahead: CountAhead, format: FrameFormat) {
+        if let Some(counted) = ahead.finish(&self.failures()) {
+            self.draw(counted, format);
+        }
+    }
+
+    /// Counts the frames before the failures to mark once more, unless that is done, and gives the
+    /// mark of every failure.
+    pub(super) fn carry_out(mut self, source: &Source<'_>, progress: &dyn Progress) -> Vec<Mark> {
         if !self.wanted.is_empty() {
             progress.pass("counting the marked pixels", None, 95);
+            let counted = count(source, &self.failures(), &|| progress.frame());
+            self.draw(counted, source.format);
         }
-        for stretch in stretches(self.wanted, source.first) {
-            for (mark, picture) in count_again(source, analysis, &stretch, progress) {
-                marks[mark].picture = picture;
+        self.marks
+    }
+
+    fn failures(&self) -> Vec<ToMark> {
+        self.wanted.iter().map(|wanted| wanted.failure).collect()
+    }
+
+    /// Gives each failure to mark its picture in frames of `format`, from the pixels `counted`, or
+    /// says how far apart the counts are.
+    fn draw(&mut self, counted: Vec<Counted>, format: FrameFormat) {
+        let mut png_scratch = Vec::new();
+        for (wanted, found) in self.wanted.drain(..).zip(counted) {
+            let failure = &wanted.failure.failure;
+            let check = failure.at_start;
+            let areas = |found: FrameArea| TwoAreas {
+                check: check.area_pixels,
+                second_count: found.area_pixels,
+                in_window: failure.window.is_some(),
+            };
+            let mark = &mut self.marks[wanted.mark].picture;
+            match found {
+                Counted::Pixels(pixels, picture) => {
+                    let area = pixels.area();
+                    let areas = (area != check).then(|| areas(area));
+                    let picture = draw(
+                        format,
+                        wanted.outline,
+                        &pixels,
+                        areas,
+                        &picture,
+                        &mut png_scratch,
+                    );
+                    if let Some(picture) = picture {
+                        *mark = Ok(picture);
+                    }
+                }
+                Counted::Differs(area) => {
+                    *mark = Err(NotMarked::NotCountedAgain(area.map(areas)));
+                }
+                Counted::Incomplete => {}
             }
         }
-        marks
     }
+}
+
+/// A count of the marked pixels that runs beside the replay. Few videos gain or lose a failure for
+/// flashes after the first pass, so the ones to mark are mostly known by then. Dropping it stops
+/// the count. Why: `docs/adr/0675-the-marked-pixels-are-counted-beside-the-replay.md`.
+pub(super) struct CountAhead {
+    failures: Vec<ToMark>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<Vec<Counted>>>,
+}
+
+impl CountAhead {
+    /// Starts to count the pixels of the failures to mark among `found`, or gives `None` when there
+    /// is nothing to mark or no thread for it.
+    pub(super) fn start(source: &Source<'_>, found: &[FlashFailures]) -> Option<Self> {
+        let failures: Vec<ToMark> = found.iter().flat_map(first_to_mark).collect();
+        if failures.is_empty() {
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let (path, options) = (source.path.to_owned(), source.options.clone());
+        let (source, wanted) = (*source, failures.clone());
+        let Source {
+            first,
+            threads,
+            format,
+            viewing_condition,
+            ..
+        } = source;
+        let stopped = Arc::clone(&stop);
+        let thread = thread::Builder::new()
+            .name("marks".to_owned())
+            .spawn(move || {
+                let source = Source {
+                    path: &path,
+                    options: &options,
+                    first,
+                    threads,
+                    format,
+                    viewing_condition,
+                };
+                count_until(&source, &wanted, &|| stopped.load(Ordering::Relaxed))
+            })
+            .ok()?;
+        Some(Self {
+            failures,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// Waits for the count and gives what it found. `None` when it is not of `failures` in this
+    /// order or an error ended it, which a count at the end may not meet.
+    fn finish(mut self, failures: &[ToMark]) -> Option<Vec<Counted>> {
+        let same = self.failures.len() == failures.len()
+            && self
+                .failures
+                .iter()
+                .zip(failures)
+                .all(|(counted, wanted)| counted.counts_as(wanted));
+        if !same {
+            return None;
+        }
+        let counted = self.thread.take()?.join().ok()?;
+        let whole = !counted
+            .iter()
+            .any(|counted| matches!(counted, Counted::Incomplete));
+        whole.then_some(counted)
+    }
+}
+
+impl Drop for CountAhead {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // A count that failed costs nothing: the marks are counted again.
+            drop(thread.join());
+        }
+    }
+}
+
+/// The failures of `found` that get a marked picture.
+fn first_to_mark(found: &FlashFailures) -> impl Iterator<Item = ToMark> {
+    let (rule_set, numbers) = (found.rule_set, found.numbers);
+    let most = usize::try_from(MARKED_FAILURES.get()).expect("a small number");
+    found
+        .failures
+        .iter()
+        .filter(|failure| why_uncountable(failure).is_none())
+        .take(most)
+        .map(move |&failure| ToMark {
+            rule_set,
+            numbers,
+            failure,
+        })
 }
 
 /// The marks of the failures found in the fields, which follow those found in the frames in each
@@ -169,14 +326,15 @@ fn why_uncountable(failure: &Failure) -> Option<NotMarked> {
     }
 }
 
-/// The frames to count for each of `wanted`, with those that overlap in one stretch. No stretch
+/// The frames to count for each of `failures`, with those that overlap in one stretch. No stretch
 /// starts before `first`, the first frame of the file.
-fn stretches(mut wanted: Vec<Wanted>, first: Timestamp) -> Vec<Stretch> {
-    wanted.sort_by_key(|wanted| wanted.failure.failure.start.frame);
+fn stretches(failures: &[ToMark], first: Timestamp) -> Vec<Stretch> {
+    let mut wanted: Vec<(usize, ToMark)> = failures.iter().copied().enumerate().collect();
+    wanted.sort_by_key(|(_, wanted)| wanted.failure.start.frame);
     let mut stretches: Vec<Stretch> = Vec::new();
     for wanted in wanted {
-        let margins = wanted.failure.margins();
-        let start = wanted.failure.failure.start.timestamp;
+        let margins = wanted.1.margins();
+        let start = wanted.1.failure.start.timestamp;
         let ticks = |seconds| ticks_at_least(seconds, start);
         let from = Timestamp {
             pts: start
@@ -213,92 +371,109 @@ pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
     i64::try_from(ticks.div_ceil(per_second)).unwrap_or(i64::MAX)
 }
 
-/// Counts the frames of `stretch` once more and gives the picture of each failure whose count came
-/// out close to that of the analysis, or how far apart they are, with the place of its mark.
-/// Whatever goes wrong here costs a picture and no verdict, so an error gives fewer pictures.
+/// Counts the frames before `failures` once more, one stretch after the other. `counted` hears of
+/// every frame.
+fn count(source: &Source<'_>, failures: &[ToMark], counted: &dyn Fn()) -> Vec<Counted> {
+    count_until(source, failures, &|| {
+        counted();
+        false
+    })
+}
+
+/// As [`count`], and asks `stop` after every frame whether to give up.
+fn count_until(source: &Source<'_>, failures: &[ToMark], stop: &dyn Fn() -> bool) -> Vec<Counted> {
+    let mut found: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
+    for stretch in stretches(failures, source.first) {
+        let Some(counted) = count_again(source, &stretch, stop) else {
+            break;
+        };
+        for (&(place, _), counted) in stretch.wanted.iter().zip(counted) {
+            found[place] = counted;
+        }
+    }
+    found
+}
+
+/// Counts the frames of `stretch` once more and gives what that found for each of its failures, in
+/// their order, or nothing when they can't be read. Whatever goes wrong here costs a picture and no
+/// verdict. `None` when `stop` said to give up.
 fn count_again(
     source: &Source<'_>,
-    analysis: &Analysis,
     stretch: &Stretch,
-    progress: &dyn Progress,
-) -> Vec<(usize, Result<MarkedPicture, NotMarked>)> {
+    stop: &dyn Fn() -> bool,
+) -> Option<Vec<Counted>> {
     let Ok(mut marker) = Marker::new(
-        analysis.viewing_condition,
-        analysis.format,
+        source.viewing_condition,
+        source.format,
         source.threads,
-        stretch.wanted.iter().map(|wanted| wanted.failure).collect(),
+        stretch.wanted.iter().map(|&(_, wanted)| wanted).collect(),
     ) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    let Some(frames) = frames_from(source, stretch) else {
-        return Vec::new();
+    let failed = Cell::new(false);
+    let Some(frames) = frames_from(source, stretch, &failed) else {
+        return Some(Vec::new());
     };
     let mut pictures: Vec<Option<Scaled>> = stretch.wanted.iter().map(|_| None).collect();
     for frame in frames.take_while(|frame| frame.timestamp().pts <= stretch.to.pts) {
         if marker.push(&frame).is_err() {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        progress.frame();
-        for (picture, wanted) in pictures.iter_mut().zip(&stretch.wanted) {
-            if wanted.failure.failure.start.timestamp == frame.timestamp() {
+        if stop() {
+            return None;
+        }
+        for (picture, (_, wanted)) in pictures.iter_mut().zip(&stretch.wanted) {
+            if wanted.failure.start.timestamp == frame.timestamp() {
                 *picture = Some(scaled(&frame));
             }
         }
     }
-    let frame_pixels = u64::from(analysis.format.width) * u64::from(analysis.format.height);
-    let mut png_scratch = Vec::new();
-    stretch
-        .wanted
-        .iter()
-        .zip(marker.finish())
+    let counted = marker
+        .finish()
+        .into_iter()
         .zip(pictures)
-        .filter_map(|((wanted, second_count), picture)| {
-            let failure = &wanted.failure.failure;
-            let check = failure.at_start;
-            let areas = |found: FrameArea| TwoAreas {
-                check: check.area_pixels,
-                second_count: found.area_pixels,
-                in_window: failure.window.is_some(),
-            };
-            let pixels = match second_count {
-                SecondCount::Marked(pixels) => pixels,
-                SecondCount::TooFar(area) => {
-                    let reason = NotMarked::NotCountedAgain(Some(areas(area)));
-                    return Some((wanted.mark, Err(reason)));
-                }
-                SecondCount::Missing => return None,
-            };
-            let area = pixels.area();
-            let picture = picture?;
-            let (width, height) = (picture.image.width, picture.image.height);
-            let shown = Scaled {
-                image: picture
-                    .image
-                    .with_marked_pixels(&scaled_marks(&pixels, analysis, &picture)),
-                factor: picture.factor,
-            };
-            Some((
-                wanted.mark,
-                Ok(MarkedPicture {
-                    width,
-                    height,
-                    data_uri: encode_scaled(&shown, &mut png_scratch).data_uri,
-                    outline: outline_for(wanted.outline, width, height, picture.factor),
-                    pixels: pixels.pixels(),
-                    areas: (area != check).then(|| areas(area)),
-                    frame_pixels: NonZeroU64::new(frame_pixels)?,
-                    transitions: pixels.transitions(),
-                }),
-            ))
+        .map(|counted| match counted {
+            (SecondCount::Marked(pixels), Some(picture)) => Counted::Pixels(pixels, picture),
+            _ if failed.get() => Counted::Incomplete,
+            (SecondCount::TooFar(area), _) => Counted::Differs(Some(area)),
+            _ => Counted::Differs(None),
         })
-        .collect()
+        .collect();
+    Some(counted)
+}
+
+/// The marked picture of a failure in frames of `format`.
+fn draw(
+    format: FrameFormat,
+    outline: Bounds,
+    pixels: &MarkedPixels,
+    areas: Option<TwoAreas>,
+    picture: &Scaled,
+    png_scratch: &mut Vec<u8>,
+) -> Option<MarkedPicture> {
+    let (width, height) = (picture.image.width, picture.image.height);
+    let marked = scaled_marks(pixels, format, picture);
+    let shown = Scaled {
+        image: picture.image.with_marked_pixels(&marked),
+        factor: picture.factor,
+    };
+    Some(MarkedPicture {
+        width,
+        height,
+        data_uri: encode_scaled(&shown, png_scratch).data_uri,
+        outline: outline_for(outline, width, height, shown.factor),
+        pixels: pixels.pixels(),
+        areas,
+        frame_pixels: NonZeroU64::new(u64::from(format.width) * u64::from(format.height))?,
+        transitions: pixels.transitions(),
+    })
 }
 
 /// For each pixel of `picture`, whether any pixel of the frame that it stands for is marked, so
 /// that a small marked area does not vanish.
-fn scaled_marks(pixels: &MarkedPixels, analysis: &Analysis, picture: &Scaled) -> Vec<bool> {
+fn scaled_marks(pixels: &MarkedPixels, format: FrameFormat, picture: &Scaled) -> Vec<bool> {
     let size = |value: u32| usize::try_from(value).expect("a frame fits in memory");
-    let (width, height) = (size(analysis.format.width), size(analysis.format.height));
+    let (width, height) = (size(format.width), size(format.height));
     let (columns, factor) = (size(picture.image.width.get()), size(picture.factor));
     let mut marked = vec![false; columns * size(picture.image.height.get())];
     for y in 0..height {
@@ -310,8 +485,13 @@ fn scaled_marks(pixels: &MarkedPixels, analysis: &Analysis, picture: &Scaled) ->
 }
 
 /// The frames of the file from the one on screen at the start of `stretch` on, or `None` when they
-/// cannot be reached without reading much of the file again.
-fn frames_from(source: &Source<'_>, stretch: &Stretch) -> Option<impl Iterator<Item = Frame>> {
+/// cannot be reached without reading much of the file again. An error of the decoder ends them, and
+/// `failed` then says so.
+fn frames_from(
+    source: &Source<'_>,
+    stretch: &Stretch,
+    failed: &Cell<bool>,
+) -> Option<impl Iterator<Item = Frame>> {
     let open =
         || PresentedVideo::open_with(source.path, source.options, Presentation::StoredPictures);
     let mut video = open().ok()?;
@@ -319,7 +499,7 @@ fn frames_from(source: &Source<'_>, stretch: &Stretch) -> Option<impl Iterator<I
     if stretch.from.pts > source.first.pts {
         sought = video.seek_replay_from(stretch.from);
         if sought.is_none() {
-            let last = stretch.wanted.last()?.failure.failure.start.frame;
+            let last = stretch.wanted.last()?.1.failure.start.frame;
             if last > READ_FROM_THE_START {
                 return None;
             }
@@ -328,7 +508,10 @@ fn frames_from(source: &Source<'_>, stretch: &Stretch) -> Option<impl Iterator<I
     }
     let mut frames = sought
         .into_iter()
-        .chain(video.map_while(Result::ok))
+        .chain(video.map_while(|frame| {
+            failed.set(frame.is_err());
+            frame.ok()
+        }))
         .peekable();
     let mut on_screen = frames.next()?;
     while let Some(next) = frames.next_if(|next| next.timestamp().pts <= stretch.from.pts) {
@@ -339,16 +522,23 @@ fn frames_from(source: &Source<'_>, stretch: &Stretch) -> Option<impl Iterator<I
 
 #[cfg(test)]
 mod tests {
-    use super::{Stretch, Wanted, stretches, ticks_at_least};
-    use seizurecheck_core::analysis::{Analyzer, Bounds, Limit, ToMark};
+    use super::{CountAhead, Counted, Source, Stretch, count, scaled, stretches, ticks_at_least};
+    use seizurecheck_core::analysis::{Analyzer, Limit, Marker, SecondCount, ToMark};
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
         BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
-    use seizurecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RuleSet, TRACE_2024};
+    use seizurecheck_core::rule_set::{
+        FlashKind, ITU_R_BT1702_3, NHK_JBA_2020, Numbers, RuleSet, TRACE_2024,
+    };
     use seizurecheck_core::time_range::Seconds;
     use seizurecheck_core::viewing_condition::ViewingCondition;
-    use std::num::NonZeroU64;
+    use seizurecheck_decode::{Options, Presentation, PresentedVideo};
+    use std::num::{NonZeroU64, NonZeroUsize};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
 
     fn at(pts: i64) -> Timestamp {
         Timestamp {
@@ -357,9 +547,8 @@ mod tests {
         }
     }
 
-    /// A failure of `rule_set` that starts at frame `start`, taken from an analysis of a flash.
-    fn wanted(rule_set: &RuleSet, start: i64) -> Wanted {
-        let format = FrameFormat {
+    fn format() -> FrameFormat {
+        FrameFormat {
             width: 8,
             height: 8,
             bit_depth: BitDepth::new(8).expect("a bit depth"),
@@ -370,33 +559,175 @@ mod tests {
                 range: Range::Full,
             },
             field_order: FieldOrder::Progressive,
-        };
-        let mut analyzer = Analyzer::new(&[ITU_R_BT1702_3], ViewingCondition::Default, format)
-            .expect("a format to analyse");
-        for index in 0..30 {
+        }
+    }
+
+    /// Thirty frames that are black and white in turn.
+    fn flash() -> impl Iterator<Item = Frame> {
+        (0..30).map(|index| {
             let level = if index % 2 == 0 { 0 } else { 255 };
-            let frame = Frame::new(format, at(index), Pixels::PackedRgb(vec![level; 8 * 8 * 3]))
-                .expect("a frame");
+            Frame::new(
+                format(),
+                at(index),
+                Pixels::PackedRgb(vec![level; 8 * 8 * 3]),
+            )
+            .expect("a frame")
+        })
+    }
+
+    /// The failure of [`flash`] under `ITU_R_BT1702_3`.
+    fn failure_of_the_flash() -> ToMark {
+        let mut analyzer = Analyzer::new(&[ITU_R_BT1702_3], ViewingCondition::Default, format())
+            .expect("a format to analyse");
+        for frame in flash() {
             analyzer.push(&frame).expect("frames in order");
         }
         let analysis = analyzer.finish().expect("some frames");
-        let mut failure = analysis.results[0].failures[0];
-        failure.start.timestamp = at(start);
-        failure.start.frame = u64::try_from(start).expect("a frame number");
-        Wanted {
-            failure: ToMark {
-                rule_set: *rule_set,
-                numbers: analysis.results[0].numbers,
-                failure,
-            },
-            outline: Bounds {
-                left: 0,
-                top: 0,
-                right: 8,
-                bottom: 8,
-            },
-            mark: 0,
+        ToMark {
+            rule_set: ITU_R_BT1702_3,
+            numbers: analysis.results[0].numbers,
+            failure: analysis.results[0].failures[0],
         }
+    }
+
+    /// A failure of `rule_set` that starts at frame `start`, taken from an analysis of a flash.
+    fn wanted(rule_set: &RuleSet, start: i64) -> ToMark {
+        let mut wanted = failure_of_the_flash();
+        wanted.rule_set = *rule_set;
+        wanted.failure.start.timestamp = at(start);
+        wanted.failure.start.frame = u64::try_from(start).expect("a frame number");
+        wanted
+    }
+
+    /// What a count of [`flash`] gives.
+    fn counted() -> Counted {
+        let mut marker = Marker::new(
+            ViewingCondition::Default,
+            format(),
+            NonZeroUsize::MIN,
+            vec![failure_of_the_flash()],
+        )
+        .expect("a format to analyse");
+        for frame in flash() {
+            marker.push(&frame).expect("frames in order");
+        }
+        let SecondCount::Marked(pixels) = marker.finish().remove(0) else {
+            panic!("the pixels of the flash");
+        };
+        Counted::Pixels(pixels, scaled(&flash().next().expect("a frame")))
+    }
+
+    /// A count of `failures` that `gives` what it found once it knows whether it was stopped.
+    fn ahead(
+        failures: &[ToMark],
+        gives: impl FnOnce(&AtomicBool) -> Vec<Counted> + Send + 'static,
+    ) -> CountAhead {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        CountAhead {
+            failures: failures.to_vec(),
+            stop,
+            thread: Some(thread::spawn(move || gives(&stopped))),
+        }
+    }
+
+    #[test]
+    fn a_count_ahead_is_used_only_for_the_failures_it_is_of() {
+        let failures = [wanted(&ITU_R_BT1702_3, 900), wanted(&TRACE_2024, 910)];
+        let same = ahead(&failures, |_| vec![counted(), counted()]).finish(&failures);
+        assert_eq!(same.map(|counted| counted.len()), Some(2));
+
+        let mut other_limit = failures;
+        other_limit[1].failure.limit = Limit::RelaxedFlashes;
+        let mut other_area = failures;
+        other_area[1].failure.at_start.area_pixels -= 1;
+        let mut other_kind = failures;
+        other_kind[1].failure.kind = FlashKind::Red;
+        let mut other_red = failures;
+        other_red[1].failure.synchronized_red = true;
+        let mut other_numbers = failures;
+        other_numbers[1].numbers = Numbers::Hdr;
+        let others: [&[ToMark]; 9] = [
+            &failures[..1],
+            &[failures[1], failures[0]],
+            &[failures[0], wanted(&TRACE_2024, 911)],
+            &[failures[0], wanted(&ITU_R_BT1702_3, 910)],
+            &other_limit,
+            &other_area,
+            &other_kind,
+            &other_red,
+            &other_numbers,
+        ];
+        for others in others {
+            // The count runs until it is told to stop, so this ends only when it is.
+            let counting = ahead(&failures, |stopped| {
+                while !stopped.load(Ordering::Relaxed) {
+                    thread::yield_now();
+                }
+                vec![counted(), counted()]
+            });
+            assert!(counting.finish(others).is_none(), "{others:?}");
+        }
+    }
+
+    #[test]
+    fn a_count_ahead_that_failed_gives_nothing() {
+        let failures = [wanted(&ITU_R_BT1702_3, 900), wanted(&TRACE_2024, 910)];
+        let failed = ahead(&failures, |_| panic!("the count failed"));
+        assert!(failed.finish(&failures).is_none());
+        // A file that can't be opened a second time, for example, leaves out the count.
+        let partly = ahead(&failures, |_| vec![counted(), Counted::Incomplete]);
+        assert!(partly.finish(&failures).is_none());
+    }
+
+    /// A count that did not come out the same would not come out the same another time.
+    #[test]
+    fn a_count_ahead_that_differs_is_not_repeated() {
+        let failures = [wanted(&ITU_R_BT1702_3, 900), wanted(&TRACE_2024, 910)];
+        let differs = ahead(&failures, |_| vec![Counted::Differs(None), counted()]);
+        let counted = differs.finish(&failures);
+        assert!(matches!(
+            counted.as_deref(),
+            Some([Counted::Differs(None), Counted::Pixels(..)])
+        ));
+    }
+
+    /// The video of 50 frames at 25 a second has a damaged one after 0.8 seconds and no flash.
+    #[test]
+    fn a_count_that_an_error_ends_is_not_one_that_differs() {
+        let media = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/damaged-data-ffv1-at-frame-21.mkv");
+        let options = Options::default();
+        let first = PresentedVideo::open_with(&media, &options, Presentation::StoredPictures)
+            .expect("the fixture opens")
+            .next()
+            .expect("a frame")
+            .expect("the first frame is whole");
+        let outcome = |path: &Path, tenths| {
+            let source = Source {
+                path,
+                options: &options,
+                first: first.timestamp(),
+                threads: NonZeroUsize::MIN,
+                format: *first.format(),
+                viewing_condition: ViewingCondition::Default,
+            };
+            let seconds = Seconds::new(tenths, NonZeroU64::new(10).expect("not 0"));
+            let mut failure = failure_of_the_flash();
+            failure.failure.start.timestamp = Timestamp {
+                pts: first.timestamp().pts + ticks_at_least(seconds, first.timestamp()),
+                ..first.timestamp()
+            };
+            match count(&source, &[failure], &|| ())[..] {
+                [Counted::Pixels(..)] => "marked",
+                [Counted::Differs(_)] => "differs",
+                [Counted::Incomplete] => "not counted",
+                _ => "not one failure",
+            }
+        };
+        assert_eq!(outcome(&media, 4), "differs");
+        assert_eq!(outcome(&media, 12), "not counted");
+        assert_eq!(outcome(Path::new("no such file"), 4), "not counted");
     }
 
     fn spans(stretches: &[Stretch]) -> Vec<(i64, i64, usize)> {
@@ -409,12 +740,12 @@ mod tests {
     #[test]
     fn a_stretch_starts_as_far_back_as_the_rule_set_looks_and_not_before_the_file() {
         // ITU-R looks back three seconds and 66 ms, 91.98 frames of 1/30 s, and waits for none.
-        let far = stretches(vec![wanted(&ITU_R_BT1702_3, 900)], at(0));
+        let far = stretches(&[wanted(&ITU_R_BT1702_3, 900)], at(0));
         assert_eq!(spans(&far), [(808, 900, 1)]);
-        let near = stretches(vec![wanted(&ITU_R_BT1702_3, 20)], at(5));
+        let near = stretches(&[wanted(&ITU_R_BT1702_3, 20)], at(5));
         assert_eq!(spans(&near), [(5, 20, 1)]);
         // Trace waits for the frames of its synchrony interval.
-        let [trace] = &stretches(vec![wanted(&TRACE_2024, 900)], at(0))[..] else {
+        let [trace] = &stretches(&[wanted(&TRACE_2024, 900)], at(0))[..] else {
             panic!("one stretch");
         };
         assert!(trace.from.pts < 838 && trace.to.pts > 900);
@@ -424,13 +755,13 @@ mod tests {
     fn failures_whose_stretches_overlap_are_counted_together() {
         // How long relaxed flashes lasted takes a longer look back.
         let mut lasting = wanted(&NHK_JBA_2020, 910);
-        let start = lasting.failure.failure.start;
-        lasting.failure.failure.limit = Limit::RelaxedDuration {
+        let start = lasting.failure.start;
+        lasting.failure.limit = Limit::RelaxedDuration {
             since: start,
             until: start,
         };
         let joined = stretches(
-            vec![
+            &[
                 wanted(&ITU_R_BT1702_3, 2_000),
                 wanted(&ITU_R_BT1702_3, 900),
                 lasting,
