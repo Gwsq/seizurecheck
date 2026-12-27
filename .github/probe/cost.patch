@@ -1,0 +1,106 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 61c7d72e4..5bfb4dd6f 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -7778,8 +7778,32 @@ impl Analyzer {
+                     );
+                 };
+                 let prepare_red = || prepare_red_of_a_batch(lazy_reds, plan_frames, reduced_ref);
++                let ends = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+                 let (((fused_out, next_raw), ((recycled, win_replayed), p1b_out)), ((), ())) =
+-                    bands.join(phases, || bands.join(track, prepare_red));
++                    bands.join(
++                        || {
++                            let out = phases();
++                            ends[0].store(probe_now(), PROBE_O);
++                            out
++                        },
++                        || {
++                            bands.join(
++                                || {
++                                    track();
++                                    ends[1].store(probe_now(), PROBE_O);
++                                },
++                                || {
++                                    let from = probe_now();
++                                    prepare_red();
++                                    let to = probe_now();
++                                    RED.fetch_add(to - from, PROBE_O);
++                                    ends[2].store(to, PROBE_O);
++                                },
++                            )
++                        },
++                    );
++                let [phases_end, track_end, red_end] = ends.map(|end| end.into_inner());
++                WAIT.fetch_add(red_end.saturating_sub(phases_end.max(track_end)), PROBE_O);
+                 self.last_batch_frame = next_last_frame;
+                 (p1b_out, Some(next_raw), recycled, win_replayed, fused_out)
+             } else {
+@@ -7975,8 +7999,32 @@ impl Analyzer {
+                 };
+                 let prepare_red =
+                     || prepare_red_of_a_batch(lazy_reds, &prep.plan.frames, reduced_ref);
++                let ends = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+                 let (((p1b_out, recycled), fused_out), ((), ())) =
+-                    bands.join(phases, || bands.join(track, prepare_red));
++                    bands.join(
++                        || {
++                            let out = phases();
++                            ends[0].store(probe_now(), PROBE_O);
++                            out
++                        },
++                        || {
++                            bands.join(
++                                || {
++                                    track();
++                                    ends[1].store(probe_now(), PROBE_O);
++                                },
++                                || {
++                                    let from = probe_now();
++                                    prepare_red();
++                                    let to = probe_now();
++                                    RED.fetch_add(to - from, PROBE_O);
++                                    ends[2].store(to, PROBE_O);
++                                },
++                            )
++                        },
++                    );
++                let [phases_end, track_end, red_end] = ends.map(|end| end.into_inner());
++                WAIT.fetch_add(red_end.saturating_sub(phases_end.max(track_end)), PROBE_O);
+                 (p1b_out, None, recycled, None, fused_out)
+             };
+         for (rule, moving) in self.rules.iter_mut().zip(moving_flashes) {
+@@ -11268,6 +11316,7 @@ impl Analyzer {
+         batch_offset: usize,
+         on_frame: &mut dyn FnMut(usize, &mut Self),
+     ) {
++        let _timed = Timed(std::time::Instant::now());
+         #[cfg(test)]
+         {
+             self.max_committed_all6_batch =
+@@ -11910,6 +11959,25 @@ impl BandFlags {
+     }
+ }
+ 
++const PROBE_O: std::sync::atomic::Ordering = std::sync::atomic::Ordering::Relaxed;
++static COMMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static RED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++static PROBE_START: std::sync::LazyLock<std::time::Instant> =
++    std::sync::LazyLock::new(std::time::Instant::now);
++fn probe_now() -> u64 {
++    u64::try_from(PROBE_START.elapsed().as_nanos()).unwrap()
++}
++struct Timed(std::time::Instant);
++impl Drop for Timed {
++    fn drop(&mut self) {
++        COMMIT.fetch_add(u64::try_from(self.0.elapsed().as_nanos()).unwrap(), PROBE_O);
++        let us = |sum: &std::sync::atomic::AtomicU64| sum.load(PROBE_O) / 1000;
++        eprintln!("PROBE commit {} red {} wait {}", us(&COMMIT), us(&RED), us(&WAIT));
++    }
++}
++
++
+ #[expect(
+     clippy::struct_excessive_bools,
+     reason = "per-frame reduced flags across WCAG, Trace, and shared code-value checks"
