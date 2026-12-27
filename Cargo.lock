@@ -1461,7 +1461,6 @@ name = "xtask"
 version = "0.7.1"
 dependencies = [
  "flate2",
- "mimalloc",
  "png",
  "pulldown-cmark",
  "regex",

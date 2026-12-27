@@ -35,9 +35,5 @@ yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Windows release archives use DEFLATE with the flate2 backend already used for tar.gz.
 zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2", "time"] }
 
-# The allocator of the Linux programs of a release, for the test of its settings.
-[target.'cfg(target_env = "musl")'.dev-dependencies]
-mimalloc = { path = "../gate/mimalloc-3.7.2/contrib/rust", default-features = false, features = ["no_thp"] }
-
 [lints]
 workspace = true
