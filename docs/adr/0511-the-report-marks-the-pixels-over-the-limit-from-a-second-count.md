@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report marks the pixels over the limit from a second count
 
+Narrowed by [ADR 0675](0675-the-marked-pixels-are-counted-beside-the-replay.md): the second count starts beside
+the replay of the patterns when there is one.
+
 ## Context and Problem Statement
 
 A still frame outlines the smallest rectangle around the flash area of a whole failure. When two
