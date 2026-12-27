@@ -15,14 +15,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lint, "analysis::", "--skip analysis::"]
+        part: [lint, "analysis::batch", "analysis:: --skip analysis::batch", "--skip analysis::"]
     env:
       SEIZURECHECK_TEST_MEMORY_MB: 1800
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: f9927760dda37c8df6266916deaed4228ab190a0 }
+        with: { persist-credentials: false, ref: f60c5ab6334931b120944ac79cea407eb000e499 }
       - if: matrix.part == 'lint'
-        run: cargo fmt --all --check && cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
+        run: cargo fmt --all --check && cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording
       - if: matrix.part != 'lint'
         run: cargo test --locked -p seizurecheck-core --lib -- $PART
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: f60c5ab6334931b120944ac79cea407eb000e499 }
+      - env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: |
+          cargo xtask fetch-ffmpeg
+          cargo build --locked --release --target x86_64-unknown-linux-gnu -p seizurecheck-cli
+          mkdir out; cp target/x86_64-unknown-linux-gnu/release/seizurecheck out/fc1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: program-fc1, path: out, retention-days: 7 }
