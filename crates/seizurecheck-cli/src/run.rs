@@ -346,7 +346,7 @@ const SMALL_PASS_PER_PIXEL: u64 = 145;
 
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
 /// concurrently (stays ahead of the 6-frame replay batch cap while keeping replay RSS bounded).
-const REPLAY_FRAMES_AHEAD: usize = 8;
+const REPLAY_FRAMES_AHEAD: usize = 16;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
@@ -1119,8 +1119,8 @@ fn check_using(
                     return;
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
-                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
-                    16
+                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 2 {
+                    24
                 } else {
                     REPLAY_FRAMES_AHEAD
                 };

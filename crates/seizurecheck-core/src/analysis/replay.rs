@@ -7047,7 +7047,17 @@ impl Analyzer {
                     }
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
-                    threads.clamp(4, 6)
+                    if frame_px <= 2_100_000 {
+                        if worker_count > 1 {
+                            threads.clamp(4, 12)
+                        } else if threads >= 16 {
+                            16
+                        } else {
+                            threads.clamp(4, 12)
+                        }
+                    } else {
+                        threads.clamp(4, 8)
+                    }
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
