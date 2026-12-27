@@ -3377,6 +3377,11 @@ mod tests {
 
         let with_release = run(false);
         assert_eq!(with_release, run(true));
-        assert!(with_release.results.iter().any(|r| r.verdict == Verdict::Fail));
+        assert!(
+            with_release
+                .results
+                .iter()
+                .any(|r| r.verdict == Verdict::Fail)
+        );
     }
 }
