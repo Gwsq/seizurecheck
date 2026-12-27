@@ -1,0 +1,36 @@
+# Experiment: compares the reports of two programs. Never merged.
+name: Report comparison
+on:
+  push:
+    branches: [tmp/900-cmp-ci]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: rc1, run: 52049371074 }
+          - { name: rc3, run: 52049282870 }
+    name: ${{ matrix.name }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ matrix.run }}
+    steps:
+      - run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
+          gh run download 52049371074 -R "$GITHUB_REPOSITORY" -n base -D a; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n new -D b; chmod +x a/base b/new
+          ffmpeg -v error -f lavfi -i "nullsrc=s=960x540:r=25:d=6,geq=lum='90+60*sin(X/40+N/3)+20*random(1)':cb='110+15*sin(Y/50+N/5)':cr='150+90*sin((X+Y)/70+N/2.3)',format=yuv420p" -c:v libx264 -preset veryfast -qp 12 s1.mp4
+          ffmpeg -v error -f lavfi -i "nullsrc=s=650x362:r=30:d=6,geq=lum='16+100*random(1)*gt(sin(N/2),0)+60':cb='100+20*random(2)':cr='128+110*gt(mod(N\,6),2)*random(3)',format=yuvj420p" -c:v libx264 -preset veryfast -qp 14 -color_range pc s2.mp4
+          ffmpeg -v error -f lavfi -i "testsrc2=s=1280x720:r=25:d=8,hue=h=40*n:s=1+sin(n/4),format=yuv420p" -c:v libx264 -preset veryfast s3.mp4
+          ffmpeg -v error -f lavfi -i "color=red:s=1280x720:r=25:d=8,geq=r='255*gt(mod(N\,8),3)*gt(X,200)':g='40*gt(mod(N\,8),3)+Y/8':b='30+X/20',format=yuv420p" -c:v libx264 -preset veryfast s4.mp4
+          bad=0
+          for c in s1 s2 s3 s4; do for t in 1 4 24; do
+            for w in a/base b/new; do e=0; ./$w --threads $t --memory 8GB --html r.html --json r.json $c.mp4 >out 2>err || e=$?
+              echo "$e $(sha256sum <r.json) $(sha256sum <r.html) $(sha256sum <out)" >"sum.${w%%/*}"; rm -f r.html r.json; done
+            if cmp -s sum.a sum.b && [ "$(cut -d' ' -f1 sum.a)" -le 1 ]; then echo "same $c threads $t exit $(cut -d' ' -f1 sum.a)"; else echo "DIFFERENT $c threads $t"; cat sum.a sum.b err; bad=1; fi
+          done; done; exit $bad
