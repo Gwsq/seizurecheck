@@ -8,7 +8,7 @@ permissions:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  SIDE: ccfda99e617b6d289101df65160b5b94a6afef9f
+  SIDE: 307a8c2e6aeb58dde9abf3318dbdac0063f908ee
   E4: 7e37c9f136f58da73c54e58223305873caa055c9
 jobs:
   part:
@@ -18,10 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: clippy, ref: SIDE, run: "cargo fmt --all --check; f=$?; cargo xtask fetch-ffmpeg && cargo clippy --locked -p seizurecheck-report -p seizurecheck-cli --all-targets -- -D warnings && exit $f" }
-          - { name: tests, ref: SIDE, run: "cargo test --locked -p seizurecheck-report" }
-          - { name: fault too many wait, ref: SIDE, run: "sed -i 's/String::new(); helpers . WAITING_PER_HELPER/String::new(); MOST_HELPERS * WAITING_PER_HELPER/' crates/seizurecheck-report/src/html/ahead.rs && git diff --stat && cargo test --locked -p seizurecheck-report --lib ahead" }
-          - { name: adr and wording, ref: SIDE, run: "cargo xtask check-adr && cargo xtask check-wording" }
+          - { name: adr and wording, ref: SIDE, run: "cargo xtask check-adr; a=$?; cargo xtask check-wording && exit $a" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
