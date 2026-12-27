@@ -27,7 +27,7 @@ jobs:
       - run: ci/run bash -c 'time cargo xtask smoke-test --archive dist/seizurecheck-*-x86_64-unknown-linux-musl.tar.gz' 2>&1 | tail -20
       - name: planted fault must fail
         run: |
-          mkdir good && mv dist/* good/
+          sudo rm -rf dist
           sed -i 's/mimalloc::option_set(option, value);/let _ = (option, value);/' crates/seizurecheck-cli/src/allocator.rs
           git diff --stat | grep -q allocator
           ci/run cargo xtask dist --target x86_64-unknown-linux-musl
