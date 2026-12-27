@@ -9,7 +9,7 @@ env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
   SIDE: 79c9d4cc2ac7d5e231f121480fdc17d8d2a8b294
-  E4: fcd7147b8035f0cd7a3aefd69379e7d8360a0d52
+  E4: 7e37c9f136f58da73c54e58223305873caa055c9
 jobs:
   part:
     runs-on: ubuntu-26.04
