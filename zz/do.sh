@@ -44,6 +44,13 @@ W=$1; case $W in
   for r in before mid after; do echo "RES $CLIP $FROM $r $(grep refs /tmp/$r.log)"; sha256sum /tmp/w-$r/r.json; cg_annotate --threshold=0.4 /tmp/$r.cg 2>&1 | grep -E 'seizurecheck_core|scan_q|pattern' | cut -c1-190 | head -45; done
   cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  xtask) cargo test -p xtask; res xtask $?; cargo clippy -p xtask -p seizurecheck-testgen --all-targets -- -D warnings; res clippy $?;;
+ par,*) CLIP=${W#par,}; (apt-get update && apt-get install -y valgrind python3) >/dev/null 2>&1
+  export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg
+  for r in before after; do D=.; [ $r = after ] || D=target/zz/$r; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/$r; res "build $r" $?; done
+  printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
+  for r in before after; do mkdir -p /tmp/w-$r; (cd /tmp/w-$r; valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/$r.cg /tmp/$r --threads 4 --memory 14GB --no-html --json r.json $SEIZURECHECK_FOOTAGE/$CLIP > /tmp/$r.log 2>&1) & done; wait
+  for r in before after; do echo "RES $CLIP $r $(grep refs /tmp/$r.log)"; cg_annotate --show-percs=yes --threshold=0.5 /tmp/$r.cg 2>&1 | grep -E '^ *[0-9,]+ \(' | cut -c1-170 | sed "s/^/FN $r /" | head -70; done
+  cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  step-memory) cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli; res build $?; printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; L="big-buck-bunny-fade-to-black-1080p30.mp4 bird-720p.webm sintel-credits-slow-fade.mkv"; cargo xtask real-footage --program /tmp/none $L > /dev/null 2>&1
   for f in $L; do for m in 1500MB 2500MB 3500MB 4500MB 6GB 9GB 14GB; do echo "STEP $f $m $(timeout 100 $CARGO_TARGET_DIR/release/seizurecheck --memory $m --threads 4 --count-shared-pattern-scans --no-html --json /tmp/j $SEIZURECHECK_FOOTAGE/$f 2>&1 >/dev/null | grep '^shared pattern scan')"; done; echo "STEP $f default $($CARGO_TARGET_DIR/release/seizurecheck --threads 4 --count-shared-pattern-scans --no-html --json /tmp/j $SEIZURECHECK_FOOTAGE/$f 2>&1 >/dev/null | grep '^shared pattern scan')"; done; free -m;;
  count-*) (apt-get update && apt-get install -y valgrind) >/dev/null 2>&1; valgrind --version

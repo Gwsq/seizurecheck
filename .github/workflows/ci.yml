@@ -15,8 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: 493a32cca7cc20db45f541e838baf9c66e8105b9}
-          - {issue: countpair, what: program-stripecount, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: "par,big-buck-bunny-fast-cuts-1080p30.mp4", ref: e1fda6748fdc348f06745fb2e788fd19d29cd836}
+          - {issue: head, what: "par,tears-of-steel-bridge-daylight.mov", ref: e1fda6748fdc348f06745fb2e788fd19d29cd836}
+          - {issue: head, what: "par,tears-of-steel-street-pan.mov", ref: e1fda6748fdc348f06745fb2e788fd19d29cd836}
+          - {issue: head, what: "par,sintel-credits-slow-fade.mkv", ref: e1fda6748fdc348f06745fb2e788fd19d29cd836}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -39,7 +41,7 @@ jobs:
           mkdir -p target/zz/out target/zz/before
           cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          case "$WHAT" in program-pair*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
+          case "$WHAT" in program-pair*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; par,*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; film-*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before; mkdir -p target/zz/mid; git archive 8b3d42cc54e8f406058f42fc47b3d95b01cd583c | tar -x -C target/zz/mid;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
