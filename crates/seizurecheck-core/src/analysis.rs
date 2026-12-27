@@ -1918,8 +1918,9 @@ impl Analyzer {
     /// one the analysis was started with. [`AnalysisError::TimeBaseChanged`]
     /// and [`AnalysisError::TimestampNotIncreasing`] when the timestamp does
     /// not continue the frames before. [`AnalysisError::TooManyFrames`] when
-    /// the video has more frames than the analysis can number. A refused
-    /// frame changes nothing.
+    /// the video has more frames than the analysis can number.
+    /// [`AnalysisError::Pass1BuffersReleased`] when internal state was already
+    /// released. A refused frame changes nothing.
     pub fn push(&mut self, frame: &Frame) -> Result<(), AnalysisError> {
         if self.pass1_released {
             return Err(AnalysisError::Pass1BuffersReleased);

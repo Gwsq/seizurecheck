@@ -3396,7 +3396,7 @@ mod tests {
         }
         let expected_grey = plain_grey_only.finish().unwrap();
 
-        for post_feed in 0..3_u8 {
+        for post_feed in 0..6_u8 {
             let mut parallel = ParallelAnalyzer::new(
                 &[OFCOM_ANNEX_1],
                 ViewingCondition::Default,
@@ -3414,7 +3414,10 @@ mod tests {
             match post_feed {
                 0 => assert_eq!(parallel.replay_stretches(None), [] as [(u64, u64); 0]),
                 1 => assert!(!parallel.replay_parallel(None, 2, || (), |(), _, _, _, _, _| {})),
-                _ => assert!(!parallel.release_pass1_buffers_if_ready()),
+                2 => assert!(!parallel.release_pass1_buffers_if_ready()),
+                3 => parallel.replay_recent(None, |_, _| {}),
+                4 => parallel.replay_recent_arc(None, |_, _| {}),
+                _ => assert!(!parallel.release_pass1_flash_buffers()),
             }
             parallel.feed(|_| {}).unwrap();
             let mut offer_err = None;
@@ -3434,6 +3437,38 @@ mod tests {
                 expected_grey
             );
         }
+
+        // Multi-analyzer path (two rule-set groups without pattern bounds): armed non-empty feed
+        // must mark every analyzer so offering frames afterwards returns Pass1BuffersReleased.
+        let mut multi = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1, WCAG_2_3_1],
+            ViewingCondition::Default,
+            sdr_format,
+            NonZeroUsize::new(4).unwrap(),
+            false,
+            0,
+        )
+        .unwrap();
+        assert!(
+            multi.analyzers.len() > 1,
+            "two rule sets without pattern bounds must use multiple analyzers"
+        );
+        multi.release_flash_on_feed_end();
+        source(&mut multi, &grey_half);
+        multi.feed(|_| {}).unwrap();
+        let mut offer_err = None;
+        let feed_res = multi.feed(|offer| {
+            for (i, frame) in red_flash_half.iter().enumerate() {
+                let next = red_flash_half.get(i + 1).map(Frame::timestamp);
+                if let Err(err) = offer(frame.clone(), next) {
+                    offer_err = Some(err);
+                    break;
+                }
+            }
+        });
+        assert_eq!(offer_err, Some(AnalysisError::Pass1BuffersReleased));
+        assert_eq!(feed_res, Err(AnalysisError::Pass1BuffersReleased));
+        assert!(multi.finish(None).unwrap().is_some());
     }
 
     #[test]
