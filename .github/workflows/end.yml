@@ -8,8 +8,8 @@ permissions:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  SIDE: 463b0dd0166a834827c83959e60fbd947c75b653
-  E4: 78dc63d41e1b7f855486be70bb3fffb244f8ca6c
+  SIDE: 79c9d4cc2ac7d5e231f121480fdc17d8d2a8b294
+  E4: fcd7147b8035f0cd7a3aefd69379e7d8360a0d52
 jobs:
   part:
     runs-on: ubuntu-26.04
