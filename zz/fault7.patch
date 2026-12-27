@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index 0bee2eace..9307bf0c4 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -10597,7 +10597,7 @@ pub(super) fn covered_union<const N: usize>(
+                 for gi in 0..grp_unprobed[0].len() {
+                     if active_groups[0][gi]
+                         && grp_unprobed[0][gi] == 0
+-                        && !grp_dirty[j][0][gi]
++                        && (!allow_sampled || !grp_dirty[j][0][gi])
+                         && !row_group_had_five[gi]
+                     {
+                         co.full[0].set(gi);

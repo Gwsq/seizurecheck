@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: cachegrind1, what: "again,tears-of-steel-street-pan.mov", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
-          - {issue: cachegrind2, what: "again,tears-of-steel-street-pan.mov", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
-          - {issue: none1, what: "again,tears-of-steel-street-pan.mov", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
-          - {issue: none2, what: "again,tears-of-steel-street-pan.mov", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "narrow", ref: 76016e4489b441be688210b3bf08833aed6cef17}
+          - {issue: head, what: "lint", ref: 76016e4489b441be688210b3bf08833aed6cef17}
+          - {issue: fault3, what: "fault-scans", ref: 76016e4489b441be688210b3bf08833aed6cef17}
+          - {issue: fault7, what: "fault-scans", ref: 76016e4489b441be688210b3bf08833aed6cef17}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
