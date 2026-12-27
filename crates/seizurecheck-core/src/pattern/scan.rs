@@ -3026,6 +3026,19 @@ pub(crate) struct CompactPlanes {
     planes: [Vec<u16>; 4],
     dirty_bands: [Vec<u64>; 4],
     valid_dims: (usize, usize),
+    uses: u64,
+}
+
+impl CompactPlanes {
+    /// Whether any compact plane currently holds a heap allocation.
+    pub(crate) fn is_allocated(&self) -> bool {
+        self.planes.iter().any(|p| p.capacity() > 0)
+    }
+
+    /// Monotonic counter incremented each time a compact plane scan runs.
+    pub(crate) const fn uses(&self) -> u64 {
+        self.uses
+    }
 }
 
 impl PartialEq for CompactPlanes {
@@ -3329,7 +3342,9 @@ fn compact_planes_impl(
         planes: output,
         dirty_bands,
         valid_dims,
+        uses,
     } = compact_out;
+    *uses = uses.wrapping_add(1);
     let mut updated = Vec::new();
     let (earlier, dirty) = match peer {
         Some((cache, tiles)) => (Some(cache), tiles),

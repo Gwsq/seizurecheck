@@ -1031,6 +1031,7 @@ fn eval_exact_dropped_batch(
     exceeds: &(impl Fn(u64) -> bool + Sync),
 ) -> Vec<crate::pattern::Dropped> {
     const MAX_BOUND_SCRATCHES: usize = 2;
+    const MAX_EXACT_CONCURRENT: usize = 4;
     if reqs.is_empty() {
         return Vec::new();
     }
@@ -1058,47 +1059,56 @@ fn eval_exact_dropped_batch(
         impl Drop for ScratchGuard<'_> {
             fn drop(&mut self) {
                 if let Some(mut sc) = self.scratch.take() {
-                    sc.trim_for_idle_ledger();
+                    sc.trim_cold();
                     let mut guard = self
                         .pool
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if guard.len() < MAX_BOUND_SCRATCHES {
+                    if guard.len() < MAX_EXACT_CONCURRENT {
                         guard.push(sc);
                     }
                 }
             }
         }
         let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
-        let out = par_bands.run(unique_indices, |i| {
-            let req = &reqs[i];
-            let checked_out = pool_mtx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop()
-                .unwrap_or_default();
-            let mut guard = ScratchGuard {
-                pool: &pool_mtx,
-                scratch: Some(checked_out),
-            };
-            let per_item_bands = Bands::new(width);
-            crate::pattern::exact_dropped_for_stage(
-                req.luminance,
-                width,
-                req.key.critical,
-                &req.key.band,
-                req.key.least_pairs,
-                req.key.checkerboards_exempt,
-                req.block_ranges,
-                req.range,
-                &per_item_bands,
-                guard.scratch.as_mut().expect("checked out"),
-                exceeds,
-            )
-        });
-        *scratch_pool = pool_mtx
+        let mut out = Vec::with_capacity(unique_indices.len());
+        for chunk in unique_indices.chunks(MAX_EXACT_CONCURRENT) {
+            let chunk_out = par_bands.run(chunk.to_vec(), |i| {
+                let req = &reqs[i];
+                let checked_out = pool_mtx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_default();
+                let mut guard = ScratchGuard {
+                    pool: &pool_mtx,
+                    scratch: Some(checked_out),
+                };
+                let per_item_bands = Bands::new(width);
+                crate::pattern::exact_dropped_for_stage(
+                    req.luminance,
+                    width,
+                    req.key.critical,
+                    &req.key.band,
+                    req.key.least_pairs,
+                    req.key.checkerboards_exempt,
+                    req.block_ranges,
+                    req.range,
+                    &per_item_bands,
+                    guard.scratch.as_mut().expect("checked out"),
+                    exceeds,
+                )
+            });
+            out.extend(chunk_out);
+        }
+        let mut returned = pool_mtx
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        returned.truncate(MAX_BOUND_SCRATCHES);
+        for sc in &mut returned {
+            sc.trim_for_idle_ledger();
+        }
+        *scratch_pool = returned;
         out
     } else {
         let mut scratch = scratch_pool.pop().unwrap_or_default();
@@ -1854,6 +1864,13 @@ impl Analyzer {
     /// Chooses which stages this worker measures.
     fn measure_part(&mut self, pass: MeasurementPass) {
         self.pass = pass;
+        if pass.uses_bounds() {
+            for stage in &mut self.patterns {
+                if let Some(det) = stage.detector.as_mut() {
+                    det.release_bound_maps();
+                }
+            }
+        }
     }
 
     /// Drops the states that measure HDR content with the numbers for SDR

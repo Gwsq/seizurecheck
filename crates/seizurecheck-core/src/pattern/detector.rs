@@ -1230,6 +1230,7 @@ pub(crate) struct PatternDetector {
     /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
     pub(crate) pairs: Vec<u8>,
     width: usize,
+    pixels: usize,
     band: Band,
     tiles: Tiles,
     map: Arc<Vec<MapPixel>>,
@@ -1308,6 +1309,7 @@ impl PatternDetector {
             key,
             pairs: vec![key.least_pairs],
             width,
+            pixels,
             band,
             tiles,
             map: Arc::new(vec![MapPixel::default(); pixels]),
@@ -1378,6 +1380,20 @@ impl PatternDetector {
     }
 
     /// Releases heavy Pass-1 buffers when no pending measurement awaits `finish()`.
+    /// Releases Pass-1 full-frame `MapPixel` buffers (`map`, `roles`, `spare_map`, and
+    /// `recent.1.scratch_map`) while keeping `recent` frame history, `probe`, and `last_bound`
+    /// intact. Used at Pass-1 bounds startup and once a detector leaves `LastBound::OverMapped`.
+    pub(crate) fn release_bound_maps(&mut self) {
+        if !self.map.is_empty() {
+            self.map = Arc::new(Vec::new());
+        }
+        if !self.roles.is_empty() {
+            self.roles = Vec::new();
+        }
+        self.spare_map = None;
+        self.recent.clear_scratch_map();
+    }
+
     pub(crate) fn release_pass1_buffers(&mut self) {
         if self.pending.is_some() {
             return;
@@ -3669,7 +3685,7 @@ impl PatternDetector {
     /// buffer of `expected_len` elements for in-place writing, returning the dirty-band mask of
     /// the recycled buffer (or `[0; 2]` if freshly zero-allocated).
     fn rotate_map_for_write(&mut self, has_before: bool) -> [u64; 2] {
-        let expected_len = self.map.len();
+        let expected_len = self.pixels;
         if has_before {
             let old_before = core::mem::replace(&mut self.before, Arc::clone(&self.map));
             let old_before_dirty = core::mem::replace(&mut self.band_has_before, self.band_has_map);

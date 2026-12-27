@@ -89,6 +89,12 @@ impl Clone for RecentScratch {
 pub(super) struct RecentPlanes(VecDeque<RecentPlane>, RecentScratch);
 
 impl RecentPlanes {
+    pub(super) fn clear_scratch_map(&mut self) {
+        if self.1.scratch_map.capacity() > 0 {
+            self.1.scratch_map = Vec::new();
+        }
+    }
+
     fn push(&mut self, number: u32, data: RecentData, recycled: &mut Vec<BoundPlane>) {
         if self.0.len() == RETAINED_PLANES
             && let Some(evicted) = self.0.pop_front()
@@ -214,6 +220,22 @@ impl PreScanScratch {
     /// returning a scratch buffer to the infrequently used `Ledger::bound_scratches` pool.
     pub(crate) fn trim_for_idle_ledger(&mut self) {
         self.trim_cold();
+        self.compact = scan::CompactPlanes::default();
+    }
+
+    /// Monotonic count of compact-plane scans executed with this scratch buffer.
+    pub(crate) const fn compact_uses(&self) -> u64 {
+        self.compact.uses()
+    }
+
+    /// Whether `compact` currently holds a heap allocation.
+    pub(crate) fn has_compact(&self) -> bool {
+        self.compact.is_allocated()
+    }
+
+    /// Releases `CompactPlanes` (16.6 MiB at 1080p) after a worker finishes a calm run of frames
+    /// without compact scans.
+    pub(crate) fn trim_compact(&mut self) {
         self.compact = scan::CompactPlanes::default();
     }
 }
@@ -1761,6 +1783,7 @@ impl PatternDetector {
     ) -> Option<(Dropped, u64)> {
         match prescanned {
             PreScanned::Empty => {
+                self.release_bound_maps();
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::Empty;
                 Some((Dropped::default(), 0))
@@ -1768,6 +1791,7 @@ impl PatternDetector {
             PreScanned::UnderCovered {
                 present: mapped, ..
             } => {
+                self.release_bound_maps();
                 if mapped == Some(false) {
                     self.recent.push(number, RecentData::Empty, recycled);
                 } else {
@@ -1782,11 +1806,13 @@ impl PatternDetector {
                 Some((Dropped::default(), 0))
             }
             PreScanned::MappedZero(dropped) => {
+                self.release_bound_maps();
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
                 Some((dropped, 0))
             }
             PreScanned::UnderMapped { dropped, presence } => {
+                self.release_bound_maps();
                 self.recent
                     .push(number, RecentData::Presence(presence), recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
@@ -1892,6 +1918,7 @@ impl PatternDetector {
                 Some((dropped, mapped - mature))
             }
             PreScanned::Unresolved(mapped) => {
+                self.release_bound_maps();
                 if mapped == Some(false) {
                     self.recent.push(number, RecentData::Empty, recycled);
                 } else if mapped.is_some() {
@@ -2436,8 +2463,8 @@ impl PatternDetector {
         scratch_map: &mut Vec<MapPixel>,
     ) -> Arc<Vec<u32>> {
         // Preserve the current map for repeated frames while scanning an older picture.
-        if scratch_map.len() != self.map.len() {
-            scratch_map.resize(self.map.len(), MapPixel::default());
+        if scratch_map.len() != self.pixels {
+            scratch_map.resize(self.pixels, MapPixel::default());
         }
         let mut scratch_arc = Arc::new(core::mem::take(scratch_map));
         core::mem::swap(&mut self.map, &mut scratch_arc);
@@ -2571,7 +2598,7 @@ impl PatternDetector {
             .saturating_sub(1)
             .max(1);
         let width = self.width;
-        let height = self.map.len() / width;
+        let height = self.pixels / width;
         let band = self.band;
         let critical = self.key.critical_difference;
         let least_pairs = self.key.least_pairs;
@@ -2828,7 +2855,7 @@ impl PatternDetector {
         if let Some(mature) = result
             && trial
             && exceeds(mature)
-            && mature <= self.map.len() as u64 * 2 / 5
+            && mature <= self.pixels as u64 * 2 / 5
         {
             if prescanned {
                 let Some(last_hist) = self.probe.history.back() else {
