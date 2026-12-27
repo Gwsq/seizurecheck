@@ -7350,7 +7350,7 @@ impl Analyzer {
             self.whole_snapshots_asked_for +=
                 in_phase_1.filter(|&&asked| asked).count() + later.count();
         }
-        crate::dbg_count::FRAME_PX.store(u64::from(self.frame.width) * u64::from(self.frame.height), std::sync::atomic::Ordering::Relaxed);
+        crate::dbg_count::FRAME_PX.store(self.frame.width as u64 * self.frame.height as u64, std::sync::atomic::Ordering::Relaxed);
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
