@@ -3508,6 +3508,25 @@ future work does not repeat dead ends unless the listed assumptions change.
     of the strong transitions of all its frames, by estimate about 8 MB at 1080p.
   * *Revisit criteria:* Only if these bits are kept for another reason.
 
+* **Leaving out turns before they are written into the flash counters.**
+  * *Counted, not built:* On ten one-minute passages of a feature film in HD, writing the turns takes 65
+    core-seconds, about 670 on the whole film. On five public clips with all six rule sets it was
+    counted how much of this could be left out. Of the words of 64 pixels that get written, two counters
+    with the same state got the same turns in 0% to 4.1%. In 5% to 41% no turn changed a count. Most of
+    these already take a short way (4.6% to 33.5% of all words), the others are 0.8% to 9.1%.
+  * *Outcome:* The words with the same turns in two counters, and those that change no count and take no
+    short way, are together 0.8% to 13.2% of the words of a clip. If every word costs the same, that is
+    about 5 to 90 core-seconds of the film, before the cost of finding these words.
+  * *Root cause:* A turn that changes no count still has to store its time, because the next turn is
+    judged by it. In counting windows where no frame has a run on more than 25% of the picture, more
+    could be left out: 64% and 79% of the words on two of the clips, 0% to 0.6% on the other three. But
+    which counting windows those are is known only at their end, so the turns of a whole counting window
+    would have to stay in memory. The film leaves little room for it either: the reported transition
+    count is at least 1 on 78% to 80% of its frames for Ofcom, ISO, ITU-R and NHK/JBA, and on 95% for
+    WCAG (see "Pass-2 deferral for luminance flash detectors" above).
+  * *Revisit criteria:* A cheap sign, known before the turns are written, that no frame of a counting
+    window will have a run on more than 25% of the picture.
+
 * **Skipping the cells of moving flashes on frames that cannot need them.**
   * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
     keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
@@ -3618,6 +3637,27 @@ future work does not repeat dead ends unless the listed assumptions change.
     nor a de-interleaved copy for each detector, so most of the work that the split doubled is gone. A warm
     picture under WCAG and Ofcom still takes 2% longer. The figures are under
     [A rising red share from the code values](#a-rising-red-share-from-the-code-values).
+
+* **Finer steps for the stored red share of a pixel after a red.**
+  * *Counted, not built:* After a red, `min_ratio` holds the lowest red share of a pixel in 5 bits and the
+    colour of that red in 9. A quick test on them settles most pixels, and the others go on to the exact
+    test. On ten one-minute passages of a feature film in HD with all six rule sets, counted on every
+    eighth block of 64 pixels, 23.2% of the tested pixels went on. An exact share would settle 22.6% of
+    these, an exact share and an exact colour 51.7%.
+  * *Outcome:* Only `share_pair_todo_uv_soa` has less to do then, 27.8 core-seconds of the passages. If a
+    pixel that is settled saves as much as an average one costs, these are the bounds for the whole film:
+
+    | What is stored | Core-seconds saved at most |
+    | --- | ---: |
+    | Even steps in 6 bits, before the loss from one bit less for the colour | 42 |
+    | Exact share | 66 |
+    | Exact share and colour in more memory, before the quick test gets slower | 151 |
+
+  * *Root cause:* 43% of the pixels that go on set a new lowest share or were red just before, so no
+    stored value settles them. Of those that could be settled, more than half fail on the colour. The
+    quick test itself takes about 280 core-seconds of the film and runs on every group of pixels. A value
+    wide enough for the last row costs about 2 bytes more for each pixel and makes that test dearer.
+  * *Revisit criteria:* Only with a finer colour in the same 16 bits. BT.709 uses 133 of its 512 values.
 
 * **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
   * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity
@@ -3961,6 +4001,100 @@ future work does not repeat dead ends unless the listed assumptions change.
     surviving/striped windows, and inlining bloats `probe_and_collect_*` past L1I (`14.7 -> 23.3 KiB`).
   * *Revisit criteria:* Keep the compact single-pass inline right-to-left Boyer-Moore prober intact;
     never add eager pre-bucket sweeps or two-pass window helpers.
+  * *Since then:* Comparing many brackets at once in vectors made the search along a line faster in a
+    timing program, see "Comparing the brackets of up to 64 edges at once" below.
+
+* **Fewer or earlier reads while looking for the exact place of an edge.**
+  * *Counted and timed, not built:* The search checks whether two neighbouring periods fit, and for that
+    `refine_for_probe_on` reads the picture for one edge after the other, until all four have their exact
+    place or the check fails. Here a step is one such check of two periods, and a lookup is one call for
+    one edge. On ten one-minute passages of a feature film in HD, the lookups take 146 core-seconds, about
+    1,500 on the whole film, two thirds of it in this function. More than half of its samples lie right
+    behind a read. A throwaway program with all six rule sets counted 2,317 million lookups. Beside the
+    search it repeated every 32nd line in other orders. Another one timed the last three rows of the
+    table on seven of the passages, each on a random fifth of the blocks of 64 lines in the same run. The
+    unchanged search ran on two fifths, and its two times were within 0.1% of each other. The early reads
+    were on columns and diagonals only, rows stayed as they are. The first three rows cover the search
+    alone, 63% of all lookups, without the drawing of the map. The last three rows include the drawing.
+
+    | Order | Lookups | Steps | Time of the search along a line |
+    | --- | ---: | ---: | ---: |
+    | Stop once every place that is still possible passes | 93.1% | 100% | not timed |
+    | Try one more step without a read before the first read | 93.8% | 170% | not timed |
+    | Try two more steps without a read | 89.5% | 189% | not timed |
+    | Start the first reads of the four edges early | 100% | 100% | 104.4% |
+    | The first reads of the next two edges as well | 100% | 100% | 108.6% |
+    | The first read of every edge of the line at its start | 100% | 100% | 111.1% |
+
+  * *Outcome:* The first order saves about 100 core-seconds of the film, before the cost of asking the
+    question in 1,467 million steps. That assumes the same share in the drawing and an average cost per
+    lookup. In the next two, by estimate, the added checks cost more than the lookups they save. The two
+    trials also settled on other steps of the line on 0.2% and 1.1% of the lines, so they would first need
+    a fix. The early reads are slower on every passage.
+  * *Root cause:* 76% of the steps that need a lookup pass, and most need their exact places for that. Only
+    0.8% of the lookups ask for an edge again. Of the steps that need a lookup and fail, 82% could do so
+    after one. Today these take 1.4 on average, so starting with the right edge saves about 5% of all
+    lookups. Why the early reads don't help was not measured.
+  * *Revisit criteria:* Lines or frames that need no search at all. 24% of the lookups draw the map
+    with its weaker chains, and 44% are on lines where no run of stripes is found in the end.
+
+* **Comparing the brackets of up to 64 edges at once before a line is searched.**
+  * *Tried:* The places that an edge can still have, its bracket, are known without a lookup in the
+    picture. Before the probes of a line, vectors compared the brackets of its next 16, 32, 48 or 64
+    edges, and the search went only to places where no bracket breaks a step. The runs of stripes it
+    finds stay the same. The nine variants in "Eager/two-pass window bracket pre-filters" above are
+    earlier attempts at the same aim. An earlier version that always compared 64 edges is in the entry "A
+    comparison of the brackets of a whole line before the window search" of
+    [#1115](https://github.com/martinfrancois/seizurecheck/pull/1115).
+  * *Measured in a timing program:* It drew the way of searching at random for each block of 64 lines, on
+    ten one-minute passages of a feature film in HD with all six rule sets. The search along a line took
+    90.0% of the time it takes today (84.4% to 94.3% by passage). That is about 18 of 181 core-seconds,
+    or 1.0% of the whole program. Lookups per edge fell from 0.288 to 0.218. The drawing of the map took
+    the same time.
+  * *Measured in the whole program, on the passages:* Each block is one passage run as base, new, new,
+    base on processors reserved for it. In the second ten blocks of the run with 16 threads the order was
+    new, base, base, new. The change is that of the two new runs together:
+
+    | Run | Blocks | Processor time, mean (standard error) | Median | Elapsed time, mean (standard error) | Median |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | 16 threads, 16 processors | 20 | +0.03% (0.53%) | -0.72% | +0.06% (0.66%) | -0.47% |
+    | 4 threads, 4 processors | 10 | +0.71% (1.09%) | -0.32% | +0.75% (1.13%) | -0.26% |
+
+    In the first run three blocks took 2.6% to 6.4% more processor time. In the second, the block of the
+    first passage took 10.40% more. Another job used nearly eight processors of the machine for one minute,
+    during about 50 seconds of its first new run and 10 seconds of its second. Whether that explains the
+    whole difference was not measured. The block counts, because no block was to be left out after its
+    result was known. The other nine lie between -1.15% and +0.94%. Their mean is -0.37% (0.21%) and their
+    median -0.53%. Both were worked out only afterwards and don't count for the rule. The peak memory in the
+    second run changed by +0.15% (0.20%).
+  * *Measured in the whole program, on public clips:* Five clips ran on hosted machines with 4 threads and
+    a 12 GB allowance, 17 pairs each. Two more were planned, but their download failed, so they have no
+    times:
+
+    | Clip | Processor time, mean | Standard error |
+    | --- | ---: | ---: |
+    | `tears-of-steel-credits-crawl` | -3.04% | 0.11% |
+    | `big-buck-bunny-fast-cuts` | -1.31% | 0.21% |
+    | `big-buck-bunny-fade-to-black` | -0.28% | 0.08% |
+    | `tears-of-steel-street-pan` | -0.16% | 0.08% |
+    | `sintel-cave-dark` | +0.16% | 0.11% |
+
+    The reports of both programs were the same on all of these clips and passages.
+  * *Outcome:* Not taken. The rule was set before the run with 4 threads: the mean and the median of the
+    processor time at least 0.4% lower, and the mean at least two standard errors from zero. The run misses
+    it, also without that block. The rule allowed a second round of ten blocks, because the standard error
+    was above 0.25%. It was not run. It would have needed a mean of about -1.5% to bring both rounds to
+    -0.4%, and about -3.6% to bring them two standard errors from zero as well.
+  * *Root cause:* The search along a line is about a tenth of the program on the passages, so a tenth less
+    there is only 1.0% of the whole. Why the passages show less than that is not known. The runs vary too
+    much to rule out a small gain. The time of each function in the whole program was not sampled. The
+    timing program named the processor's instructions directly, and the code on the branch uses the crate
+    `wide`.
+  * *Revisit criteria:* When the search along a line takes a much larger share of the time, or with a
+    steadier measurement or samples by function that show at least 0.4% less processor time in the whole
+    program. The code with its proof and tests is on the branch `perf/filter-windows-by-brackets`, commit
+    e0aeddc8d. The measured program had the same code except for tests, comments and a check at compile
+    time. Its base was 9c2cf4e74.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
