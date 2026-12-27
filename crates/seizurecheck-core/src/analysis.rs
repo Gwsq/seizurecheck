@@ -3011,13 +3011,13 @@ impl Analyzer {
                 .map_or(0, lazy_red_share::LazyRedShare::pending_stretch_count)
     }
 
-    /// Trims per-photometry replay spare buffers (`luminance.spares` and `lum_q_spares`) and
-    /// pooled map buffers to at most `max_spares` entries each.
+    /// Trims per-photometry replay spare buffers (`luminance.spares` and `lum_q_spares`) to at
+    /// most `max_spares` entries each. `map_pool` keeps its own capacity bound so concurrent
+    /// parallel replay workers sharing one pool do not evict warm maps mid-batch.
     pub(super) fn trim_replay_spares(&mut self, max_spares: usize) {
         for photo in &mut self.photometries {
             photo.trim_replay_spares(max_spares);
         }
-        self.map_pool.trim(max_spares);
     }
 
     /// Pre-scans `items` in parallel across `(frame, photometry)` tasks on `self.bands`, then
