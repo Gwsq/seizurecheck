@@ -15,12 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: calls1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: calls2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: calls3, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: none1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: none2, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
-          - {issue: plain1, what: "refused,tears-of-steel-street-pan.mov", ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: head, what: "lines,tears-of-steel-bridge-daylight.mov", ref: ff466bb7945a9ff829e13f18a206ea002c73f8f0}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
