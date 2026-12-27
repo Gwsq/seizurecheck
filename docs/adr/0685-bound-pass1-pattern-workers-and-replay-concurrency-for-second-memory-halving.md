@@ -98,7 +98,10 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
    - `replay_worker_count` in `crates/seizurecheck-cli/src/run.rs` returns `(threads / 6).clamp(2, 3)`
      for `threads >= 8` (was `(threads / 6).clamp(2, 4)`): 2 workers on 8 to 17 threads and 3 from
      18 threads on, so a check on 24 threads holds three replay analyzers and `MapBufferPool`s
-     instead of four.
+     instead of four. After the small parallel pass of
+     [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) there
+     are always 2, because that pass starts from 4.08 GB under all six rule sets at 1080p and the
+     replay has to fit into the same memory.
    - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
      `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
      a replay batch holds `REPLAY_BATCH_FRAMES` (`4`) frames for every resolution and also for a
@@ -197,6 +200,10 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
 * Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
   `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
+* Good, because the replay stays within the memory of the small parallel pass. With
+  `--memory 4.1GB` the 580-second passage peaked at 4.83 GB with 3 workers and at 3.61 GB with 2,
+  all six rule sets, 24 threads, both reports, the same JSON report. The first is a musl program with
+  mimalloc and other speed changes, the second a glibc program, and each ran once.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
   batches of 4 frames instead of up to 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
