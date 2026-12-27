@@ -424,6 +424,30 @@ section, which costs 4% of time and no CPU time. The rest is the program.
 [issue 1010](https://github.com/martinfrancois/seizurecheck/issues/1010) about the speed check in CI, which didn't
 show the loss.
 
+##### Workers and batches of the replay
+
+The replay after the first pass runs on 3 workers from 18 threads on, and each measures batches of 4
+frames. Seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
+16 reserved processors, both reports, `--memory 20GB`, two rounds in opposite order. Measured
+2026-12-27 with a trial build (musl, mimalloc 3.7.2) that also holds other speed changes planned for
+1.0.0. Only the two numbers differ between the programs. All 14 checks ended with exit code `1` and
+wrote the same two reports:
+
+| Workers x batch | Replay, two rounds | Whole check, two rounds | Highest peak RSS |
+| --- | ---: | ---: | ---: |
+| 4 x 12 | 31.5 / 31.1 s | 143.5 / 142.9 s | 6,923 MiB |
+| 4 x 6 | 31.7 / 31.1 s | 144.3 / 142.9 s | 6,622 MiB |
+| 3 x 6 | 32.9 / 31.9 s | 151.6 / 143.9 s | 5,584 MiB |
+| 3 x 5 | 33.4 / 32.6 s | 155.4 / 145.0 s | 4,984 MiB |
+| **3 x 4** | 33.9 / 32.5 s | 150.3 / 145.0 s | 4,728 MiB |
+| 4 x 4 | 34.7 / 32.8 s | 165.6 / 149.5 s | 5,649 MiB |
+| 2 x 6 | 37.2 / 36.8 s | 150.3 / 148.9 s | 4,095 MiB |
+
+The two numbers do not act in the first pass, whose time still differed by up to 18 s in the first
+round. The column of the replay is therefore the one to compare. The peak lies in the replay, except with 2 workers, where it lies in the first pass. An earlier run
+of the film spent 80 to 88 s in the replay. Scaled to that, 3 x 4 costs the film 4 to 5 s against
+4 x 12, and 2 x 6 about 15 s, which is an estimate. The film was not measured with these numbers.
+
 #### Full Dominion before version 1.0.0
 
 **These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
@@ -3752,12 +3776,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
     allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-    currently caps replay at 2 workers with 6-frame batches to save memory; whether that earlier
-    `+468 core-s` / `+14.0 s` penalty (measured with batches of up to 12 frames) still holds is
-    open, as 2 workers with 6-frame batches took `2,731.6 s` user time against `2,739.9 s` for the
-    4-worker base with batches of up to 12 frames on the 580-second passage (so that comparison
-    changes more than the number of workers). Direct 2 versus 3 versus 4 worker comparisons with
-    6-frame batches remain to be measured.
+    caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
+    6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
   `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,
@@ -3986,10 +4006,11 @@ future work does not repeat dead ends unless the listed assumptions change.
     `+320k` voluntary context switches and `+590k` minor page faults as workers dropped and
     reallocated scratch sets.
   * *Root cause:* Under all six rule sets, the replay batch pool must cover the jobs that actually
-    run concurrently (`<= 12` with 2 replay workers and `current_batch_cap = 6`); a hard cap below
+    run concurrently (`<= 12` with 2 replay workers and batches of 6 frames, as here, and with the 3
+    workers and batches of 4 frames of today); a hard cap below
     active concurrency churns multi-megabyte scratch allocations on every batch.
   * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
-    (`max_worker_pool = 12` for 2 workers at `batch_cap = 6`).
+    (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
 
 * **Lowering `History::MAX_SPARES` to 8 or 12.**
   * *Tried:* Reduced `History::MAX_SPARES` in `crates/seizurecheck-core/src/flash/history.rs` from
@@ -4040,7 +4061,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Two concurrent replay workers racing on one 8-slot `MapBufferPool` caused lock
     contention and pool misses that forced repeated 16.6 MiB `MapPixel` allocations and zeroing.
   * *Revisit criteria:* Keep one `MapBufferPool` per replay worker (bounding total map memory by
-    capping `replay_worker_count` to 2 instead).
+    capping `replay_worker_count` instead).
 
 * **Stripping `Integral` and `Cover` buffers in `P1B_SYNC_SCRATCH_FULL_CAP = 2`.**
   * *Tried:* Kept only 2 full `Scratch` entries in `P1B_SYNC_SCRATCH_POOL` and cleared `set`,
@@ -4091,8 +4112,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Two extra in-flight replay frames per worker across 2 workers allocate additional
     luminance, grey-code, and map working sets and increase L3 cache pressure without improving
     12-thread per-worker scaling.
-  * *Revisit criteria:* Keep `current_batch_cap = 6` and `max_worker_pool = 12` for 2-worker 1080p
-    replay.
+  * *Revisit criteria:* Measure workers and batch size together, as in
+    [Workers and batches of the replay](#workers-and-batches-of-the-replay).
 
 * **Lowering steady `AsyncPatternBounds` workers on `>= 16` threads from 8 to 6.**
   * *Tried:* Changed `target_pattern_workers` / `default_workers` on `>= 16` threads from

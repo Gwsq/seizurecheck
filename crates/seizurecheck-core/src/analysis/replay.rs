@@ -2805,6 +2805,11 @@ fn replay_into_parts(
     Some(())
 }
 
+/// The frames a replay worker measures in one batch. A worker holds two batches, one being measured
+/// and one being put together, so this bounds the memory of the replay. Why 4:
+/// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
+const REPLAY_BATCH_FRAMES: usize = 4;
+
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from
 /// `pictures` starting at `start_n` (inclusive) through at most `max_end_n` (inclusive).
 /// Returns `Some(0)` when not batch-eligible (caller should run single-frame `replay_into_parts`),
@@ -7039,14 +7044,7 @@ impl Analyzer {
                 let mut still_skip_retry = false;
                 let mut failed = false;
                 let can_batch = fresh.can_batch_pattern_replay();
-                let current_batch_cap = || -> usize {
-                    if !can_batch {
-                        return 1;
-                    }
-                    let (step_bands, _) = worker_bands.select();
-                    let threads = step_bands.thread_count().max(1);
-                    threads.clamp(4, 6)
-                };
+                let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
                 let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;
@@ -7616,7 +7614,7 @@ impl Analyzer {
                     let step_bands = step_bands_arc.as_ref();
                     let allow_dual_split = active <= 2 || step_bands.thread_count() >= 8;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
-                    let spare_cap = current_batch_cap().min(12);
+                    let spare_cap = batch_cap;
                     if pending_batch.is_empty() {
                         if is_last_batch && let Some(prev_ready) = ready_batch.take() {
                             return consume_ready(
@@ -8056,7 +8054,7 @@ impl Analyzer {
                         if can_batch && number >= min_batch_measure {
                             expected += 1;
                             pending_batch.push((number, frame, bits));
-                            if pending_batch.len() >= current_batch_cap() || number == last {
+                            if pending_batch.len() >= batch_cap || number == last {
                                 return flush_pending(
                                     &mut pending_batch,
                                     &mut ready_batch,
@@ -8179,7 +8177,7 @@ impl Analyzer {
                         &mut failed,
                     );
                 }
-                let final_spare_cap = current_batch_cap().min(8);
+                let final_spare_cap = batch_cap;
                 if let Some(unused_ready) = ready_batch.take() {
                     fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
                 }
@@ -9981,7 +9979,7 @@ mod tests {
         // 4 distinct striped bursts separated by 120-frame non-repeating empty gaps -> 4 independent
         // stretches replayed concurrently across `workers = 4` (`active = 4 -> 3 -> 2 -> 1`),
         // exercising always-parallel Phase 2 (`phase2_override = None`), always-on Phase 1 / Phase 2
-        // pipelining, `allow_dual_split = active <= 1`, `current_batch_cap = 4..=6`, and reused
+        // pipelining, `allow_dual_split = active <= 1`, batches of `REPLAY_BATCH_FRAMES`, and reused
         // witness scratch buffers!
         let bursts = [(10..62_i64), (185..237), (360..412), (535..587)];
         let frames: Vec<Frame> = (0..620_i64)

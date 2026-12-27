@@ -82,24 +82,24 @@ passage by `138` MiB and the 111m40s to 116m40s passage by `66` MiB (the full fi
 measured with that build).
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
-(capping parallel replay workers to 2 instead of up to 4), narrows
+(capping parallel replay workers to 3 instead of up to 4), narrows
 [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md) (lowering 24-thread
-counted ProRes replay decoder pictures from 20 to 12), narrows
+counted ProRes replay decoder pictures from 20 to 16), narrows
 [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) (lowering
-buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
+buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
 (replacing the earlier pool, queue, batch and mmap-threshold limits with the measured values below).
 
 1. **Post-Pass-1 replay concurrency and batch bounds (`seizurecheck-core`, `seizurecheck-cli`):**
-   - `replay_worker_count` in `crates/seizurecheck-cli/src/run.rs` returns `2` for `threads >= 8`
-     (was `(threads / 6).clamp(2, 4)`, up to 4 on 24 cores), giving each worker up to 12 threads
-     while halving concurrent replay analyzers, `MapBufferPool`s and double-buffered batches.
+   - `replay_worker_count` in `crates/seizurecheck-cli/src/run.rs` returns `(threads / 6).clamp(2, 3)`
+     for `threads >= 8` (was `(threads / 6).clamp(2, 4)`): 2 workers on 8 to 17 threads and 3 from
+     18 threads on, so a check on 24 threads holds three replay analyzers and `MapBufferPool`s
+     instead of four.
    - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
      `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
-     `current_batch_cap` in `replay.rs` drops to `threads.clamp(4, 6)` for every resolution and
-     also for a single worker (was `16` for one worker on `>= 16` threads up to 1080p,
-     `threads.clamp(4, 12)` on fewer threads or multi-worker 1080p, and `threads.clamp(4, 8)` above
-     1080p) with `shared_worker_pool` sized to
+     a replay batch holds `REPLAY_BATCH_FRAMES` (`4`) frames for every resolution and also for a
+     single worker (was `16` for one worker on `>= 16` threads up to 1080p, `threads.clamp(4, 12)` on
+     fewer threads or multi-worker 1080p, and `threads.clamp(4, 8)` above 1080p) with `shared_worker_pool` sized to
      `(photometries * 6).min(total_threads)` (`12` on all six at 24 cores),
      `batch_replay_chunk_size` caps at `clamp(2, 4)`, and each worker keeps its own `MapBufferPool`
      (`MAX_POOLED = 8`) rather than sharing one across workers.
@@ -168,14 +168,17 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
   `film_speed`, and the 24-thread figures were also measured before `film_speed` was aligned from 4
   replay workers to 2, while the 4-thread CI gate already used 2 workers under the old formula)
   without raising the ADR 0642 CI ceilings.
-* Bad, because capping `replay_worker_count` to `2` and `current_batch_cap` to `6` limits maximum
-  concurrent stretch parallelism when a video has four or more simultaneous long stretches, and the
-  full-film speed impact of 2 replay workers remains open: an earlier full-film experiment logged
-  in [Performance](../performance.md) with batches of up to 12 frames measured `+468` core-s and
-  `+14.0` s wall time for `2 x 12t` against `4 x 6t` replay, whereas on the 580-second passage with
-  6-frame batches 2 workers took `2,731.6` s of user time against `2,739.9` s for the 4-worker base
-  with batches of up to 12 frames (so that comparison changes more than the number of workers);
-  direct 2 versus 3 versus 4 worker measurements with 6-frame batches are still needed.
+* Good, because 3 workers with batches of 4 frames keep most of the speed of the replay. On the
+  580-second passage the replay takes 33.2 s with them, 37.0 s with 2 workers and batches of 6, and
+  31.3 s with 4 workers and batches of 12. The peaks are 4.62, 4.00 and 6.76 GiB. For the whole
+  film that is about 10 s less than with 2 workers, an estimate from the time an earlier run of the
+  film spent in the replay. [Performance](../performance.md#workers-and-batches-of-the-replay) has
+  all seven combinations.
+* Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
+  2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
+  `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
+* Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
+  batches of 4 frames instead of 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
 * Neutral, because the per-pixel memory estimates in `memory.rs`
@@ -183,7 +186,7 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
   [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md),
   [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) stay unchanged here
   for re-measurement after the combined 1.0.0 allocator and decoder changes settle, while
-  `pictures_in_decoding` in `run.rs` drops from 20 to 12 pictures on 24 threads so ProRes asks for
+  `pictures_in_decoding` in `run.rs` drops from 20 to 16 pictures on 24 threads so ProRes asks for
   less memory ([ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
 
 ### Confirmation
@@ -198,7 +201,7 @@ buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
 
 ### Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer release, chunked scratch fan-out, and glibc 256 KiB mmap threshold
 
-Halves replay concurrency to 2 workers with 6-frame batches while keeping per-worker `MapBufferPool`
+Runs the replay on at most 3 workers with batches of 4 frames while keeping per-worker `MapBufferPool`
 and 8 steady Pass-1 pattern workers, releases dead buffers at phase boundaries and after calm
 streaks, and chunks parallel scratch fan-out.
 

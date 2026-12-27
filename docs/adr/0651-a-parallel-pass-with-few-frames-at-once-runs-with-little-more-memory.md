@@ -9,8 +9,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # A parallel pass with few frames at once runs with little more memory
 
 Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
-parallel replay reads 8 frames ahead per reader across 2 readers (up to 16 decoded frames instead of
-up to 64).
+parallel replay reads 8 frames ahead per reader across up to 3 readers (up to 24 decoded frames instead
+of up to 64).
 
 ## Context and Problem Statement
 
