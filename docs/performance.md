@@ -456,6 +456,30 @@ sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc)
 reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
 about 15 s. That is an estimate: the film was not measured with these numbers.
 
+The three workers get equal pools on 24 to 30 threads
+([ADR 0678](adr/0678-replay-workers-share-the-threads-equally-while-that-keeps-two-pattern-steps-apart.md)). Before,
+a stretch that looked much longer than the others got 12 of 24 threads, and the pools of 6 measured the two pattern
+steps one after the other. The same passage, 24 program threads on all 24 processors, both reports, `--memory 20GB`,
+six rounds in alternating order. Measured 2026-12-27 with a trial build that could force either division. All 12
+checks ended with exit code `1` and wrote the same two reports:
+
+| Division | Whole check | Replay | CPU time | Highest peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 12 + 6 + 6 | 126.9 s | 33.7 s | 2,152 core-s | 5,659 MiB |
+| **8 + 8 + 8** | 121.6 s | 28.0 s | 2,194 core-s | 5,091 MiB |
+
+Before this change the first pass left 55 or 67 frames open in one stretch of this passage, and that decided the
+division. Two checks with the same program could therefore differ by 5 s and several hundred MiB. Look at the division
+before comparing older numbers of this passage.
+
+Tried on the same passage and dropped, because the replay took as long as before with the same division:
+
+* **Threads of its own for the detectors of each worker**, together with pattern steps that are always side by side and
+  pools of at least 8 threads: 28.3 and 28.7 s with 8 + 8 + 8. With one worker on 12 threads it took 28.5 s, so it only
+  makes up for what the smaller pools lose.
+* **8 instead of 32 frames at a time before a late start**: 28.0 and 28.3 s with 8 + 8 + 8, 33.5 s twice with
+  12 + 6 + 6.
+
 #### Full Dominion before version 1.0.0
 
 **These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
@@ -4255,6 +4279,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
+    With 3 workers on 24 to 30 threads the pools are equal, so that each has at least 8 threads.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
   `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,
