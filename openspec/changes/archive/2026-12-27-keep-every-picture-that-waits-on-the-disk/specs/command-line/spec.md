@@ -6,9 +6,10 @@ The HTML report SHALL hold, for each failure, a still frame of the failure's fir
 when its last frame is another frame, a still frame of its last frame after it: the frame at the
 failure's end time. Both SHALL have the same area outlined and SHALL be scaled down to at most
 960 pixels wide where the video is wider. The analysis SHALL keep the first and the last frame of a
-flash failure while it reads the file, but only when an HTML report is written and the memory set aside
-for them is enough for one decoded picture. The command SHALL read a frame it did not keep from the file
-again.
+flash failure while it reads the file when an HTML report is written, it runs with pattern bounds, and the
+memory set aside for the pictures is enough for one decoded picture. It runs without pattern bounds on fewer
+than four threads, for example, or when no selected rule set has a rule for patterns. Where the report needs
+a frame that was not kept, the command SHALL read it from the file again.
 
 #### Scenario: A still for a failure
 
@@ -33,8 +34,8 @@ again.
 
 #### Scenario: The last frame of a flash failure needs no second reading
 
-- **WHEN** the frames of a video are analysed with pictures wanted, and flash failures end inside
-  the video and at its last frame
+- **WHEN** the frames of a video are analysed with pattern bounds, with pictures wanted and memory for
+  them, and flash failures end inside the video and at its last frame
 - **THEN** the analysis hands out the first and the last frame of each of them
 
 ## ADDED Requirements

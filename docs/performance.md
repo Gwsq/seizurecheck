@@ -2995,15 +2995,16 @@ memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
 A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
 the rectangle around the pixels near the limit in nearly every frame. Now it does so only for frames that
-the warning counts as near the limit. Only a group that can't read the counts of its earlier frames again
-still measures it for more of them. Of a frame that can only join the open warning it reads only the
-pixels outside of the rectangle that this warning has already, unless another reading needs them all. The
-comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27 release builds with glibc of
-7ba44d08a and of an earlier version of this change, which reads the same pixels, checked clips of the [real
-footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on one runner, in turn, ten
-times each, with all six rule sets, `--threads 24 --memory 8GB` and both reports. Processor time is user and
-system time together, here the median of the ten runs. The share is the median of the ten pairs, with the
-lowest and the highest, so it can differ a little from the share of the two medians.
+the warning counts as near the limit. Of a frame that can only join the open warning it reads only the
+pixels outside of the rectangle that this warning has already, unless another reading needs them all. A
+group that can't read the counts of its earlier frames again measures the rectangle for more frames, and
+always the whole of it. The comment at `ExtendedFlashingState::bounds_needed` has the proof. On 2026-12-27
+release builds with glibc of 7ba44d08a and of an earlier version of this change, which reads the same
+pixels, checked clips of the [real footage](reference-set/real-footage.md) on GitHub's Linux runners, each
+clip on one runner, in turn, ten times each, with all six rule sets, `--threads 24 --memory 8GB` and both
+reports. Processor time is user and system time together, here the median of the ten runs. The share is
+the median of the ten pairs, with the lowest and the highest, so it can differ a little from the share of
+the two medians.
 
 | Clip | Before | After | After as a share of before |
 | --- | ---: | ---: | ---: |
@@ -3570,15 +3571,16 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 * **Counting the outer blocks of a rectangle back one by one.**
   * *Tried:* On 7ba44d08a, which measured the rectangle in nearly every frame, a rectangle alone no
-    longer started the running counts of a group. The search went from the
-    outside in and counted each block it met back to its frame.
+    longer started the running counts of a group. The search went from the outside in and counted each
+    block it met back to its frame.
   * *Measured outcome:* On 2026-12-27, against 7ba44d08a with 24 threads and all six rule sets, the medians
     of twelve pairs were 99.8% to 102.1% of the processor time on the five clips of
     [the table for these rectangles](#rectangles-near-the-limit-of-extended-flashing), each played once, with
     the same reports.
   * *Root cause:* Counting a block back costs more than stepping its running count, and most groups asked
     for the rectangle in many of their frames.
-  * *Revisit criteria:* Only where few frames of a group need a rectangle.
+  * *Revisit criteria:* Only where few frames of a group need a rectangle. The trial was not repeated since
+    only frames near the limit need one.
 
 ### Red flash and lazy red share
 
@@ -4254,8 +4256,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Static partitions strand cores whenever one stretch or the 3-detector `P2` stage
     cannot saturate its dedicated threads, while 12-thread per-frame barriers are ~22% less
     core-efficient than 6-thread workers when decode-heavy stretches run alongside.
-  * *Revisit criteria:* Keep unified Rayon pools (allowing dynamic priority allocation like
-    `12 + 4 + 4 + 4` only when a single stretch dominates).
+  * *Revisit criteria:* Keep unified Rayon pools, and give one stretch more threads only when it
+    dominates.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
