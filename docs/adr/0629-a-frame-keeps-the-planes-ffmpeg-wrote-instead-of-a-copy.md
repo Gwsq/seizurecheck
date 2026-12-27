@@ -60,7 +60,7 @@ unit before it. Other codecs keep the copy until somebody has looked at their de
 
 ### Consequences
 
-* Good, because decoding a passage of 1080p film and reading every sample takes 7 to 8% less processor
+* Good, because decoding a passage of 1080p film and reading every sample takes 8 to 9% less processor
   time.
 * Good, because a picture that waits for the analysis exists once and not twice while other pictures
   refer to it.

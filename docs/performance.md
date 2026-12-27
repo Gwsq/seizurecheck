@@ -2479,17 +2479,18 @@ codecs and more than 8 bits are still copied, and so is every picture after a se
 replay.
 
 A small program of its own decoded two passages of 60 s of *Dominion* (1,502 frames each) with four
-decoder threads and read every sample on two more, with up to 80 frames waiting in between. It ran 6 times
-with and 6 times without the copy, in the order without the change, with it, with it, without it, on six
-processors that other work kept off. The table gives the median of the processor time in seconds.
+decoder threads and read every sample on two more, with up to 80 frames allowed to wait in between. The
+queue stayed almost empty. It ran 6 times with and 6 times without the copy, in the order with it,
+without it, without it, with it, on eight processors that other work kept off. The table gives the median
+of the processor time in seconds.
 
 | Passage | With the copy | Without | Difference | Most memory with the copy | Without |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| second of ten | 11.49 | 10.66 | -7% | 76 to 101 MiB | 67 to 70 MiB |
-| ninth of ten | 10.64 | 9.77 | -8% | 74 to 77 MiB | 71 MiB |
+| second of ten | 10.61 | 9.78 | -8% | 71 to 73 MiB | 70 to 71 MiB |
+| ninth of ten | 11.02 | 9.98 | -9% | 72 to 77 MiB | 68 to 72 MiB |
 
 That is about 0.6 ms for each picture. A whole check with all six rule sets takes many times as long as
-the decoding, so there the same saving is about half a percent.
+the decoding. HOSTED-RESULT
 
 ### Fine patterns under WCAG at other sizes than 1080p
 
