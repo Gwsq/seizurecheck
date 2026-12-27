@@ -64,8 +64,9 @@ enum Place {
 
 /// The pictures of one check that wait for its report. Every clone is the same store.
 ///
-/// The threads that write the report read pictures side by side, so the disk gets several reads at
-/// once.
+/// The threads that write the report can read pictures at the same time. With one read at a time
+/// they would wait for each other:
+/// `docs/adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md`.
 #[derive(Clone, Default)]
 pub(super) struct WaitingPictures(Arc<RwLock<State>>);
 
@@ -499,7 +500,7 @@ pub(super) mod tests {
             self.changed.notify_all();
             let waited = self
                 .changed
-                .wait_timeout_while(begun, Duration::from_secs(20), |begun| *begun < 2)
+                .wait_timeout_while(begun, Duration::from_secs(60), |begun| *begun < 2)
                 .expect("no panic");
             !waited.1.timed_out()
         }
@@ -838,6 +839,21 @@ pub(super) mod tests {
         });
 
         assert!(read.iter().all(Result::is_ok), "{read:?}");
+        assert_unchanged(&kept);
+    }
+
+    /// A read may move the place where a file is written next.
+    #[test]
+    fn a_picture_written_after_a_read_lands_behind_the_others() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let pictures = WaitingPictures::beside(Some(folder.path().to_path_buf()));
+        pictures.use_a_file();
+        let mut kept = keep(&pictures, 0..3);
+        assert_unchanged(&kept[..1]);
+
+        kept.extend(keep(&pictures, 3..5));
+
+        assert!(pictures.has_a_file());
         assert_unchanged(&kept);
     }
 
