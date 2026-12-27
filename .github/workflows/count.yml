@@ -2,7 +2,7 @@
 name: Counting program
 on:
   push:
-    branches: [tmp/900-red-steps]
+    branches: [tmp/900-red-steps-2]
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,7 @@ jobs:
       - run: ci/run bash -c 'export RUSTFLAGS="--cap-lints warn" CARGO_TARGET_DIR=/var/cache/seizurecheck/target-900; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist && cp $CARGO_TARGET_DIR/release/seizurecheck dist/count'
       - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
-          for c in tears-of-steel-bridge-daylight.mov tears-of-steel-dark-interior.mov tears-of-steel-street-pan.mov sintel-cave-dark.mkv big-buck-bunny-fast-cuts-1080p30.mp4 warm; do
+          for c in sintel-cave-dark.mkv; do
             if [ $c = warm ]; then ffmpeg -v error -i tears-of-steel-street-pan.mov -vf colortemperature=temperature=2500,noise=alls=10:allf=t,format=yuv420p -c:v libx264 -preset veryfast -qp 16 -an warm.mkv; f=warm.mkv; else f=$c; curl -fsSL -o "$c" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/HEAD/clips/$c"; fi
             echo "CLIP $c"
             ./dist/count --threads 8 --memory 12GB --no-html --json r.json "$f" 2>&1 >/dev/null | grep '^DBG' || true

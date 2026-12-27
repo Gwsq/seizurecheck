@@ -8864,6 +8864,38 @@ pub(crate) fn share_single_with_tables_soa(
                 proven_uv = p_u;
             }
             if (non_red & uv_init) != 0 && (dk + number as usize) & 7 == 0 {
+                // Only pixels that go on to the exact test, each against the colour whose share is stored.
+                use crate::dbg_count::add;
+                let mut m = wake;
+                while m != 0 {
+                    let k = m.trailing_zeros() as usize; m &= m - 1;
+                    add(440, 1);
+                    let q = band.min_ratio[base + k] & !SHARE_WAS_TURNING_BIT;
+                    if q == SHARE_RATIO_SENTINEL { add(441, 1); continue; }
+                    let ph = band.hot[base + k].phase & PHASE_VALUE_MASK;
+                    let after_falling = ph == PHASE_AFTER_FALLING_COUNTERED;
+                    add(442, u64::from(after_falling));
+                    let (r, g, b) = (r64[k], g64[k], b64[k]);
+                    if band.is_red_prev(base + k) { add(443, 1); continue; }
+                    if r < min_u8 { add(444, 1); continue; }
+                    if ph == PHASE_AFTER_RISING { add(445, 1); continue; }
+                    let low = light_8(band.table, if after_falling { band.cold[base + k].extreme } else { band.hot[base + k].turning });
+                    let c = light_8(band.table, [r, g, b]);
+                    if c[0] * (low[1] + low[2]) <= low[0] * (c[1] + c[2]) { add(446, 1); continue; }
+                    // No new lowest share and nothing else to note: an exact share and colour would settle it.
+                    add(447, 1);
+                    if proven_uv & (1_u64 << k) == 0 { add(448, 1); continue; }
+                    add(449, 1); add(450, u64::from(after_falling));
+                    let ratio = |x: [u64; 3]| if x[1] + x[2] == 0 { if x[0] == 0 { 0.0 } else { 1e9 } } else { x[0] as f64 / (x[1] + x[2]) as f64 };
+                    let (low, now) = (ratio(low), ratio(c));
+                    for (g, (per, top)) in [(4.0, 30.0), (8.0, 62.0), (16.0, 126.0)].into_iter().enumerate() {
+                        let i = if low == 0.0 { 0.0 } else { ((low.log2() + 4.0) * per).ceil().max(1.0) };
+                        // Settled by these steps.
+                        add(451 + g, u64::from(!(i > top || (i != 0.0 && now <= f64::exp2(i / per - 4.0)))));
+                    }
+                }
+            }
+            if (non_red & uv_init) != 0 && (dk + number as usize) & 7 == 0 {
                 use crate::dbg_count::add;
                 let mut m = non_red & uv_init;
                 let mut fails = [0_u64; 6];
