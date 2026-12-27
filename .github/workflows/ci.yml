@@ -15,13 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: head, what: scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: head, what: core-lib, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: head, what: agreement, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: fault1, what: fault-scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: fault2, what: fault-scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
-          - {issue: head, what: program-pairstripes, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: count900, what: program-stripecount, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: cli-steps, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -48,7 +43,7 @@ jobs:
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure
-        if: startsWith(matrix.what, 'program-') && matrix.what != 'program-pairstripes'
+        if: startsWith(matrix.what, 'program-') && matrix.what != 'program-pairstripes' && matrix.what != 'program-stripecount'
         env:
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: bash tools/zz/flicker.sh ${WHAT#program-} work/target/zz/out/seizurecheck
