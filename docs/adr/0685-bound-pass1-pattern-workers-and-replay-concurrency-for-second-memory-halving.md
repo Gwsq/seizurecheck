@@ -79,7 +79,11 @@ elapsed time was excluded due to external load) with byte-identical JSON output,
 containing three further Pass-1 fixes (alongside intervening lazy red-share, counting and batching
 changes, so the three fixes were not isolated in that comparison) lowered the 21m30s to 24m30s
 passage by `138` MiB and the 111m40s to 116m40s passage by `66` MiB (the full film has not yet been
-measured with that build).
+measured with that build). All of those Pass-1 and full-film peaks were measured under the tighter
+Pass-1 queue (`20..=24`) and burst-worker (`1`/`0`) limits before those Pass-1 limits were restored
+to recover `+18.9%` first-pass elapsed overhead and paired with early `lum_q` return (`OracleOnly`)
+and `MAX_LUM_Q_SPARES = 20` (peaks for the restored Pass-1 state with early `lum_q` return have not
+yet been measured on the full film).
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
 (capping parallel replay workers to 3 instead of up to 4), narrows
@@ -111,14 +115,30 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
      per frame.
 2. **Pass-1 pattern workers, queues and HD replay window (`seizurecheck-core`, `seizurecheck-cli`):**
    - `AsyncPatternBounds` keeps `(threads / 3).clamp(4, 8)` steady workers (`8` on 24 threads; 6
-     workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage), caps
-     `max_burst` to `1` and `flush_max_burst` to `0` on `max_concurrent >= 6` (avoiding extra
-     `100+` MiB tail scratch sets and `caller_scratch` allocation) and lowers burst limits on
-     smaller pools (`max_concurrent < 6`) to `(threads / 6).clamp(1, 2)` steady burst and at most
-     `2` (down from `4`) during flush, and aligns `max_in_flight` to
-     `(max_concurrent * 4).clamp(20, 24)` (`24` on 24 threads) alongside
-     `PhotometryStage::MAX_LUM_Q_SPARES = 24` (down from `64`) so overlapped 20-frame `batch_all6`
-     batches never starve or churn `4.15` MiB `lum_q` planes.
+     workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage),
+     restores `max_burst` to `threads.saturating_sub(max_concurrent + 2).min((threads / 3).max(2))`
+     (`1` on 4 threads / 2 workers), `flush_max_burst` to
+     `threads.saturating_sub(max_concurrent + 1).min(4).max(max_burst)`, and caller-thread draining
+     inside `take_next_blocking`.
+   - `AsyncPatternBounds` sets the default frame-count cap to `(max_concurrent * 8).clamp(48, 80)`
+     (derived from `ALL6_MAX_BATCH_FRAMES = 20`: `48` on 4 to 6 workers and `64` on 8 workers at
+     1080p) bounded by a `512` MiB retained-luminance-byte ceiling tracked across submission,
+     ordered removal, exact/quantized/non-compact/mixed frames, and deferred `ready_pattern`
+     results (scaling 4K to 16 quantized / 8 exact frames and 8K to 4 quantized frames, minimum 1).
+     The earlier tighter Pass-1 limits (`max_burst = 1`, `flush_max_burst = 0`, no caller drain on
+     `max_concurrent >= 6`, `max_in_flight = (max_concurrent * 4).clamp(20, 24)`, and
+     `MAX_LUM_Q_SPARES = 24`) were given up because on three 60-second *Dominion* passages (24
+     threads on 24 processors) they cost `+18.9%` first-pass elapsed time (`14.3` busy processors
+     against `18.3` on the unmodified base: a 20-to-24-frame queue forced every 20-frame All-6
+     batch to drain before submitting the next and starved pattern workers), whereas restoring both
+     the queue and burst workers cut that elapsed overhead to `+1.9%` (`18.2` busy processors,
+     `4,126` MiB peak before early `lum_q` return and the `20`-spare cap).
+   - Proven-clean Pass-1 frames downgrade `BoundPlane::Quantized` to `BoundPlane::OracleOnly`
+     directly on pattern workers and return each `4.1` MiB `Vec<i16>` immediately to
+     `PhotometryStage::lum_q_spares` (preserving the exact `(Frame, Photometer)` oracle for
+     deferred `clears_plateau` and probe-history materialization, while leaving `BoundPlane::Exact`
+     untouched), and `PhotometryStage::MAX_LUM_Q_SPARES` drops from `64` to
+     `ALL6_MAX_BATCH_FRAMES` (`20`) idle planes per photometry stage.
    - `P1B_SYNC_SCRATCH_POOL_CAP` drops from `8` to `6` (`flash/admission.rs`),
      `P1B_INTEGRAL_POOL_CAP` drops from `12` to `6` (`batch_all6.rs`), and `packed_u64_cap` drops
      from `(12288 / bands).clamp(32, 160)` to `(5440 / bands).clamp(64, 80)`.
@@ -145,8 +165,8 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
      (`63` to `126` MiB at 1080p).
    - `AsyncPatternBounds` workers track consecutive frames without a `CompactPlanes` scan and call
      `PreScanScratch::trim_compact()` after `64` calm frames (and `trim_for_idle_ledger()` on
-     burst-worker idle), freeing up to `9 x 16.6` MiB on calm video with zero extra faults during
-     active stripe bursts.
+     burst-worker idle), freeing up to `8 x 16.6` MiB on steady workers during calm video (plus
+     burst-worker scratch on idle) with zero extra faults during active stripe bursts.
    - `compact_recent_range` (`bounds.rs`) chunks parallel scans to `2` concurrent `PreScanScratch`
      instances and `eval_exact_dropped_batch` (`analysis.rs`) chunks to `4` (trimmed back to `2`
      idle scratches via `trim_for_idle_ledger`), eliminating `+400` to `+600` MiB 24-thread
@@ -222,8 +242,11 @@ worker counts to save memory.
   `MapBufferPool` across replay workers cost `+70 s` user time (`+2.6%`) on the 580-second
   passage, lowering `History::MAX_SPARES` to `8` added `+383k` page faults under Ofcom, lowering
   `max_in_flight`/`MAX_LUM_Q_SPARES` below `20`/`24` added `+10.82 M` Pass-1 faults and `+80.4 s`
-  kernel time, and lowering steady pattern workers from `8` to `6` saved only `38` MiB while
-  costing `+28.4 s` user time on stripe-heavy footage.
+  kernel time while holding `max_in_flight` at `20..=24` with `max_burst = 1` /
+  `flush_max_burst = 0` still cost `+18.9%` first-pass elapsed time (solved instead by the
+  `48..=80`-frame / `512` MiB queue and restored burst workers paired with early `lum_q` return
+  and `MAX_LUM_Q_SPARES = 20`), and lowering steady pattern workers from `8` to `6` saved only
+  `38` MiB while costing `+28.4 s` user time on stripe-heavy footage.
 
 ### Run post-Pass-1 pattern replay sequentially on a single worker
 
