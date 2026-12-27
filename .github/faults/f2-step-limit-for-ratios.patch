@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/red.rs b/crates/seizurecheck-core/src/flash/red.rs
+index 327d4937b..01ca1139e 100644
+--- a/crates/seizurecheck-core/src/flash/red.rs
++++ b/crates/seizurecheck-core/src/flash/red.rs
+@@ -5738,7 +5738,7 @@ fn share_pair_slow_tables(
+             }
+             if !red_b
+                 && ((qb == 0 && cur_r >= min_b)
+-                    || (qb <= grey_b && cur_gt_gb && cur_r_u8 >= strict_b))
++                    || (qb <= grey_a.max(grey_b.min(grey_a)) && cur_gt_gb && cur_r_u8 >= strict_b))
+             {
+                 if rb != qb {
+                     b.origins[i] = number - 1;
