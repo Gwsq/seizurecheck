@@ -2586,40 +2586,39 @@ difference counts: the bound took 8 µs instead of 124 for a 1080p frame, the te
 to a fifth of the time, and the parts of all lines of a 1080p frame 0.12 to 0.19 ms instead of 1.3 to
 1.6.
 
-The whole program was measured the same day on one runner of GitHub (4 threads of an AMD EPYC 9V45),
-with the release builds of 7ba44d08 and of this change, all six rule sets, JSON and HTML. The two
-excerpts of *Tears of Steel* have 8 s each, from 2:00 and from 7:00, scaled to 1920 by 1080. With 4
-threads each program ran six times in the order before, after, after, before, with one thread once.
-The instructions are those of the first 36 frames on one thread, counted with Cachegrind:
+The whole program was measured the same day on hosted runners, with the release builds of 7ba44d08 and
+of this change, all six rule sets, JSON and HTML. The two excerpts of *Tears of Steel* have 192
+frames each, from 2:00 and from 7:00, scaled to 1920 by 1080. Film grain gives the search more edges
+to read, so they were measured again with grain from the `noise` filter of FFmpeg (`c0f=t+u`). The
+programs ran in the order before, after, after, before, each six times without grain and ten times
+with it. With `--memory 17GB` and 4 threads the full parallel pass runs, as on a computer with enough
+memory. Cachegrind counted the instructions of the first 36 frames in the same pass:
 
-| Excerpt | Measured | Before | After | Difference |
-| --- | --- | ---: | ---: | ---: |
-| from 2:00 | processor seconds, 4 threads, mean | 16.83 | 16.58 | -1.5% |
-| from 2:00 | processor seconds, 1 thread | 47.50 | 47.16 | -0.7% |
-| from 2:00 | thousand millions of instructions | 97.8 | 94.5 | -3.4% |
-| from 7:00 | processor seconds, 4 threads, mean | 21.00 | 20.73 | -1.3% |
-| from 7:00 | processor seconds, 1 thread | 65.76 | 65.93 | +0.3% |
-| from 7:00 | thousand millions of instructions | 137.3 | 133.2 | -3.0% |
-
-The time hardly shows a gain of this size: on 4 threads the six runs of one program differ by up to
-8%. An earlier round, with a build without one comparison per marked tile, gave -0.2% and -1.8% with
-4 threads, -4.2% and -1.7% with one, and the same instructions. The reports with 1, 4 and 24 threads
-are the same byte for byte, and the peak memory differs by less than 2%.
-
-Film grain gives the search more edges to read. The same excerpts were measured with grain added
-by the `noise` filter of FFmpeg (`c0f=t+u`), at strength 10 on an Intel Xeon Platinum 8370C and at
-strength 25 on an Intel Xeon 6975P-C. Each program ran ten times with 4 threads, in the same order.
-The reports are again the same with 1, 4 and 24 threads:
-
-| Excerpt | Grain | Processor seconds before | After | Difference | Instructions |
+| Full parallel pass | Grain | Processor seconds before | After | Difference | Instructions |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| from 2:00 | 10 | 31.37 | 30.98 | -1.2% | -3.3% |
-| from 7:00 | 10 | 37.75 | 36.69 | -2.8% | -3.2% |
-| from 2:00 | 25 | 32.76 | 32.71 | -0.1% | -3.4% |
-| from 7:00 | 25 | 53.73 | 53.29 | -0.8% | not counted |
+| from 2:00 | none | 15.30 | 15.43 | +0.8% | 0.0% |
+| from 7:00 | none | 18.57 | 17.96 | -3.3% | -1.6% |
+| from 2:00 | 10 | 22.19 | 21.98 | -0.9% | 0.0% |
+| from 7:00 | 10 | 25.74 | 25.15 | -2.3% | -3.7% |
 
-Only in the second row do the times of the two programs not overlap. The last count is missing because
-Valgrind stopped both programs when it could not enlarge its heap segment.
+Only in the last row do the times of the two programs not overlap. The excerpt from 2:00 gains
+nothing. With `--memory 6GB` the small parallel pass runs instead:
+
+| Small parallel pass | Grain | Processor seconds before | After | Difference |
+| --- | ---: | ---: | ---: | ---: |
+| from 2:00 | none | 16.83 | 16.58 | -1.5% |
+| from 7:00 | none | 21.00 | 20.73 | -1.3% |
+| from 2:00 | 10 | 31.37 | 30.98 | -1.2% |
+| from 7:00 | 10 | 37.75 | 36.69 | -2.8% |
+| from 2:00 | 25 | 32.76 | 32.71 | -0.1% |
+| from 7:00 | 25 | 53.73 | 53.29 | -0.8% |
+
+Here only the fourth row doesn't overlap. Rows with different grain ran on different processors, so
+compare times only within a row. On one thread, which measures one frame after the other, the first 36
+frames take 3.4% and 3.0% fewer instructions without grain, and 3.3% and 3.2% fewer with grain 10.
+
+The reports with 1, 4 and 24 threads are the same byte for byte in both passes. The peak memory is at
+most 2% higher.
 
 ### Pictures of the HTML report
 
@@ -3402,7 +3401,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     windows that no bracket rules out.
   * *Measured outcome:* On two excerpts of *Tears of Steel* the processor time with 4 threads changed
     by +0.5% and +0.8%. With film grain added in two strengths it changed by +0.6%, +0.6%, -0.8% and
-    -0.8%, within the spread of the runs. The instructions stayed the same within 0.001%.
+    -0.8%, within the spread of the runs. The instructions stayed the same within 0.001%. All of
+    this was in the small parallel pass, and on one thread for the instructions. The full parallel
+    pass was not measured.
   * *Root cause:* In the search for six pairs of stripes, a third to two thirds of the refined edges
     lie in windows that the brackets rule out. In these excerpts that search is a small part of the
     whole, and every line pays for the comparison.
