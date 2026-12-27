@@ -109,41 +109,70 @@ pub(super) fn read_encoded(
 
 #[derive(Default)]
 struct PictureStore {
-    remaining: u64,
+    /// How many bytes the pictures may have while they are in memory.
+    limit: u64,
+    /// How many bytes they have, in memory or on the disk.
+    bytes: u64,
     images: BTreeMap<u64, (Timestamp, StoredStill)>,
 }
 
 impl PictureStore {
     fn new(bytes: u64) -> Self {
         Self {
-            remaining: bytes,
+            limit: bytes,
+            bytes: 0,
             images: BTreeMap::new(),
         }
     }
 
-    fn insert(&mut self, position: u64, timestamp: Timestamp, encoded: StoredStill) {
-        if self.images.contains_key(&position) {
-            return;
-        }
-        let bytes = encoded.stored_bytes;
-        // The fallback decoder stops at the last missing frame. Retaining
-        // the newest positions minimizes that extra prefix even when replay
-        // presents earlier pattern failures after the flash pass.
-        while self.remaining < bytes
-            && self
-                .images
-                .first_key_value()
-                .is_some_and(|(&oldest, _)| position > oldest)
-        {
-            if let Some((_, (_, evicted))) = self.images.pop_first() {
-                self.remaining = self.remaining.saturating_add(evicted.stored_bytes);
+    /// Drops the oldest pictures until those left, and `more` bytes, fit in the memory set aside.
+    /// Pictures from `before` on stay. Says whether the rest fits.
+    ///
+    /// The fallback decoder stops at the last missing frame. Retaining the newest positions
+    /// minimizes that extra prefix even when replay presents earlier pattern failures after the
+    /// flash pass.
+    fn make_room(&mut self, more: u64, before: u64) -> bool {
+        while self.bytes.saturating_add(more) > self.limit {
+            match self.images.first_entry() {
+                Some(oldest) if *oldest.key() < before => {
+                    let (_, dropped) = oldest.remove();
+                    self.bytes -= dropped.stored_bytes;
+                }
+                _ => return false,
             }
         }
-        if self.remaining >= bytes {
-            self.images.insert(position, (timestamp, encoded));
-            self.remaining -= bytes;
-        }
+        true
     }
+}
+
+/// Keeps a picture in `store`. Those on the disk take no memory, so none of them has to go. Why:
+/// `docs/adr/0674-pictures-on-the-disk-do-not-count-as-memory.md`.
+fn insert(
+    store: &Mutex<PictureStore>,
+    waiting: &WaitingPictures,
+    position: u64,
+    timestamp: Timestamp,
+    encoded: StoredStill,
+) {
+    let mut store = store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if store.images.contains_key(&position) {
+        return;
+    }
+    let bytes = encoded.stored_bytes;
+    if waiting.has_a_file() || store.make_room(bytes, position) {
+        store.bytes += bytes;
+        store.images.insert(position, (timestamp, encoded));
+    }
+}
+
+/// Drops the oldest pictures of a full disk, so that the others fit in the memory set aside.
+fn leave_for_memory(store: &Mutex<PictureStore>) {
+    store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .make_room(0, u64::MAX);
 }
 
 type PictureJob = (u64, Arc<Frame>);
@@ -171,13 +200,11 @@ fn drain_picture_queue(
         let timestamp = frame.timestamp();
         let scaled = scale(&frame);
         drop(frame);
-        let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting) else {
+        let make_room = || leave_for_memory(store);
+        let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting, make_room) else {
             continue;
         };
-        let mut guard = store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.insert(position, timestamp, encoded);
+        insert(store, waiting, position, timestamp, encoded);
     }
 }
 
@@ -211,14 +238,12 @@ impl PictureCapture {
             let scaled = scaled(&frame);
             drop(frame);
             let mut png_scratch = Vec::new();
-            let Some(encoded) = encode_stored(&scaled, &mut png_scratch, &self.waiting) else {
+            let make_room = || leave_for_memory(&self.store);
+            let Some(encoded) = encode_stored(&scaled, &mut png_scratch, &self.waiting, make_room)
+            else {
                 return;
             };
-            let mut guard = self
-                .store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.insert(position, timestamp, encoded);
+            insert(&self.store, &self.waiting, position, timestamp, encoded);
         }
     }
 }
@@ -247,7 +272,8 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    /// Pictures of up to `bytes` in all, kept in `waiting`.
+    /// Pictures kept in `waiting`, of up to `bytes` in all while they are in memory. None are kept
+    /// when that is 0.
     pub(super) fn new(bytes: u64, waiting: WaitingPictures) -> Self {
         Self {
             budget: bytes,
@@ -341,15 +367,13 @@ impl Pictures {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
             drop(frame);
-            let Some(encoded) = encode_stored(&scaled, &mut self.sync_scratch, &self.waiting)
+            let make_room = || leave_for_memory(&self.store);
+            let Some(encoded) =
+                encode_stored(&scaled, &mut self.sync_scratch, &self.waiting, make_room)
             else {
                 return;
             };
-            let mut guard = self
-                .store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.insert(position, timestamp, encoded);
+            insert(&self.store, &self.waiting, position, timestamp, encoded);
         }
     }
 
@@ -433,7 +457,8 @@ fn read_seek_chunk(
                          at a failure than the analysis read",
                     ));
                 }
-                let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) else {
+                let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting, || ())
+                else {
                     return Ok(Some(out));
                 };
                 out.push((target_index, still));
@@ -463,7 +488,7 @@ fn read_seek_chunk(
                  failure than the analysis read",
             ));
         }
-        let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) else {
+        let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting, || ()) else {
             return Ok(Some(out));
         };
         out.push((target_index, still));
@@ -486,7 +511,7 @@ fn encode_decoded_missing(
     if workers == 1 {
         let mut png_scratch = Vec::new();
         for (index, frame) in decoded {
-            if let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) {
+            if let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting, || ()) {
                 images.insert(index, still);
             }
         }
@@ -501,7 +526,7 @@ fn encode_decoded_missing(
             let Some((position, frame)) = decoded.get(idx) else {
                 break;
             };
-            if let Some(still) = encode_stored(&scaled(frame), &mut png_scratch, waiting) {
+            if let Some(still) = encode_stored(&scaled(frame), &mut png_scratch, waiting, || ()) {
                 local.push((*position, still));
             }
         }
@@ -772,15 +797,17 @@ struct StoredStill {
     data: StillData,
 }
 
-/// The frame as a PNG file in `waiting`, or `None` when the pictures were given up.
+/// The frame as a PNG file in `waiting`, or `None` when the pictures were given up. `make_room` is
+/// that of [`WaitingPictures::keep`].
 fn encode_stored(
     scaled: &Scaled,
     png_scratch: &mut Vec<u8>,
     waiting: &WaitingPictures,
+    make_room: impl FnOnce(),
 ) -> Option<StoredStill> {
     scaled.image.encode_png_into(png_scratch);
     let stored_bytes = u64::try_from(png_scratch.len()).unwrap_or(u64::MAX);
-    let data = waiting.keep(png_scratch)?;
+    let data = waiting.keep(png_scratch, make_room)?;
     Some(StoredStill {
         width: scaled.image.width,
         height: scaled.image.height,
@@ -932,14 +959,18 @@ pub(super) fn outline_for(
 
 #[cfg(test)]
 mod tests {
-    use super::{BACKGROUND_QUEUE, BACKGROUND_WORKERS, EightBits, Pictures};
+    use super::{
+        BACKGROUND_QUEUE, BACKGROUND_WORKERS, EightBits, PictureStore, Pictures, StoredStill,
+    };
     use crate::waiting::WaitingPictures;
+    use crate::waiting::tests::on_a_disk;
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
         BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
+    use std::num::NonZeroU32;
     use std::panic::catch_unwind;
-    use std::sync::{Arc, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
 
@@ -1194,6 +1225,61 @@ mod tests {
             !pics_evict.finish_and_check_all(&[make_wanted(0)]),
             "evicted wanted still must report false"
         );
+    }
+
+    /// Pictures of one kilobyte each at the positions from 0, kept in `waiting` with `limit` bytes of
+    /// memory set aside. Gives the positions still kept.
+    fn kept_of(count: u8, limit: u64, waiting: &WaitingPictures) -> Vec<u64> {
+        let one = NonZeroU32::MIN;
+        let store = Mutex::new(PictureStore::new(limit));
+        let time = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        for number in 0..count {
+            let png = vec![number; 1_000];
+            let data = waiting
+                .keep(&png, || super::leave_for_memory(&store))
+                .expect("room for the picture");
+            assert!(
+                waiting.in_memory() <= limit + 1_000,
+                "one more than set aside"
+            );
+            let still = StoredStill {
+                width: one,
+                height: one,
+                factor: 1,
+                stored_bytes: 1_000,
+                data,
+            };
+            super::insert(&store, waiting, u64::from(number), time, still);
+        }
+        let store = store.into_inner().expect("no panic");
+        store.images.into_keys().collect()
+    }
+
+    #[test]
+    fn pictures_on_the_disk_are_all_kept_whatever_memory_is_set_aside() {
+        let (waiting, _) = on_a_disk(100_000, true);
+        assert_eq!(kept_of(6, 1, &waiting), [0, 1, 2, 3, 4, 5]);
+        assert!(waiting.has_a_file());
+    }
+
+    /// The disk has room for four pictures and the memory for three. The oldest are read again
+    /// after the analysis.
+    #[test]
+    fn a_disk_that_fills_up_costs_only_the_oldest_pictures() {
+        let (waiting, _) = on_a_disk(4_500, true);
+        assert_eq!(kept_of(4, 3_000, &waiting), [0, 1, 2, 3]);
+
+        let (waiting, _) = on_a_disk(4_500, true);
+        assert_eq!(kept_of(6, 3_000, &waiting), [3, 4, 5]);
+        assert!(!waiting.has_a_file() && !waiting.gave_up());
+    }
+
+    #[test]
+    fn pictures_in_memory_keep_to_the_memory_set_aside() {
+        assert_eq!(kept_of(6, 3_999, &WaitingPictures::default()), [3, 4, 5]);
     }
 
     #[test]

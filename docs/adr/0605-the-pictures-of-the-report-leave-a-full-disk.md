@@ -12,6 +12,9 @@ Narrowed by [ADR 0603](0603-prores-decodes-on-several-threads-when-their-picture
 file that decodes on several threads, pictures that wait in memory leave room for those the decoder
 threads hold.
 
+Narrowed by [ADR 0674](0674-pictures-on-the-disk-do-not-count-as-memory.md): when the disk fills up during
+the analysis, the oldest pictures are dropped until the others fit in memory, and are decoded again later.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)

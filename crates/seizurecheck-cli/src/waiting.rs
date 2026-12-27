@@ -95,7 +95,10 @@ impl WaitingPictures {
 
     /// Keeps the PNG file `png` until the report is written. `None` when neither the disk nor the
     /// memory has room, and from then on.
-    pub(super) fn keep(&self, png: &[u8]) -> Option<StillData> {
+    ///
+    /// When the disk is full, `make_room` can drop pictures before the others move into memory. It
+    /// runs without the lock of this store.
+    pub(super) fn keep(&self, png: &[u8], make_room: impl FnOnce()) -> Option<StillData> {
         let mut state = self.state();
         if state.gave_up {
             return None;
@@ -103,6 +106,11 @@ impl WaitingPictures {
         let id = state.next;
         state.next += 1;
         let mut kept = state.write(id, png);
+        if !kept && state.file.is_some() {
+            drop(state);
+            make_room();
+            state = self.state();
+        }
         if !kept && state.move_into_memory() {
             kept = state.remember(id, png);
             if !kept {
@@ -156,6 +164,11 @@ impl WaitingPictures {
     }
 
     #[cfg(test)]
+    pub(super) fn in_memory(&self) -> u64 {
+        self.state().in_memory
+    }
+
+    /// Whether the pictures wait on the disk and take no memory.
     pub(super) fn has_a_file(&self) -> bool {
         self.state().file.is_some()
     }
@@ -299,7 +312,7 @@ impl Drop for Waiting {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -309,7 +322,7 @@ mod tests {
     use super::{State, WaitingPictures};
 
     /// The room of a disk that several files share.
-    type Room = Arc<AtomicUsize>;
+    pub(crate) type Room = Arc<AtomicUsize>;
 
     /// A file that takes the room it grows by, writes as much as fits before it fails, as a real
     /// one does, and gives the room back when it goes.
@@ -361,7 +374,7 @@ mod tests {
     }
 
     /// Pictures that wait in a file on a disk with room for `room` bytes.
-    fn on_a_disk(room: usize, readable: bool) -> (WaitingPictures, Room) {
+    pub(crate) fn on_a_disk(room: usize, readable: bool) -> (WaitingPictures, Room) {
         let room = Arc::new(AtomicUsize::new(room));
         let pictures = WaitingPictures::default();
         *pictures.state() = State {
@@ -383,7 +396,11 @@ mod tests {
 
     fn keep(pictures: &WaitingPictures, numbers: std::ops::Range<u8>) -> Vec<StillData> {
         numbers
-            .map(|number| pictures.keep(&png(number)).expect("room for the picture"))
+            .map(|number| {
+                pictures
+                    .keep(&png(number), || ())
+                    .expect("room for the picture")
+            })
             .collect()
     }
 
@@ -391,7 +408,7 @@ mod tests {
     fn assert_unchanged(kept: &[StillData]) {
         for (number, still) in (0..).zip(kept) {
             let in_memory = WaitingPictures::default();
-            let expected = in_memory.keep(&png(number)).expect("no limit");
+            let expected = in_memory.keep(&png(number), || ()).expect("no limit");
             assert_eq!(still.to_string(), expected.to_string(), "picture {number}");
         }
     }
@@ -436,16 +453,28 @@ mod tests {
         assert_eq!(room.load(Ordering::SeqCst), 35);
         assert!(pictures.gave_up());
         assert!(kept[0].to_validated_uri().is_err());
-        assert!(pictures.keep(&png(3)).is_none());
+        assert!(pictures.keep(&png(3), || ()).is_none());
 
         // The same while the pictures are still coming.
         let (pictures, room) = on_a_disk(35, true);
         pictures.may_take(Some(40));
         let _kept = keep(&pictures, 0..4);
         assert!(!pictures.gave_up());
-        assert!(pictures.keep(&png(4)).is_none());
+        assert!(pictures.keep(&png(4), || ()).is_none());
         assert!(pictures.gave_up());
         assert_eq!(room.load(Ordering::SeqCst), 35);
+    }
+
+    /// Memory for three pictures, three on the disk and one more. One dropped in time lets the others move.
+    #[test]
+    fn pictures_dropped_on_a_full_disk_make_room_in_memory_before_the_others_move() {
+        let (pictures, _) = on_a_disk(35, true);
+        pictures.may_take(Some(30));
+        let mut kept = keep(&pictures, 0..3);
+
+        let last = pictures.keep(&png(3), || drop(kept.remove(0)));
+
+        assert!(last.is_some() && !pictures.has_a_file() && !pictures.gave_up());
     }
 
     /// Few pictures wait in memory without a file, until that has no room for them.
@@ -480,7 +509,7 @@ mod tests {
         let mut kept = keep(&pictures, 0..3);
 
         drop(kept.remove(1));
-        kept.insert(1, pictures.keep(&png(1)).expect("room"));
+        kept.insert(1, pictures.keep(&png(1), || ()).expect("room"));
 
         assert_eq!(room.load(Ordering::SeqCst), 5);
         assert!(pictures.has_a_file());
