@@ -2,6 +2,7 @@
 //! stages of luminance transitions and of red transitions. Each stands here with what it keeps
 //! of the newest frames, how the analysis sets it up, and how the analysis fills it for a frame.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::bands::{BAND_ROWS, Bands, same};
@@ -328,6 +329,10 @@ pub(super) fn red_is_within(photometries: &[PhotometryStage], of: usize, within:
     }
 }
 
+/// The most buffers of [`PhotometryStage::block_ranges_in_use`]: enough for the frames that wait
+/// for the pattern check and those it looks back on.
+const MOST_BLOCK_RANGES_IN_USE: usize = 128;
+
 /// The luminance and the saturated-red flag of the newest frames under one
 /// photometric model.
 #[derive(Debug)]
@@ -348,7 +353,8 @@ pub(super) struct PhotometryStage {
     /// shared with async pattern workers so proven-clean frames can return their planes early.
     pub(super) lum_q_spares: Arc<Mutex<Vec<Vec<i16>>>>,
     /// Reusable per-16×16 block `(min, max)` luminance buffers for the All-6 SDR fast path.
-    pub(super) block_range_spares: Vec<Vec<(u32, u32)>>,
+    /// Those of earlier frames, oldest first, which others may still read.
+    block_ranges_in_use: VecDeque<Arc<Vec<(u32, u32)>>>,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane for the newest frame during replay.
     pub(super) replay_lum_q: Vec<i16>,
     /// Whether `replay_lum_q` holds the exact quantized luminance of `luminance.now()`.
@@ -405,7 +411,7 @@ impl PhotometryStage {
             .lum_q_spares
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
-        self.block_range_spares = Vec::new();
+        self.block_ranges_in_use = VecDeque::new();
         self.replay_lum_q = Vec::new();
         self.replay_lum_q_valid = false;
         self.saturated_red.clear();
@@ -431,9 +437,9 @@ impl PhotometryStage {
                 spares.shrink_to_fit();
             }
         }
-        if self.block_range_spares.len() > max_spares {
-            self.block_range_spares.truncate(max_spares);
-            self.block_range_spares.shrink_to_fit();
+        if self.block_ranges_in_use.len() > max_spares {
+            self.block_ranges_in_use.truncate(max_spares);
+            self.block_ranges_in_use.shrink_to_fit();
         }
         trim_serial_block_ranges(max_spares);
     }
@@ -441,22 +447,38 @@ impl PhotometryStage {
     /// Takes a reusable 16×16 block `(min, max)` luminance buffer (allocating only when no spare
     /// of matching length exists). Callers must initialize elements before merging.
     pub(super) fn take_block_range_buffer(&mut self, len: usize) -> Vec<(u32, u32)> {
-        while let Some(buf) = self.block_range_spares.pop() {
-            if buf.len() == len {
-                return buf;
+        // The readers let go of the oldest first.
+        while let Some(oldest) = self.block_ranges_in_use.pop_front() {
+            match Arc::try_unwrap(oldest) {
+                Ok(buffer) if buffer.len() == len => return buffer,
+                Ok(_) => {}
+                Err(oldest) => {
+                    self.block_ranges_in_use.push_front(oldest);
+                    break;
+                }
             }
         }
         vec![(u32::MAX, 0_u32); len]
     }
 
-    /// Recycles a 16×16 block `(min, max)` luminance buffer when no other stage holds a reference.
+    /// Takes back the 16×16 block `(min, max)` luminance buffer of a frame that a newer one
+    /// replaced. The pattern check mostly still reads it, for the frames it looks back on, so it
+    /// waits until the last reader is done. Hand in each buffer once: a second reference to it here
+    /// would count as a reader for ever.
     pub(super) fn recycle_block_ranges(&mut self, ranges: Arc<Vec<(u32, u32)>>) {
-        if self.block_range_spares.len() < 48
-            && !ranges.is_empty()
-            && let Ok(buffer) = Arc::try_unwrap(ranges)
-        {
-            self.block_range_spares.push(buffer);
+        if ranges.is_empty() {
+            return;
         }
+        if self.block_ranges_in_use.len() == MOST_BLOCK_RANGES_IN_USE {
+            self.block_ranges_in_use.pop_front();
+        }
+        self.block_ranges_in_use.push_back(ranges);
+    }
+
+    /// How many buffers wait for their last reader.
+    #[cfg(test)]
+    pub(super) fn block_ranges_in_use(&self) -> usize {
+        self.block_ranges_in_use.len()
     }
 
     /// Takes a reusable `i16` quantized luminance plane buffer (allocating only when no spare exists).
@@ -2739,7 +2761,7 @@ impl Analyzer {
             replay_grey_codes: None,
             luminance: History::new(pixels),
             lum_q_spares: Arc::new(Mutex::new(Vec::new())),
-            block_range_spares: Vec::new(),
+            block_ranges_in_use: VecDeque::new(),
             replay_lum_q: Vec::new(),
             replay_lum_q_valid: false,
             saturated_red: History::new(pixels),
@@ -6645,6 +6667,44 @@ mod tests {
             );
         }
         analyzer.photometries[0].trim_replay_spares(0);
+    }
+
+    #[test]
+    fn a_block_range_buffer_comes_back_once_its_last_reader_is_done() {
+        use std::sync::Arc;
+
+        let format = FrameFormat {
+            width: 64,
+            height: 64,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let mut analyzer =
+            Analyzer::new(&[ITU_R_BT1702_3], ViewingCondition::Default, format).expect("analyzer");
+        let stage = &mut analyzer.photometries[0];
+        let first = Arc::new(stage.take_block_range_buffer(16));
+        let place = first.as_ptr();
+        let reader = Arc::clone(&first);
+        stage.recycle_block_ranges(first);
+        let second = stage.take_block_range_buffer(16);
+        assert_ne!(second.as_ptr(), place, "the reader is not done");
+        assert_eq!(reader[..], [(u32::MAX, 0); 16]);
+        drop(reader);
+        let third = stage.take_block_range_buffer(16);
+        assert_eq!(third.as_ptr(), place, "the reader is done");
+        stage.recycle_block_ranges(Arc::new(third));
+        assert_eq!(stage.take_block_range_buffer(32).len(), 32, "another size");
+        let readers: Vec<_> = (0..200).map(|_| Arc::new(vec![(0, 0); 16])).collect();
+        for buffer in &readers {
+            stage.recycle_block_ranges(Arc::clone(buffer));
+        }
+        assert_eq!(stage.block_ranges_in_use(), super::MOST_BLOCK_RANGES_IN_USE);
     }
 
     #[test]
