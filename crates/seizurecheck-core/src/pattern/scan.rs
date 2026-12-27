@@ -6696,6 +6696,11 @@ fn clear_tile_masks_16(masks: &mut [[u64; 4]], ub: &mut [u16], touched: &mut Vec
 
 /// Evaluates the exact tile-capped coherence upper bound:
 /// `sum_T min(area(T), floor((10 * A_cap[T] + 3 * max_{Q in N_8(T)} A_cap[Q]) / 7))`.
+///
+/// The tiles between the first and the last one of a row have the same area and the same places
+/// around them. They are read as slices without a test for each tile, which the compiler turns into
+/// vectors. In the first row the row below stands in for the missing one above, and in the last row
+/// the other way round: a maximum stays the same when a value is read twice.
 fn eval_tile_coherence_bound(
     ub: &mut [u16],
     tile_cols: usize,
@@ -6707,52 +6712,64 @@ fn eval_tile_coherence_bound(
     if side > 255 {
         return u64::MAX;
     }
-    for tr in 0..tile_rows {
+    for (tr, row) in ub.chunks_exact_mut(tile_cols).take(tile_rows).enumerate() {
         let th = side.min(height - tr * side);
-        let row_base = tr * tile_cols;
-        for tc in 0..tile_cols {
-            let tw = side.min(width - tc * side);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "side <= 255 => area <= 65025"
-            )]
-            let area = (tw * th) as u16;
-            let slot = &mut ub[row_base + tc];
-            if *slot > area {
-                *slot = area;
-            }
+        let (last, whole) = row.split_last_mut().expect("a tile per row");
+        let area = |tw: usize| u16::try_from(tw * th).expect("side <= 255");
+        let whole_area = area(side);
+        for slot in whole {
+            *slot = (*slot).min(whole_area);
         }
+        *last = (*last).min(area(width - (tile_cols - 1) * side));
     }
-    let mut total = 0_u64;
-    for tr in 0..tile_rows {
-        let th = side.min(height - tr * side);
-        let r0 = tr.saturating_sub(1);
-        let r1 = (tr + 1).min(tile_rows - 1);
-        let row_base = tr * tile_cols;
-        for tc in 0..tile_cols {
-            let own = ub[row_base + tc];
-            let c0 = tc.saturating_sub(1);
-            let c1 = (tc + 1).min(tile_cols - 1);
-            let mut nbr_max = 0_u16;
-            for nr in r0..=r1 {
-                let nbase = nr * tile_cols;
-                for nc in c0..=c1 {
-                    if nr == tr && nc == tc {
-                        continue;
-                    }
-                    nbr_max = nbr_max.max(ub[nbase + nc]);
+    let ub = &*ub;
+    let row = |tr: usize| &ub[tr * tile_cols..][..tile_cols];
+    let tile = |tr: usize, tc: usize| {
+        let mut largest = 0_u16;
+        for nr in tr.saturating_sub(1)..=(tr + 1).min(tile_rows - 1) {
+            for nc in tc.saturating_sub(1)..=(tc + 1).min(tile_cols - 1) {
+                if (nr, nc) != (tr, tc) {
+                    largest = largest.max(row(nr)[nc]);
                 }
             }
-            if own == 0 && nbr_max == 0 {
-                continue;
-            }
-            let tw = side.min(width - tc * side);
-            let area = (tw * th) as u64;
-            let bound = (10 * u64::from(own) + 3 * u64::from(nbr_max)) / 7;
-            total = total.saturating_add(bound.min(area));
         }
-    }
-    total
+        let area = side.min(width - tc * side) * side.min(height - tr * side);
+        ((10 * u64::from(row(tr)[tc]) + 3 * u64::from(largest)) / 7).min(area as u64)
+    };
+    let in_slices = tile_cols > 2 && tile_rows > 1 && side <= BOUND_SIDE_IN_U16;
+    (0..tile_rows)
+        .map(|tr| {
+            if !in_slices {
+                return (0..tile_cols).map(|tc| tile(tr, tc)).sum();
+            }
+            let above = row(if tr == 0 { 1 } else { tr - 1 });
+            let below = row(if tr + 1 == tile_rows { tr - 1 } else { tr + 1 });
+            let area = u16::try_from(side * side.min(height - tr * side)).expect("side <= 64");
+            tile(tr, 0)
+                + u64::from(inner_tiles_coherence_bound(above, row(tr), below, area))
+                + tile(tr, tile_cols - 1)
+        })
+        .sum()
+}
+
+/// The largest side of a tile whose bound is computed in 16 bits: `13 * 64 * 64 = 53,248`.
+const BOUND_SIDE_IN_U16: usize = 64;
+
+/// The part of the tiles of one row, without its first and last one, in
+/// [`eval_tile_coherence_bound`]. It is at most the number of pixels in the row of tiles, so it
+/// fits 32 bits. `area` is that of one tile, and no larger value is in the three rows.
+fn inner_tiles_coherence_bound(above: &[u16], own: &[u16], below: &[u16], area: u16) -> u32 {
+    let inner = own.len() - 2;
+    let [a0, a1, a2] = [0, 1, 2].map(|from| &above[from..][..inner]);
+    let [o0, o1, o2] = [0, 1, 2].map(|from| &own[from..][..inner]);
+    let [b0, b1, b2] = [0, 1, 2].map(|from| &below[from..][..inner]);
+    (0..inner)
+        .map(|i| {
+            let outer = a0[i].max(a1[i]).max(a2[i]).max(b0[i]).max(b1[i]).max(b2[i]);
+            let largest = outer.max(o0[i]).max(o2[i]);
+            u32::from(((10 * o1[i] + 3 * largest) / 7).min(area))
+        })
+        .sum()
 }
 
 /// Computes an exact `[lo_at, hi_at)` pixel span covering every pixel of any valid chain
@@ -16821,6 +16838,84 @@ pub(crate) mod tests {
                     drop_s1.two_directional, drop_ref.two_directional,
                     "prune_s0={prune_s0}: Stage-1 dropped.two_directional mismatch"
                 );
+            }
+        }
+    }
+
+    /// The bound as its definition says, one tile and one neighbour at a time.
+    fn tile_coherence_bound_by_definition(
+        ub: &[u16],
+        tile_cols: usize,
+        tile_rows: usize,
+        side: usize,
+        width: usize,
+        height: usize,
+    ) -> u64 {
+        let capped = |r: usize, c: usize| {
+            let area = side.min(width - c * side) * side.min(height - r * side);
+            (u64::from(ub[r * tile_cols + c]).min(area as u64), area)
+        };
+        let mut total = 0;
+        for r in 0..tile_rows {
+            for c in 0..tile_cols {
+                let mut largest = 0;
+                for nr in 0..tile_rows {
+                    for nc in 0..tile_cols {
+                        if (nr, nc) != (r, c) && nr.abs_diff(r) <= 1 && nc.abs_diff(c) <= 1 {
+                            largest = largest.max(capped(nr, nc).0);
+                        }
+                    }
+                }
+                let (own, area) = capped(r, c);
+                total += ((10 * own + 3 * largest) / 7).min(area as u64);
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn the_tile_coherence_bound_is_the_sum_over_every_tile_and_its_neighbours() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut draw = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % below as u64).expect("below a usize")
+        };
+        for side in [1, 2, 7, 15, 16, 17, 32, 63, 64, 65, 128, 254, 255] {
+            for _ in 0..120 {
+                let (tile_cols, tile_rows) = (1 + draw(21), 1 + draw(5));
+                // The last column and the last row of tiles are cut off anywhere.
+                let width = tile_cols * side - draw(side);
+                let height = tile_rows * side - draw(side);
+                let kind = draw(4);
+                let ub: Vec<u16> = (0..tile_cols * tile_rows)
+                    .map(|_| {
+                        let value = match kind {
+                            // Few tiles with stripes, counts up to twice the area, only full tiles.
+                            0 if draw(8) != 0 => 0,
+                            0 | 1 => draw(side * side + 1),
+                            2 => draw(2 * side * side + 1),
+                            _ => usize::from(u16::MAX),
+                        };
+                        u16::try_from(value).unwrap_or(u16::MAX)
+                    })
+                    .collect();
+                let mut read = ub.clone();
+                assert_eq!(
+                    super::eval_tile_coherence_bound(
+                        &mut read, tile_cols, tile_rows, side, width, height
+                    ),
+                    tile_coherence_bound_by_definition(
+                        &ub, tile_cols, tile_rows, side, width, height
+                    ),
+                    "side {side}, {width}x{height}, {ub:?}"
+                );
+                for (i, (&capped, &before)) in read.iter().zip(&ub).enumerate() {
+                    let (c, r) = (i % tile_cols, i / tile_cols);
+                    let area = side.min(width - c * side) * side.min(height - r * side);
+                    assert_eq!(usize::from(capped), usize::from(before).min(area));
+                }
             }
         }
     }
