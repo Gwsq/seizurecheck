@@ -74,6 +74,12 @@ pub struct CheckOptions {
     /// written, outside the memory and outside a `/tmp` that is memory.
     #[doc(hidden)]
     pub picture_cache_dir: Option<PathBuf>,
+    /// Tells the program's allocator whether to give freed memory back to the system at once. The
+    /// check calls it with `true` before it may replay the patterns and with `false` after that, also
+    /// when it ends early. It is for a program that picked its allocator and checks one file at a
+    /// time. Without it the check changes no setting of an allocator.
+    #[doc(hidden)]
+    pub give_back_at_once: Option<fn(bool)>,
 }
 
 impl Default for CheckOptions {
@@ -97,6 +103,7 @@ impl Default for CheckOptions {
             flash_maps: true,
             names: SettingNames::default(),
             picture_cache_dir: None,
+            give_back_at_once: None,
         }
     }
 }
@@ -258,6 +265,7 @@ struct Check {
     flash_maps: bool,
     names: SettingNames,
     picture_cache_dir: Option<PathBuf>,
+    give_back_at_once: Option<fn(bool)>,
 }
 
 impl Check {
@@ -281,6 +289,7 @@ impl Check {
             flash_maps: options.flash_maps,
             names: options.names,
             picture_cache_dir: options.picture_cache_dir.clone(),
+            give_back_at_once: options.give_back_at_once,
         }
     }
 
@@ -938,6 +947,7 @@ fn check_using(
     });
     let frames_read_from_memory = analyzer.frames_read_from_memory();
     analyzer.allow_retry();
+    let mut gives_back_at_once = None;
     let replay_handled_parallel = if let Some(workers) =
         replay_workers(&analyzer, check.threads.get())
     {
@@ -1141,7 +1151,8 @@ fn check_using(
                 }
             };
         if analyzer.release_pass1_buffers_if_ready() {
-            memory::reclaim_heap();
+            gives_back_at_once
+                .get_or_insert_with(|| memory::GivesBackAtOnce::start(check.give_back_at_once));
         }
         if let Some(picture_capture) = pictures.capture_handle() {
             analyzer.replay_parallel_with_pictures(
@@ -1165,7 +1176,8 @@ fn check_using(
     if !replay_handled_parallel {
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {
-            memory::reclaim_heap();
+            gives_back_at_once
+                .get_or_insert_with(|| memory::GivesBackAtOnce::start(check.give_back_at_once));
         }
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
         if !stretches.is_empty() && {
@@ -1200,6 +1212,8 @@ fn check_using(
             }
         }
     }
+    // Another first pass can follow for the same file.
+    drop(gives_back_at_once);
     progress.step("finishing analysis", 85);
     let Some(mut analysis) = file_read
         .finish(analyzer)

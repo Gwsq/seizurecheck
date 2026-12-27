@@ -69,15 +69,7 @@ pub fn reclaim_heap() {
     // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
     // In a program that uses the library with another allocator this finds nothing to give back.
     #[cfg(target_env = "musl")]
-    {
-        #[expect(
-            unsafe_code,
-            reason = "mi_collect takes no pointer, may run on any thread, and only frees unused memory"
-        )]
-        unsafe {
-            libmimalloc_sys::mi_collect(true);
-        }
-    }
+    mimalloc::collect(true);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
@@ -93,6 +85,33 @@ pub fn reclaim_heap() {
         )]
         unsafe {
             let _ = malloc_trim(0);
+        }
+    }
+}
+
+/// While this lives, the program gives freed memory back to the system at once, if it said how. The
+/// replay of the patterns holds the most memory while many of its buffers come and go, and freed
+/// memory that waits counts on top.
+/// Why: `docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md`.
+pub struct GivesBackAtOnce(Option<fn(bool)>);
+
+impl GivesBackAtOnce {
+    /// `set` is [`CheckOptions::give_back_at_once`](crate::CheckOptions::give_back_at_once). What is
+    /// free already goes back in any program.
+    pub fn start(set: Option<fn(bool)>) -> Self {
+        if let Some(set) = set {
+            set(true);
+        }
+        // After the change, so that nothing starts to wait in between.
+        reclaim_heap();
+        Self(set)
+    }
+}
+
+impl Drop for GivesBackAtOnce {
+    fn drop(&mut self) {
+        if let Some(set) = self.0 {
+            set(false);
         }
     }
 }
