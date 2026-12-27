@@ -364,8 +364,71 @@ pub(crate) fn quantize_row(src: &[u32], dst: &mut [i16]) {
 pub(super) struct EdgeQ {
     at_and_flags: u16,
     extreme: i16,
-    cur: i16,
-    prev: i16,
+    samples: Samples,
+}
+
+/// The samples at an edge, before it and, if the scan had it at hand, after it, in ten bits each: the
+/// six lowest bits are left out. Bit 30 says whether the one after it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Samples(u32);
+
+impl Samples {
+    const HAS_NEXT: u32 = 1 << 30;
+
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "three shifts beside every pushed edge"
+    )]
+    const fn coarse(sample: i16) -> u32 {
+        (sample.wrapping_add(i16::MAX).cast_unsigned() >> 6) as u32
+    }
+
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "three shifts beside every pushed edge"
+    )]
+    const fn new(cur: i16, prev: i16) -> Self {
+        Self(Self::coarse(cur) | Self::coarse(prev) << 10)
+    }
+
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "three shifts beside every pushed edge"
+    )]
+    fn with_next(self, next: Option<i16>) -> Self {
+        next.map_or(self, |next| {
+            Self(self.0 | Self::coarse(next) << 20 | Self::HAS_NEXT)
+        })
+    }
+
+    /// The samples of the edge one place on, whose next sample nobody has looked at.
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a shift beside every bracket")]
+    const fn moved_on(self) -> Self {
+        Self((self.0 >> 20 & 0x3FF) | (self.0 & 0x3FF) << 10)
+    }
+
+    /// Where the sample in ten bits from `shift` on lies against the middle of two extremes, of
+    /// which `sum` is the sum: past it (1), before it (-1) or too close to tell (0). For the sum and
+    /// a sample `u` in `0..=65535`, past a rising edge's middle is `2u >= sum + 2`, before it
+    /// `2u + 2 <= sum`. The six bits left out add 0 to 63 to `u`.
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "the test of every bracket")]
+    fn side(self, shift: u32, sum: i32, rising: bool) -> i32 {
+        let least = ((self.0 >> shift & 0x3FF) << 7).cast_signed();
+        let side = i32::from(least >= sum + 2) - i32::from(least + 126 + 2 <= sum);
+        if rising { side } else { -side }
+    }
+}
+
+/// The sum of two extremes, each counted from 0.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "the test of every bracket")]
+fn sum_of_extremes(a: i16, b: i16) -> i32 {
+    i32::from(a) + i32::from(b) + 2 * i32::from(i16::MAX)
 }
 
 impl EdgeQ {
@@ -375,8 +438,7 @@ impl EdgeQ {
         Self {
             at_and_flags: REFINED_BIT_Q,
             extreme: i16::MIN,
-            cur: i16::MIN,
-            prev: i16::MIN,
+            samples: Samples::new(i16::MIN, i16::MIN),
         }
     }
 
@@ -390,8 +452,33 @@ impl EdgeQ {
         Self {
             at_and_flags: ((at as u16) & AT_MASK_Q) | if rising { RISING_BIT_Q } else { 0 },
             extreme: i16::MIN,
-            cur,
-            prev,
+            samples: Samples::new(cur, prev),
+        }
+    }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "tiny edge accessor")]
+    fn with_next(mut self, next: Option<i16>) -> Self {
+        self.samples = self.samples.with_next(next);
+        self
+    }
+
+    /// A stand-in for one sample: `past` or `before` if its ten bits tell the side of the middle, else
+    /// what `read` finds in the picture.
+    #[inline]
+    fn sample_for<T>(
+        self,
+        extreme_before: i16,
+        shift: u32,
+        past: T,
+        before: T,
+        read: impl FnOnce() -> T,
+    ) -> T {
+        let sum = sum_of_extremes(extreme_before, self.extreme);
+        match self.samples.side(shift, sum, self.rising()) {
+            1 => past,
+            -1 => before,
+            _ => read(),
         }
     }
 
@@ -452,6 +539,8 @@ impl EdgeQ {
     )]
     fn set_at_unrefined(&mut self, at: usize) {
         self.at_and_flags = (self.at_and_flags & RISING_BIT_Q) | ((at as u16) & AT_MASK_Q);
+        // The sample after the edge was the one after its old place.
+        self.samples.0 &= !Samples::HAS_NEXT;
     }
 
     #[inline(always)]
@@ -632,13 +721,14 @@ impl HotLaneQ {
         at: usize,
         value: i16,
         prev: i16,
+        next: Option<i16>,
         rising: bool,
         extreme: i16,
         lo: &mut i16,
         hi: &mut i16,
     ) {
         edges.last_mut().expect("stripe").extreme = extreme;
-        edges.push(EdgeQ::new(at, rising, value, prev));
+        edges.push(EdgeQ::new(at, rising, value, prev).with_next(next));
         if rising {
             *lo = i16::MAX;
             *hi = value;
@@ -699,7 +789,7 @@ impl HotLaneQ {
                     } else {
                         prev_or_sentinel
                     };
-                    Self::push_edge_3state(edges, at, value, prev, false, h, lo, hi);
+                    Self::push_edge_3state(edges, at, value, prev, None, false, h, lo, hi);
                 }
             }
         } else if h == i16::MIN {
@@ -730,7 +820,7 @@ impl HotLaneQ {
                     } else {
                         prev_or_sentinel
                     };
-                    Self::push_edge_3state(edges, at, value, prev, true, l, lo, hi);
+                    Self::push_edge_3state(edges, at, value, prev, None, true, l, lo, hi);
                 }
             }
         } else {
@@ -764,7 +854,7 @@ impl HotLaneQ {
                     prev_or_sentinel
                 };
                 let extreme = if rising { nl } else { nh };
-                Self::push_edge_3state(edges, at, value, prev, rising, extreme, lo, hi);
+                Self::push_edge_3state(edges, at, value, prev, None, rising, extreme, lo, hi);
             } else {
                 *lo = nl;
                 *hi = nh;
@@ -906,6 +996,7 @@ impl HotLaneQ {
             at,
             value,
             prev,
+            None,
             rising,
             extreme,
             &mut wlo,
@@ -1138,7 +1229,17 @@ impl HotLaneQ {
                         }
                     }
                     if value <= limits.peer_q {
-                        Self::push_edge_3state(&mut self.edges, at, value, prev, false, nh, lo, hi);
+                        Self::push_edge_3state(
+                            &mut self.edges,
+                            at,
+                            value,
+                            prev,
+                            None,
+                            false,
+                            nh,
+                            lo,
+                            hi,
+                        );
                         if has_peer {
                             let peer = &mut peer_pool[self.peer_idx as usize];
                             peer.edges.last_mut().expect("stripe").extreme = nh;
@@ -1198,7 +1299,17 @@ impl HotLaneQ {
                         }
                     }
                     if nl <= limits.peer_q {
-                        Self::push_edge_3state(&mut self.edges, at, value, prev, true, nl, lo, hi);
+                        Self::push_edge_3state(
+                            &mut self.edges,
+                            at,
+                            value,
+                            prev,
+                            None,
+                            true,
+                            nl,
+                            lo,
+                            hi,
+                        );
                         if has_peer {
                             let peer = &mut peer_pool[self.peer_idx as usize];
                             peer.edges.last_mut().expect("stripe").extreme = nl;
@@ -1250,6 +1361,7 @@ impl HotLaneQ {
                             at,
                             value,
                             prev,
+                            None,
                             rising,
                             extreme,
                             lo,
@@ -1653,27 +1765,35 @@ fn fast_edge_bracket_q(edges: &mut [EdgeQ], k: usize) -> (usize, usize) {
     if edge.is_refined() {
         return (at, at);
     }
-    let s = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
-    let c2 = 2 * i32::from(edge.cur);
-    let p2 = 2 * i32::from(edge.prev);
-    let (dc, dp) = if edge.rising() {
-        (c2 - s, p2 - s)
-    } else {
-        (s - c2, s - p2)
-    };
-    if dc >= 2 && dp <= -2 {
+    let sum = sum_of_extremes(edges[k - 1].extreme, edge.extreme);
+    let rising = edge.rising();
+    let cur = edge.samples.side(0, sum, rising);
+    let prev = edge.samples.side(10, sum, rising);
+    if cur > 0 && prev < 0 {
         edges[k].mark_refined();
         return (at, at);
     }
-    let lo = if dc <= -2 {
+    let mut lo = if cur < 0 {
         at + 1
-    } else if dp <= -2 {
+    } else if prev < 0 {
         at
     } else {
         edges[k - 1].at() + 1
     };
-    let hi = if dc >= 2 {
-        at - usize::from(dp >= 2)
+    if cur < 0 && edge.samples.0 & Samples::HAS_NEXT != 0 {
+        let next = edge.samples.side(20, sum, rising);
+        if next > 0 {
+            edges[k].set_at_refined(at + 1);
+            return (at + 1, at + 1);
+        }
+        if next < 0 {
+            edges[k].set_at_unrefined(at + 1);
+            edges[k].samples = edge.samples.moved_on();
+            lo = at + 2;
+        }
+    }
+    let hi = if cur > 0 {
+        at - usize::from(prev > 0)
     } else {
         edges[k + 1].at() - 1
     };
@@ -1897,17 +2017,33 @@ fn refine_single_edge_q(
     stride: usize,
     k: usize,
 ) {
+    if edges[k].is_refined() {
+        return;
+    }
+    fast_edge_bracket_q(edges, k);
     let edge = edges[k];
     if edge.is_refined() {
         return;
     }
     let place = if let Some(pq) = view.plane_q {
-        exact_place_on(pq, Ramp::in_q(edges, k), base, stride, edge.at())
+        exact_place_on(
+            pq,
+            Ramp::in_q(edges, k, pq, base, stride),
+            base,
+            stride,
+            edge.at(),
+        )
     } else {
         let ExactLuminance::Plane(plane) = view.oracle else {
             unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
         };
-        exact_place_on(plane, Ramp::in_u32(edges, k), base, stride, edge.at())
+        exact_place_on(
+            plane,
+            Ramp::in_u32(edges, k, plane, base, stride),
+            base,
+            stride,
+            edge.at(),
+        )
     };
     if let Some(at) = place {
         edges[k].set_at_refined(at);
@@ -1936,8 +2072,9 @@ impl Ramp<i16> {
         clippy::cast_possible_truncation,
         reason = "the sum is in -65534..=+65024, so both thresholds lie strictly in -32767..=+32513"
     )]
-    fn in_q(edges: &[EdgeQ], k: usize) -> Self {
+    fn in_q(edges: &[EdgeQ], k: usize, plane: &[i16], base: usize, stride: usize) -> Self {
         let edge = edges[k];
+        let place = base + edge.at() * stride;
         let sum = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
         let below = (sum >> 1) as i16;
         let above = ((sum + 3) >> 1) as i16;
@@ -1950,16 +2087,21 @@ impl Ramp<i16> {
             flip,
             high,
             low,
-            at_edge: edge.cur ^ flip,
-            before_edge: edge.prev ^ flip,
+            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || {
+                plane[place] ^ flip
+            }),
+            before_edge: edge.sample_for(edges[k - 1].extreme, 10, high, low - 1, || {
+                plane[place - stride] ^ flip
+            }),
         }
     }
 }
 
 impl Ramp<u32> {
     #[inline]
-    fn in_u32(edges: &[EdgeQ], k: usize) -> Self {
+    fn in_u32(edges: &[EdgeQ], k: usize, plane: &[u32], base: usize, stride: usize) -> Self {
         let edge = edges[k];
+        let place = base + edge.at() * stride;
         let sum = from_q_u32(edges[k - 1].extreme) + from_q_u32(edge.extreme);
         let below = (sum >> 1) << 8;
         let above = u32::midpoint(sum, 3) << 8;
@@ -1972,8 +2114,12 @@ impl Ramp<u32> {
             flip,
             high,
             low,
-            at_edge: (from_q_u32(edge.cur) << 8) ^ flip,
-            before_edge: (from_q_u32(edge.prev) << 8) ^ flip,
+            at_edge: edge.sample_for(edges[k - 1].extreme, 0, high, low - 1, || {
+                plane[place] ^ flip
+            }),
+            before_edge: edge.sample_for(edges[k - 1].extreme, 10, high, low - 1, || {
+                plane[place - stride] ^ flip
+            }),
         }
     }
 }
@@ -2178,13 +2324,13 @@ fn refine_for_probe_q_walk(
     need_hi: usize,
 ) -> (usize, usize) {
     if let Some(pq) = view.plane_q {
-        let ramp = Ramp::in_q(edges, k);
+        let ramp = Ramp::in_q(edges, k, pq, base, stride);
         return refine_for_probe_on(edges, pq, ramp, base, stride, k, need_lo, need_hi);
     }
     let ExactLuminance::Plane(plane) = view.oracle else {
         unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
     };
-    let ramp = Ramp::in_u32(edges, k);
+    let ramp = Ramp::in_u32(edges, k, plane, base, stride);
     refine_for_probe_on(edges, plane, ramp, base, stride, k, need_lo, need_hi)
 }
 
@@ -3231,6 +3377,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
                         pos,
                         v,
                         prev_v,
+                        chunk.get(t + 1).copied(),
                         false,
                         peak,
                         &mut lower,
@@ -3239,7 +3386,9 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
                     if PAIR && lane.peer_idx != u32::MAX {
                         let peer = &mut peer_pool[lane.peer_idx as usize];
                         peer.edges.last_mut().expect("stripe").extreme = peak;
-                        peer.edges.push(EdgeQ::new(pos, false, v, prev_v));
+                        peer.edges.push(
+                            EdgeQ::new(pos, false, v, prev_v).with_next(chunk.get(t + 1).copied()),
+                        );
                     }
                     prev_v = v;
                     t += 1;
@@ -3302,6 +3451,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
                         pos,
                         v,
                         prev_v,
+                        chunk.get(t + 1).copied(),
                         true,
                         trough,
                         &mut lower,
@@ -3310,7 +3460,9 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
                     if PAIR && lane.peer_idx != u32::MAX {
                         let peer = &mut peer_pool[lane.peer_idx as usize];
                         peer.edges.last_mut().expect("stripe").extreme = trough;
-                        peer.edges.push(EdgeQ::new(pos, true, v, prev_v));
+                        peer.edges.push(
+                            EdgeQ::new(pos, true, v, prev_v).with_next(chunk.get(t + 1).copied()),
+                        );
                     }
                     prev_v = v;
                     t += 1;
@@ -3353,6 +3505,7 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
                             pos,
                             v,
                             prev_v,
+                            chunk.get(t + 1).copied(),
                             rising,
                             extreme,
                             &mut lower,
@@ -5105,6 +5258,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                         at0 + t,
                         v,
                         prev,
+                        vals.get(t + 1).copied(),
                         false,
                         peak,
                         &mut lower,
@@ -5113,7 +5267,9 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                     if PAIR && lane.peer_idx != u32::MAX {
                         let peer = &mut peer_pool[lane.peer_idx as usize];
                         peer.edges.last_mut().expect("stripe").extreme = peak;
-                        peer.edges.push(EdgeQ::new(at0 + t, false, v, prev));
+                        peer.edges.push(
+                            EdgeQ::new(at0 + t, false, v, prev).with_next(vals.get(t + 1).copied()),
+                        );
                     }
                     t += 1;
                     break;
@@ -5184,6 +5340,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                         at0 + t,
                         v,
                         prev,
+                        vals.get(t + 1).copied(),
                         true,
                         trough,
                         &mut lower,
@@ -5192,7 +5349,9 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                     if PAIR && lane.peer_idx != u32::MAX {
                         let peer = &mut peer_pool[lane.peer_idx as usize];
                         peer.edges.last_mut().expect("stripe").extreme = trough;
-                        peer.edges.push(EdgeQ::new(at0 + t, true, v, prev));
+                        peer.edges.push(
+                            EdgeQ::new(at0 + t, true, v, prev).with_next(vals.get(t + 1).copied()),
+                        );
                     }
                     t += 1;
                     break;
@@ -5246,6 +5405,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                             at0 + t,
                             v,
                             prev,
+                            vals.get(t + 1).copied(),
                             rising,
                             extreme,
                             &mut lower,
@@ -5346,11 +5506,13 @@ fn handle_crossings_step8_q<const PAIR: bool>(
                     rows[t_cross - 1][k]
                 };
                 lane.edges.last_mut().expect("stripe").extreme = ext;
-                lane.edges.push(EdgeQ::new(at0 + t_cross, rising, v, prev));
+                let next = rows.get(t_cross + 1).map(|row| row[k]);
+                let edge = EdgeQ::new(at0 + t_cross, rising, v, prev).with_next(next);
+                lane.edges.push(edge);
                 if PAIR && lane.peer_idx != u32::MAX {
                     let peer = &mut peer_pool[lane.peer_idx as usize];
                     peer.edges.last_mut().expect("stripe").extreme = ext;
-                    peer.edges.push(EdgeQ::new(at0 + t_cross, rising, v, prev));
+                    peer.edges.push(edge);
                 }
                 if ((single_mask >> k) & 1) != 0 {
                     lo8[k] = if rising { i16::MAX } else { t2.after_min[k] };
