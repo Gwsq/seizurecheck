@@ -2413,7 +2413,7 @@ mod tests {
         }
     }
 
-    /// The band that keeps the starts of weak runs against one that forgets them before each tile
+    /// The band that keeps the starts of weak runs against one that forgets them before each frame
     /// and so searches the counter's ring for every run that grows strong.
     #[test]
     #[expect(

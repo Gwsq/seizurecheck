@@ -2306,8 +2306,9 @@ every run that starts weak, which takes 64 bytes for each block of 64 pixels, ab
 tier at 1080p. It only searches where it doesn't know the start. Ten one-minute passages of *Dominion* with
 all six rule sets, `--threads 8` and both reports, sampled every millisecond on 2026-12-27 on 8 reserved
 processors, without the last seconds of each passage: the tier went from 28.0 s to 21.5 s of processor time,
-out of 1,405 s for the whole check. The build after also held three changes that don't touch the tier's code.
-Each passage ran once with each build, so the spread between runs isn't known.
+out of 1,405 s for the whole check. The build after was not published. It held an earlier version of this
+change, which still had a way of its own for tiles without a strong change, and three others that don't touch
+the tier's code. Each passage ran once with each build, so the spread between runs isn't known.
 
 ### The highest count of a failure
 
