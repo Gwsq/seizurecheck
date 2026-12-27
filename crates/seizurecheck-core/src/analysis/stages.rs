@@ -314,12 +314,29 @@ pub(super) fn recycle_lum_q_into(pool: &Mutex<Vec<Vec<i16>>>, pixels: usize, pla
     }
 }
 
+/// Whether every saturated red under the photometric model `of` is one under the model `within`
+/// too. The answer holds for the whole check, so it is worked out once and not for every batch.
+pub(super) fn red_is_within(photometries: &[PhotometryStage], of: usize, within: usize) -> bool {
+    let compare = || {
+        photometries[of]
+            .photometer
+            .red_is_subset_of(&photometries[within].photometer)
+    };
+    match photometries[of].red_is_within.get(within) {
+        Some(known) => *known.get_or_init(compare),
+        None => compare(),
+    }
+}
+
 /// The luminance and the saturated-red flag of the newest frames under one
 /// photometric model.
 #[derive(Debug)]
 pub(super) struct PhotometryStage {
     pub(super) model: PhotometricModel,
     pub(super) photometer: Arc<Photometer>,
+    /// Whether every saturated red under `photometer` is one under that of each of the first two
+    /// stages, once [`red_is_within`] has worked it out.
+    red_is_within: [OnceLock<bool>; 2],
     /// Cached [`GreyCodes`] table derived solely from `photometer` (shared across rule sets).
     pub(super) grey_codes: OnceLock<Arc<crate::pattern::GreyCodes>>,
     /// Reusable pool for precomputed [`GreyCodePlane`] buffers produced in replay Phase 1.
@@ -2716,6 +2733,7 @@ impl Analyzer {
             saturated_red_in_bt709: reads_the_red_share_in_bt709(colour.primaries)
                 .then(|| History::new(pixels)),
             photometer,
+            red_is_within: [const { OnceLock::new() }; 2],
             grey_codes: OnceLock::new(),
             grey_code_pool: Arc::new(crate::pattern::GreyCodePool::default()),
             replay_grey_codes: None,
@@ -3633,10 +3651,7 @@ impl Analyzer {
                 }
             }
         }
-        let dual_photo_b_subset_of_a = num_photos == 2
-            && self.photometries[1]
-                .photometer
-                .red_is_subset_of(&self.photometries[0].photometer);
+        let dual_photo_b_subset_of_a = num_photos == 2 && red_is_within(&self.photometries, 1, 0);
         let dual_photo_tables = (num_photos == 2)
             .then(|| {
                 crate::photometry::DualPhotoTables::new(
