@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 9a754f810..1a991b4e4 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -6933,7 +6933,7 @@ impl Analyzer {
+                                 })
+                             {
+                                 let job = &mut bounds_jobs[frame_bounds_start + rel_idx];
+-                                job.needed = job.needed.and(needed);
++                                job.needed = needed;
+                                 bounds_aliases.push((f, bpos, true, frame_bounds_start + rel_idx));
+                             } else {
+                                 bounds_jobs.push(BoundsSnapJob {

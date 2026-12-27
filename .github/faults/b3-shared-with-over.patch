@@ -1,0 +1,14 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 9a754f810..49af0c18c 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -7019,8 +7019,7 @@ impl Analyzer {
+                                             && j.place == fp_place
+                                     })
+                                 {
+-                                    bounds_jobs[frame_bounds_start + rel_idx].needed =
+-                                        BoundsNeeded::All;
++                                    bounds_jobs[frame_bounds_start + rel_idx].is_near = false;
+                                     bounds_aliases.push((
+                                         f,
+                                         bpos,

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 9a754f810..217fe9782 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -10154,7 +10154,7 @@ fn bounds_at_frame_bs_band(
+             [known.top, known.bottom, known.left, known.right].map(|edge| edge as usize)
+         });
+     let known_rows = known.map(|_| (top - first_row, bottom - first_row));
+-    'top: for row in 0..known_rows.map_or(rows, |(from, _)| from) {
++    'top: for row in 0..known_rows.map_or(rows, |(from, _)| from.saturating_sub(1)) {
+         for bx in 0..blocks_per_row {
+             let m = block_mask(row, bx);
+             if m != 0 {

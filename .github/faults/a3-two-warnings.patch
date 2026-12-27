@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/extended.rs b/crates/seizurecheck-core/src/flash/extended.rs
+index 70b815728..fc859e2c6 100644
+--- a/crates/seizurecheck-core/src/flash/extended.rs
++++ b/crates/seizurecheck-core/src/flash/extended.rs
+@@ -50,7 +50,7 @@ impl BoundsNeeded {
+         match (self, other) {
+             (Self::Nothing, needed) | (needed, Self::Nothing) => needed,
+             (Self::Outside(one), Self::Outside(two)) => {
+-                one.intersection(two).map_or(Self::All, Self::Outside)
++                Self::Outside(one.union(two))
+             }
+             _ => Self::All,
+         }
