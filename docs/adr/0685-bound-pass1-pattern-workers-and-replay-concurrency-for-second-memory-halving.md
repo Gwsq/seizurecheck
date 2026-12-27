@@ -1,0 +1,214 @@
+---
+status: accepted
+date: 2026-12-27
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# Bound Pass-1 pattern workers, replay concurrency and idle pools for the second memory halving
+
+## Context and Problem Statement
+
+[ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
+cut peak resident set size on the full two-hour 1080p *Dominion* film (`179,995` frames at 25 fps,
+all six rule sets, `--threads 24`, JSON and HTML reports enabled) from 20.42 GiB RSS plus 6.30 GiB
+swap down to 8.27 GiB (glibc) and 7.28 GiB (static musl archive at version 0.7.0). martinfrancois
+then asked to halve the feature-film memory footprint again (target `<= 4.13` GiB RSS with zero
+swap) while preserving bit-exact JSON and HTML output and without slowing full-film analysis (which
+must finish under 16 minutes for all six rule sets and under 15 minutes for Ofcom Annex 1 on a
+24-core Linux machine).
+
+Profiling full 1080p *Dominion* and multi-stretch excerpts after version 0.7.0 showed two separate
+peaks:
+
+1. **Parallel pattern replay (`6.24` to `7.28` GiB):** Four concurrent replay workers
+   ([ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)) each
+   held their own `Analyzer`, `MapBufferPool` (`8 x 16.6` MiB), up to 12-frame pipelined batches,
+   up to 128 pretrial frames, and 16 to 24 look-ahead decoder frames, while dead Pass-1 buffers
+   (Pass-1 `PatternDetector` maps, `PhotometryStage` spares, `Staging`, tier run-strength arrays,
+   settled `LazyRedShare` rings, and `PlanePool`) remained resident across the Pass-1 to replay
+   boundary.
+2. **Pass 1 (`5.1` to `5.3` GiB):** High-concurrency Pass-1 runs kept a 256-frame HD `ReplayWindow`
+   (`760` MiB at 1080p) plus concurrent `AsyncWindowReplay`, allocated up to 10+ pattern-bound
+   worker scratch sets (`max_burst` + `flush_max_burst` + `caller_scratch`) with `max_in_flight = 80`
+   and `lum_q_spares = 64`, retained `16.6` MiB `CompactPlanes` per worker and `15.8` MiB
+   `PatternDetector::map`/`scratch_map` after rare dense frames, fanned out `compact_recent_range`
+   and `eval_exact_dropped_batch` across all 24 threads simultaneously, and left glibc's
+   `M_MMAP_THRESHOLD` at 1 MiB.
+
+How should seizurecheck tighten Pass-1 and replay limits, buffer lifetimes and concurrency bounds to
+drive feature-film peak RSS toward 4.13 GiB without changing any verdict or report byte and without
+losing analysis speed?
+
+## Decision Drivers
+
+* Cut full 1080p all-six *Dominion* peak RSS toward `<= 4.13` GiB (half of ADR 0642's 8.27 GiB)
+  with zero swap across both static musl and glibc builds.
+* Preserve bit-exact JSON and HTML reports and identical exit codes across every rule set and
+  thread count.
+* Avoid regressing wall-clock time or CPU work (core-seconds) on *Dominion* passages, respecting
+  the under-16-minute all-six and under-15-minute Ofcom budgets.
+* Keep `seizurecheck-core` free of `unsafe` code (`#![forbid(unsafe_code)]`) and keep deterministic
+  verdict modules free of floating-point arithmetic.
+* Keep the `film_speed` peak-RSS CI ceilings in `docs/performance-baseline.toml` at or below their
+  existing ADR 0642 values (never raising them).
+
+## Considered Options
+
+* Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer release, chunked
+  scratch fan-out, and glibc 256 KiB mmap threshold
+* Keep four concurrent replay workers and shrink per-worker scratch pools (shared `MapBufferPool`,
+  smaller `History::MAX_SPARES`, 6 steady pattern workers)
+* Run post-Pass-1 pattern replay sequentially on a single worker
+
+## Decision Outcome
+
+Chosen option: "Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer
+release, chunked scratch fan-out, and glibc 256 KiB mmap threshold", because it cuts full-film
+replay peak RSS from `6.24` GiB to `3.51` GiB, cuts Pass-1 peak on stripe-heavy 1080p passages by
+34% to 50% (`5.26 -> 3.46` GiB on the 120-second four-hotspot passage; `7.22 -> 3.62` GiB on the
+580-second multi-stretch passage; `4.34` GiB on full *Dominion* before the final three Pass-1
+fixes, which cut a further `138` MiB on the 21m30s to 24m30s spike passage and `66` MiB on the
+111m40s to 116m40s red-flash and uncounted-pattern passage), and matches or improves elapsed wall
+time and CPU work on warmed alternating comparisons with byte-identical reports.
+
+This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
+(capping parallel replay workers to 2 instead of up to 4) and narrows
+[ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
+(replacing the earlier pool, queue, batch and mmap-threshold limits with the measured values below).
+
+1. **Post-Pass-1 replay concurrency and batch bounds (`seizurecheck-core`, `seizurecheck-cli`):**
+   - `replay_worker_count` in `crates/seizurecheck-cli/src/run.rs` returns `2` for `threads >= 8`
+     (was `(threads / 6).clamp(2, 4)`, up to 4 on 24 cores), giving each worker up to 12 threads
+     while halving concurrent replay analyzers, `MapBufferPool`s and double-buffered batches.
+   - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
+     `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
+     multi-worker 1080p `current_batch_cap` drops from `threads.clamp(4, 12)` to
+     `threads.clamp(4, 6)` with `shared_worker_pool` sized to `(photometries * 6).min(total_threads)`
+     (`12` on all six at 24 cores), `batch_replay_chunk_size` caps at `clamp(2, 4)`, and each
+     worker keeps its own `MapBufferPool` (`MAX_POOLED = 8`) rather than sharing one across workers.
+   - `GREY_CODE_POOL_MAX` in `crates/seizurecheck-core/src/pattern/still.rs` drops from `24` to
+     `12`. `History::MAX_SPARES` stays at `16` (`flash/history.rs`) because lowering it to `8` or
+     `12` caused `+383k` minor page faults under Ofcom replay.
+   - `run_precompute_replay_batch` (`analysis.rs`) recycles displaced `split_dual` `lum_q` buffers
+     into empty `worker.witness_lum_q_b` slots instead of dropping and re-faulting `4.1` MiB planes
+     per frame.
+2. **Pass-1 pattern workers, queues and HD replay window (`seizurecheck-core`, `seizurecheck-cli`):**
+   - `AsyncPatternBounds` keeps `(threads / 3).clamp(4, 8)` steady workers (`8` on 24 threads; 6
+     workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage), caps
+     `max_burst` to `1` and `flush_max_burst` to `0` on `max_concurrent >= 6` (avoiding extra
+     `100+` MiB tail scratch sets and `caller_scratch` allocation), and aligns `max_in_flight` to
+     `(max_concurrent * 4).clamp(20, 24)` (`24` on 24 threads) alongside
+     `PhotometryStage::MAX_LUM_Q_SPARES = 24` (down from `64`) so overlapped 20-frame `batch_all6`
+     batches never starve or churn `4.15` MiB `lum_q` planes.
+   - `P1B_SYNC_SCRATCH_POOL_CAP` drops from `8` to `6` (`flash/admission.rs`),
+     `P1B_INTEGRAL_POOL_CAP` drops from `12` to `6` (`batch_all6.rs`), and `packed_u64_cap` drops
+     from `(12288 / bands).clamp(32, 160)` to `(5440 / bands).clamp(64, 80)`.
+   - `plan_parallel_schedule` in `run.rs` caps `recent_budget` to `pixels * 96` (`190` MiB, 64
+     frames at 1080p) for HD+ frames (`pixels > 500_000`) while keeping `pixels * 6 * 256` on
+     small frames so low-resolution 256-picture checkpoint tests stay unchanged, and defers
+     in-pass `AsyncWindowReplay` on all-six HD runs (`replay_recent` runs once at end of Pass 1)
+     while slicing in-window replay snapshots to the active stretch range.
+3. **Phase-boundary release, lazy allocation and chunked scratch fan-out (`seizurecheck-core`):**
+   - `release_pass1_flash_only` frees dead Pass-1 flash, counting, detection, tier run-strength,
+     and batch pools before `flush_async_pattern_bounds` drains the final in-flight pattern frames;
+     `release_pass1_buffers` additionally frees Pass-1 `PatternDetector`, `PhotometryStage`,
+     `Staging`, `AsyncWindowReplay`, and settled `LazyRedShare` heap buffers (preserving
+     lightweight status/test counters on settled `LazyRedShare`), and `options.plane_pool.clear()`
+     releases pooled decoder planes after replay.
+   - `Stillness` defers allocation of its per-pixel and per-tile working buffers until the first
+     detailed observation (`ensure_allocated`), keeping Pass-1 bounds-only detectors and
+     motion-synced peers at zero stillness scratch; `Counter::paced_pixels` evaluates directly on
+     bit-sliced counters without unpacking.
+   - `PatternDetector::release_bound_maps` releases Pass-1 `map`, `roles`, `spare_map`, and
+     `recent.1.scratch_map` at Pass-1 bounds startup and whenever a detector leaves `OverMapped`
+     (`63` to `126` MiB at 1080p).
+   - `AsyncPatternBounds` workers track consecutive frames without a `CompactPlanes` scan and call
+     `PreScanScratch::trim_compact()` after `64` calm frames (and `trim_for_idle_ledger()` on
+     burst-worker idle), freeing up to `9 x 16.6` MiB on calm video with zero extra faults during
+     active stripe bursts.
+   - `compact_recent_range` (`bounds.rs`) chunks parallel scans to `2` concurrent `PreScanScratch`
+     instances and `eval_exact_dropped_batch` (`analysis.rs`) chunks to `4` (trimmed back to `2`
+     idle scratches via `trim_for_idle_ledger`), eliminating `+400` to `+600` MiB 24-thread
+     transient spikes.
+4. **glibc allocator threshold (`seizurecheck-cli`):**
+   - `memory::configure_allocator` lowers `M_MMAP_THRESHOLD` on Linux glibc from `1 MiB` to
+     `256 KiB` so sub-megabyte bitmask and block buffers bypass per-thread glibc arenas as well.
+
+### Consequences
+
+* Good, because post-Pass-1 replay peak RSS on full 1080p *Dominion* drops from `6.24` GiB to
+  `3.51` GiB, Pass-1 peak drops by 34% to 50% on 1080p passages, and warmed alternating pairs on
+  the stripe-heavy 120-second passage are slightly faster in wall time, user time, system time and
+  page faults than the unmodified base.
+* Good, because `film_speed` peak RSS drops below the round-10 base at both 4 and 24 threads
+  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom) without raising
+  the ADR 0642 CI ceilings.
+* Bad, because capping `replay_worker_count` to `2` and `current_batch_cap` to `6` limits maximum
+  concurrent stretch parallelism when a video has four or more simultaneous long stretches, though
+  each of the 2 workers now gets 12 threads on a 24-core machine and paired multi-stretch user time
+  stayed neutral or faster.
+* Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
+  unpooled `256 KiB` to `1 MiB` allocations under glibc.
+* Neutral, because `memory.rs` CLI startup memory estimates ([ADR 0576](0576-the-memory-estimates-include-the-map-of-the-flashes.md),
+  [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md),
+  [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) are left untouched
+  here so they can be re-measured cleanly once the combined 1.0.0 allocator and decoder changes
+  settle.
+
+### Confirmation
+
+* `cargo test -p seizurecheck-core --lib -- pattern::detector::bounds::tests analysis::pattern_async::tests pattern::still::tests::far_history_elision_joint_neighbor_ambiguity_caught frame::tests::plane_pool_clear_drops_cached_buffers flash::history::tests::recycle_caps_spares_at_max_spares`
+* `cargo test -p seizurecheck-cli` (including `pictures_in_decoding` and `stripes_that_move_*`)
+* Full `./ci/run ci/check.sh` and `.github/workflows/benchmark.yml`
+* Warmed alternating comparisons and full *Dominion* measurements recorded in
+  [Performance](../performance.md).
+
+## Pros and Cons of the Options
+
+### Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer release, chunked scratch fan-out, and glibc 256 KiB mmap threshold
+
+Halves replay concurrency to 2 workers with 6-frame batches while keeping per-worker `MapBufferPool`
+and 8 steady Pass-1 pattern workers, releases dead buffers at phase boundaries and after calm
+streaks, and chunks parallel scratch fan-out.
+
+* Good, because it removes both the replay peak (`6.24 -> 3.51` GiB) and Pass-1 transient spikes
+  without regressing wall time, CPU time or page faults on stripe-heavy footage.
+* Good, because every bound is covered by fast deterministic unit tests in `ci/run` and adds no
+  external crate dependency.
+* Bad, because it spans multiple pool and lifecycle boundaries across `seizurecheck-core` and
+  `seizurecheck-cli`, requiring care when later speed changes reuse or extend those buffers.
+
+### Keep four concurrent replay workers and shrink per-worker scratch pools (shared `MapBufferPool`, smaller `History::MAX_SPARES`, 6 steady pattern workers)
+
+Keeps up to 4 concurrent replay workers while lowering individual pool caps and steady pattern
+worker counts to save memory.
+
+* Good, because four independent replay stretches can still overlap at once.
+* Bad, because measured ablations proved each individual pool squeeze backfired: sharing one
+  `MapBufferPool` across replay workers cost `+70 s` user time (`+2.6%`) on the 580-second
+  passage, lowering `History::MAX_SPARES` to `8` added `+383k` page faults under Ofcom, lowering
+  `max_in_flight`/`MAX_LUM_Q_SPARES` below `20`/`24` added `+10.82 M` Pass-1 faults and `+80.4 s`
+  kernel time, and lowering steady pattern workers from `8` to `6` saved only `38` MiB while
+  costing `+28.4 s` user time on stripe-heavy footage.
+
+### Run post-Pass-1 pattern replay sequentially on a single worker
+
+Runs detailed pattern replay stretches one at a time on all 24 threads instead of 2 concurrent
+workers.
+
+* Good, because only one replay `Analyzer` and one `MapBufferPool` exist at once.
+* Bad, because a single replay worker cannot saturate 24 threads across serial Phase-2 commits and
+  per-stretch decoder latency, giving away wall seconds needed for the under-16-minute full-film
+  budget.
+
+## More Information
+
+* Full *Dominion* measurements, warmed alternating passage comparisons, and all 12 rejected or
+  abandoned Phase-2 memory experiments are documented in [Performance](../performance.md).
+* Related records:
+  [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md),
+  [ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md),
+  [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md),
+  [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md).

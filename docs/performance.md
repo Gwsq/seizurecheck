@@ -363,6 +363,48 @@ less memory. The JSON reports of the two builds are the same byte for byte.
 With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with the memory reduction above, and
 7% less CPU time. The JSON report is the same as that of version 0.6.0 except for `tool_version`.
 
+#### Second feature-film memory reduction (post-0.7.0)
+
+[ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
+tightens Pass-1 and parallel replay bounds on top of the post-0.7.0 join to halve peak RSS again
+(target `<= 4.13` GiB on full 1080p *Dominion*, all six rule sets, 24 threads, JSON and HTML
+reports enabled) without losing speed. All runs below were verified byte-identical in JSON and HTML
+output against their unmodified base on the same commit (and across 0.7.0 to 0.7.1 differing only in
+`tool_version` with identical HTML byte counts):
+
+* **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
+  six rule sets, 24 threads, musl, JSON + HTML, round 10 `fca747eb3` vs `5512ee35e`, measured
+  2026-12-27):
+
+| Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base (`fca747eb3`, turn 1) | 5.26 GiB (`5,515,600` KiB) | 57.78 s | 818.74 s | 59.15 s | 7.02 M |
+| Head (`5512ee35e`, turn 1) | 3.46 GiB (`3,629,620` KiB) | 56.39 s | 815.64 s | 57.77 s | 6.89 M |
+| Head (`5512ee35e`, turn 2) | 3.48 GiB (`3,651,060` KiB) | 55.38 s | 814.52 s | 57.00 s | 6.93 M |
+| Base (`fca747eb3`, turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
+
+* **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
+  24 threads, musl, JSON + HTML): peak RSS dropped 50.0% from `7.22` GiB (`7,566,836` KiB, replay
+  peaking at `7.22` GiB) at join round 5 (`4d4df7057`) down to `3.62` GiB (`3,791,216` KiB, Pass 1
+  `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern workers (`50a9a31fb` on round 9).
+* **Full 1080p *Dominion*** (`5512ee35e`, musl without mimalloc, 24 threads, JSON + HTML, 2026-12-27;
+  wall time excluded because external browser/FFmpeg load started after minute 8; JSON SHA-256
+  `ced965be2421e5233a8287c694ab0df4403f8d3203ff1ffc9649ca32eb2502d8` matches round 11 bit for bit):
+  Replay peaked at `3.51` GiB (`p95 = 3.29` GiB, median `2.74` GiB, down from `6.24` to `7.26` GiB),
+  post-replay stills/marks/HTML streaming peaked at `0.66` GiB, and Pass 1 peaked at `4.34` GiB
+  (`4,552,416` KiB; `4.25` GiB quiet spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at
+  `t = 1383` s around 111m40s to 116m40s).
+* **Follow-up Pass-1 spike fixes (`5e9d66969` on `7ba44d08a` vs `5512ee35e`, musl, 24 threads, JSON + HTML):**
+  chunking `eval_exact_dropped_batch` to 4 concurrent scratches, idle-trimming worker `CompactPlanes`
+  after 64 calm frames, and releasing Pass-1 `PatternDetector` bound maps cut the 21m30s to 24m30s
+  passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB (`3,399,508` KiB, `-138` MiB, `-8.7` s
+  user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to 116m40s passage from `3.70` GiB
+  (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB, `-6.2` s sys, `-317k` faults).
+* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, `fca747eb3` vs
+  `5512ee35e`):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
+  Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings
+  in `docs/performance-baseline.toml` remain unchanged.
+
 The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
 15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
 time. The operating system of the machine was installed anew after the runs of 2026-12-17 at the top of this
