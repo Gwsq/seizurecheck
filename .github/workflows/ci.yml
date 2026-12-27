@@ -15,7 +15,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: lint, ref: 89661bf4cfb244b1b1b1a85caca747fa3546fe4d}
+          - {issue: head, what: lint, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: core-lib, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: agreement, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: fault1, what: fault-scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: fault2, what: fault-scans, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
+          - {issue: head, what: program-pairstripes, ref: adcab95a3c387eed3dcfb328b137cf2d6c9c12aa}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -38,7 +44,7 @@ jobs:
           mkdir -p target/zz/out target/zz/before
           cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/green.patch ../tools/zz/new1084code.patch target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          case "$WHAT" in program-pair*) git archive fca747eb3 | tar -x -C target/zz/before;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
+          case "$WHAT" in program-pair*) git archive 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a | tar -x -C target/zz/before;; count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Measure

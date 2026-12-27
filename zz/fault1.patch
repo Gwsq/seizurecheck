@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index f7f040ceb..1ad127f2a 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1831,7 +1831,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+         clean_groups,
+         cancelled: false,
+         restart: job.restart,
+-        was_sampled: allow_sampled,
++        was_sampled: allow_sampled && false,
+     });
+ }
+ 

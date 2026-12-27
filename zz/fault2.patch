@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/detector/bounds.rs b/crates/seizurecheck-core/src/pattern/detector/bounds.rs
+index 169df1ed4..f4952f2b6 100644
+--- a/crates/seizurecheck-core/src/pattern/detector/bounds.rs
++++ b/crates/seizurecheck-core/src/pattern/detector/bounds.rs
+@@ -1273,7 +1273,7 @@ pub(crate) fn pre_scan_bound_pair(
+                     compact,
+                     width,
+                     plane,
+-                    crit_b,
++                    crit_a,
+                     band,
+                     &edge_cache[1],
+                     lines,

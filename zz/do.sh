@@ -15,6 +15,8 @@ W=$1; case $W in
  apart) $T --lib -- bands pattern_async; res apart $?;;
  core-lib) $T --lib; res core-lib $?;;
  flash) $T --test flash; res flash $?;;
+ scans) $T --lib -- analysis:: pattern::detector pattern::scan > /tmp/s.txt 2>&1; r=$?; grep -E 'FAILED|panicked|^test result|random_patterns|every_line_at_once|error' /tmp/s.txt | head -40; res scans $r;;
+ fault-scans) $T --lib -- whichever random_patterns lines_that_a_scan > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head; [ $r != 0 ]; res "fault found" $?;;
  agreement) $T --test agreement; res agreement $?;;
  fault-both-started) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true))/';;
  fault-start-without) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true) \& !head.started_after_a_pause())/';;
