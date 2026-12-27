@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -10819,7 +10819,7 @@
+         let photometry = lazy.photometry;
+         let frames: Vec<RedOfFrame<'_>> = frames
+             .iter()
+-            .zip(reduced)
++            .zip(reduced.iter().skip(1).chain(reduced))
+             .map(|(planned, reduced)| RedOfFrame {
+                 number: planned.number,
+                 window_from: planned.window_from,

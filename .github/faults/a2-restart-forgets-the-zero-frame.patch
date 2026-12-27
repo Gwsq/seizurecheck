@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -3391,7 +3391,7 @@
+         self.clear_back_agg();
+         self.back_start_idx = 0;
+         self.frames.clone_from(frames);
+-        self.last_zero_red_frame = last_zero_red_frame;
++        let _ = last_zero_red_frame;
+         self.evicted_up_to = evicted_up_to;
+     }
+ 

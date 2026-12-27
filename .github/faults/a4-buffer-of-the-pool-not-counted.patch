@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2920,7 +2920,6 @@
+                     if let Some(spare) = self.red_bits_spares.pop() {
+                         self.prepared_spares.push(spare);
+                     } else {
+-                        self.ring_buffers_allocated += 1;
+                     }
+                 }
+                 (prepared.mask, prepared.changing)

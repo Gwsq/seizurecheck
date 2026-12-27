@@ -1,0 +1,10 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2697,6 +2697,7 @@
+             self.union
+                 .advance(red.number, red.window_from, mask.as_ref());
+             let changing = self.changing_red(red.number, red.window_from, until - before);
++            self.last_zero_red_frame = self.union.last_zero_red_frame;
+             self.prepared.push_back(PreparedFrame {
+                 number: red.number,
+                 mask,

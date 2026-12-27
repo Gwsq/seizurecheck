@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2679,7 +2679,7 @@
+             red_until.push(until);
+             let before = (red.window_from - 1) as usize;
+             let before = before
+-                .checked_sub(recorded)
++                .checked_sub(recorded + 1)
+                 .map_or_else(|| self.cum_red[before], |place| red_until[place]);
+             let mask = (red.popcount > 0).then(|| {
+                 if self.frame_red_words == 0 || red.bands.iter().all(|b| b.words.is_empty()) {

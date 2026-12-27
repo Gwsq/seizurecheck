@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -1062,7 +1062,7 @@
+ 
+ impl SpareMask {
+     fn cleared(mut self) -> Vec<u64> {
+-        self.words[self.used].fill(0);
++        self.used.clone_from(&(0..0));
+         self.words
+     }
+ }

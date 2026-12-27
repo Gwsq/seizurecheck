@@ -1,0 +1,14 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2730,11 +2730,6 @@
+         if self.prepared.is_empty() {
+             return;
+         }
+-        self.union.restart(
+-            &self.window_frames,
+-            self.last_zero_red_frame,
+-            self.evicted_up_to,
+-        );
+         for mask in self.prepared.drain(..).filter_map(|frame| frame.mask) {
+             mask.recycle(&mut self.prepared_spares, &mut 0);
+         }
