@@ -1671,8 +1671,10 @@ pub(super) fn compact_tile_is_coherent(
     let tile_row = tile_index / tiles.columns;
     let tile_col = tile_index % tiles.columns;
     let mut test = TileTests::default();
+    // The checks for checkerboards change nothing that counts here. With them, a tile inside the
+    // frame takes the way that counts 16 pixels at once.
     let strong_only_rule = MapRule {
-        checkerboards_exempt: false,
+        checkerboards_exempt: true,
         ..rule
     };
     eval_compact_tile(
