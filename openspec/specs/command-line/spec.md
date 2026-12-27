@@ -522,11 +522,7 @@ Neither report SHALL be written when the run ends without a verdict.
 The HTML report SHALL hold, for each failure, a still frame of the failure's first frame and,
 when its last frame is another frame, a still frame of its last frame after it: the frame at the
 failure's end time. Both SHALL have the same area outlined and SHALL be scaled down to at most
-960 pixels wide where the video is wider. The analysis SHALL keep the first and the last frame of a
-flash failure while it reads the file when an HTML report is written, it runs with pattern bounds, and the
-memory set aside for the pictures is enough for one decoded picture. It runs without pattern bounds on fewer
-than four threads, for example, or when no selected rule set has a rule for patterns. Where the report needs
-a frame that was not kept, the command SHALL read it from the file again.
+960 pixels wide where the video is wider.
 
 #### Scenario: A still for a failure
 
@@ -549,11 +545,24 @@ a frame that was not kept, the command SHALL read it from the file again.
 - **WHEN** a failure starts and ends at the same frame
 - **THEN** the command asks for one still frame of it
 
+### Requirement: The frames kept while the file is read
+
+The analysis SHALL keep the first and the last frame of a flash failure while it reads the file when an HTML
+report is written, it runs with pattern bounds, and the memory set aside for the pictures is enough for one
+decoded picture. Where the report needs a frame that was not kept, the command SHALL read it from the file
+again.
+
 #### Scenario: The last frame of a flash failure needs no second reading
 
 - **WHEN** the frames of a video are analysed with pattern bounds, with pictures wanted and memory for
   them, and flash failures end inside the video and at its last frame
 - **THEN** the analysis hands out the first and the last frame of each of them
+
+#### Scenario: A check without pattern bounds
+
+- **WHEN** a user checks a file with `--html` on fewer than four threads, or under WCAG 2.3.1 alone, which has no
+  rule for patterns, and finds a flash failure
+- **THEN** the analysis keeps no frame of it, and the command reads its still frames from the file again
 
 ### Requirement: The memory of the kept pictures
 
