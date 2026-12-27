@@ -2856,14 +2856,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     behind them and no parameter set of the stream allowed single fields. Every other picture was copied
     as before. Reports stayed the same.
   * *Measured outcome:* Decoding two film passages of 60 s and reading every sample took 8 to 9% less
-    processor time, about 0.6 ms a picture. A whole check with all six rule sets did not get faster.
-    `big-buck-bunny-fast-cuts-1080p30.mp4` with 4 threads, 72 to 74 runs with and as many without the copy
-    on each of three hosted runners of the same type: -0.71%, -0.06% and +0.08% processor time. The median
-    peak rose from 1,884, 1,885 and 1,879 MiB to 1,974, 1,974 and 1,972 MiB. Cuts of 24 s of the film with
-    8 threads, 4 runs each: +1.4% and +3.3%, within the scatter of the runs, and a peak about 10 MiB lower.
-  * *Root cause:* Not known. The program that only decoded and read did not predict the whole check.
-  * *Revisit criteria:* Only with a measurement of the whole check first. The change needs `unsafe` code
-    that rests on what FFmpeg's H.264 decoder does with a picture after it returned it.
+    processor time, about 0.6 ms a picture. In a whole check with all six rule sets on 4 threads that shows
+    only on a longer video, and not on every runner. `big-buck-bunny-fast-cuts-1080p30.mp4` (242 frames)
+    took between -0.71% and +0.24% processor time on nine hosted runners. The same clip ten times in a row
+    took -0.60%, -0.91%, -0.53% and -0.03% on four of them and -1.62% and +1.41% on two whose runs varied
+    more. The median peak rose by 81 to 98 MiB on the clip and by 39 to 59 MiB on the long one, from about
+    1.8 and 2.0 GiB. Cuts of 24 s of the film with 8 threads, 4 runs each, took 1.4% and 3.3% more, within
+    the scatter of the runs, with a peak about 10 MiB lower.
+  * *Root cause:* FFmpeg clears each new buffer. While frames hold its buffers it needs more of them, all
+    in the first part of a video. On a short clip that costs what the copy cost.
+  * *Revisit criteria:* When the higher peak is acceptable or gone. The change needs `unsafe` code that
+    rests on what FFmpeg's H.264 decoder does with a picture after it returned it.
 
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto
