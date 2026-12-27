@@ -3435,8 +3435,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     the best threshold catches 37% of the searches that need all lines, and 544 that don't.
   * *Root cause:* (a) The searches it settles are the cheap ones, which need no map. (b) Busy frames
     have many candidates whether they hold patterns or not.
-  * *Revisit criteria:* Only with a sign that tells the two kinds of frame apart before the half is
-    probed.
+  * *Revisited:* What the frame before needed is such a sign, so (b) is built with it
+    ([ADR 0681](adr/0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md)).
+    (a) stays rejected.
 
 * **The missing lines only through the tiles that are still open.**
   * *Counted, not built:* Where half of the lines isn't enough, the search would read the others

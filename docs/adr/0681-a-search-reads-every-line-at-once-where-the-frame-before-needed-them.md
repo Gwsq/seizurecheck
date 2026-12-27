@@ -1,0 +1,101 @@
+---
+status: accepted
+date: 2026-12-27
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# A search for stripes reads every line at once where the frame before needed them
+
+## Context and Problem Statement
+
+The pass over bounds first searches half of the lines of a frame for stripes. Where a bound on what
+the other lines can add stays under the area limit, the frame is settled. Otherwise the search reads
+the other lines too, and often draws a map of all stripes after that. The half was then work on top.
+
+Counted on ten passages of a feature film (15,174 frames, all six rule sets), half of the lines was
+too little in one of five searches, and those took almost half of the processor time of all. What a
+frame needs is known only after its half was searched. Nothing in the frame itself tells it sooner:
+the number of candidate lines finds only 37% of these frames, as
+[the list of rejected attempts](../performance.md) records. How can a search know at its start?
+
+## Decision Drivers
+
+* The report must not depend on the guess, on the number of threads or on their timing.
+* A wrong guess may cost little.
+* No more memory.
+
+## Considered Options
+
+* Follow what the frame before needed
+* Follow the number of candidate lines in the frame
+* Always half of the lines first
+
+## Decision Outcome
+
+Chosen option: "Follow what the frame before needed", because frames of one shot need the same. Of
+4,948 such searches in the ten passages, 4,754 followed another one.
+
+* A search that began with half of the lines records whether that was too little, with the number of
+  its frame. Only the newest frame counts. Frames end out of order, and an older one says nothing new.
+* After a frame where the half was too little, a search reads every line at once.
+* A search that reads every line doesn't show whether half of them would do. So every 16th frame
+  starts with the half whatever the ones before needed.
+* A frame can be searched twice, for two groups of rule sets. The second search follows the first one
+  of the same frame, not the frame before. Where the first needed the map, the second draws it
+  without the bound that comes before it.
+* The guess changes only the order of the work. Each of the three ways ends with a proof that the
+  area stays under the limit, or with the map itself. This holds for any sequence of guesses, so
+  nothing has to wait for the frame before.
+
+### Consequences
+
+* Good, because the lines of a frame that needs them all are read once, side by side.
+* Bad, because after a wrong guess every line of a frame is read where half of them would do.
+* Bad, because the scan for two rule sets at once now starts with half of the lines only where the
+  search before it on the same frame was content with half. So it takes the last steps that
+  [ADR 0497](0497-the-release-check-sees-the-shared-pattern-scan-run.md) counts less often. On
+  `tears-of-steel-credits-crawl.mov` it never does, where it did on 172 frames before. That check
+  uses `big-buck-bunny-fade-to-black-1080p30.mp4` instead: on four threads 175 scans read part of
+  the lines first, 160 knew of unchanged lines and 64 left some out, the same as before this
+  decision. The generated clip of the check has stripes that Ofcom's display shows with too little
+  contrast, and so still takes all four steps.
+* Bad, because which lines are read now depends on when frames end, so the counts of the shared scan
+  differ a little from run to run. The report doesn't.
+
+### Confirmation
+
+`random_patterns_are_the_same_however_each_scan_reads_them` in
+`crates/seizurecheck-core/src/analysis.rs` draws the way of each search at random and compares the
+result with that of an analysis without the pass over bounds. The pictures hold random patches of
+stripes, among them ones that only NHK/JBA sees.
+`a_search_reads_every_line_at_once_after_one_that_needed_them` and
+`what_a_search_needed_follows_from_what_it_found` in
+`crates/seizurecheck-core/src/analysis/pattern_async.rs` check the guess, and
+`a_scan_says_whether_part_of_the_lines_was_too_little` in
+`crates/seizurecheck-core/src/pattern/detector/bounds.rs` checks what it rests on.
+
+## Pros and Cons of the Options
+
+### Follow what the frame before needed
+
+The newest frame that was searched by half decides for the frames after it.
+
+* Good, because it costs one number shared by the threads and no look at the picture.
+* Bad, because it is wrong at a cut, and up to 15 frames late when a pattern leaves.
+
+### Follow the number of candidate lines in the frame
+
+The search counts the lines that could hold a pattern in the half and decides then.
+
+* Good, because it needs nothing from other frames.
+* Bad, because busy frames have many such lines whether they hold patterns or not. It would save at
+  most 0.9% of the search.
+
+### Always half of the lines first
+
+Every search starts with half of the lines.
+
+* Good, because the cost of a frame depends on that frame alone.
+* Bad, because where the half is too little, it was read for nothing.
