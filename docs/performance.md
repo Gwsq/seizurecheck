@@ -2643,6 +2643,27 @@ once for each analysis. That belongs to the planning of a batch, which was only 
 for the decoder, so its gain is not known. The time of a whole check was not measured either. The most memory
 of a single clip differed by up to about 2% in both directions between the same two programs.
 
+### Planes that stay where FFmpeg wrote them
+
+FFmpeg decodes 1080p H.264 video into rows of 1920 and 960 bytes with nothing between them, the same
+bytes a frame has. Since
+[ADR 0629](adr/0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md) a frame then keeps
+FFmpeg's buffers, and no picture is copied. Rows with a gap behind them, video that can hold single
+fields, other codecs and more than 8 bits are still copied.
+
+A small program of its own decoded two passages of 60 s of *Dominion* (1,502 frames each) with four
+decoder threads and read every sample on two more, with up to 80 frames waiting in between. It ran 6 times
+with and 6 times without the copy, in the order without the change, with it, with it, without it, on six
+processors that other work kept off. The table gives the median of the processor time in seconds.
+
+| Passage | With the copy | Without | Difference | Most memory with the copy | Without |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| second of ten | 11.49 | 10.66 | -7% | 76 to 101 MiB | 67 to 70 MiB |
+| ninth of ten | 10.64 | 9.77 | -8% | 74 to 77 MiB | 71 MiB |
+
+That is about 0.6 ms for each picture. A whole check with all six rule sets takes many times as long as
+the decoding, so there the same saving is about half a percent.
+
 ### Fine patterns under WCAG at other sizes than 1080p
 
 [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) leaves transitions in

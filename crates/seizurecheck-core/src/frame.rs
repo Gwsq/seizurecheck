@@ -6,7 +6,9 @@
 //! again.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::num::NonZeroU32;
+use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use crate::colour::{ColourDescription, Matrix, Transfer};
@@ -177,12 +179,107 @@ pub enum Pixels {
         /// How the chroma planes are subsampled.
         subsampling: ChromaSubsampling,
         /// Luma, one byte per pixel.
-        y: Vec<u8>,
+        y: BytePlane,
         /// Blue-difference chroma.
-        cb: Vec<u8>,
+        cb: BytePlane,
         /// Red-difference chroma.
-        cr: Vec<u8>,
+        cr: BytePlane,
     },
+}
+
+/// The samples of an 8-bit plane: bytes of its own, or bytes shared with the decoder that wrote them.
+///
+/// A decoder keeps a picture for as long as later ones refer to it. Sharing its memory spares a copy
+/// of every picture.
+#[derive(Clone)]
+pub struct BytePlane(Held);
+
+#[derive(Clone)]
+enum Held {
+    Owned(Vec<u8>),
+    Shared(Arc<dyn AsRef<[u8]> + Send + Sync + UnwindSafe + RefUnwindSafe>),
+}
+
+impl BytePlane {
+    /// A plane whose samples stay where `held` has them. They must not change while it is held.
+    #[must_use]
+    pub fn shared(held: Arc<dyn AsRef<[u8]> + Send + Sync + UnwindSafe + RefUnwindSafe>) -> Self {
+        Self(Held::Shared(held))
+    }
+
+    /// The bytes of memory that the plane keeps.
+    pub(crate) fn capacity(&self) -> usize {
+        match &self.0 {
+            Held::Owned(bytes) => bytes.capacity(),
+            Held::Shared(_) => self.len(),
+        }
+    }
+
+    /// The bytes, if they are the plane's own.
+    fn into_owned(self) -> Option<Vec<u8>> {
+        match self.0 {
+            Held::Owned(bytes) => Some(bytes),
+            Held::Shared(_) => None,
+        }
+    }
+}
+
+impl std::ops::Deref for BytePlane {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            Held::Owned(bytes) => bytes,
+            Held::Shared(held) => (**held).as_ref(),
+        }
+    }
+}
+
+impl AsRef<[u8]> for BytePlane {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl From<Vec<u8>> for BytePlane {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Held::Owned(bytes))
+    }
+}
+
+impl FromIterator<u8> for BytePlane {
+    fn from_iter<I: IntoIterator<Item = u8>>(samples: I) -> Self {
+        Vec::from_iter(samples).into()
+    }
+}
+
+impl<'a> IntoIterator for &'a BytePlane {
+    type Item = &'a u8;
+    type IntoIter = std::slice::Iter<'a, u8>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl PartialEq for BytePlane {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for BytePlane {}
+
+impl Hash for BytePlane {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+impl fmt::Debug for BytePlane {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(formatter)
+    }
 }
 
 /// A plane of samples, named in errors.
@@ -528,9 +625,9 @@ impl PlanePool {
                 self.put(cr);
             }
             Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
-                self.put_u8(y);
-                self.put_u8(cb);
-                self.put_u8(cr);
+                for bytes in [y, cb, cr].into_iter().filter_map(BytePlane::into_owned) {
+                    self.put_u8(bytes);
+                }
             }
         }
     }
@@ -733,9 +830,9 @@ mod tests {
             };
             Pixels::PlanarYCbCr8 {
                 subsampling,
-                y: plane(4),
-                cb: plane(1),
-                cr: plane(1),
+                y: plane(4).into(),
+                cb: plane(1).into(),
+                cr: plane(1).into(),
             }
         } else {
             let plane = |len| {

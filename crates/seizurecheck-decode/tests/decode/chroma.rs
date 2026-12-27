@@ -142,7 +142,7 @@ fn odd_dimensions_keep_partial_chroma_blocks_and_their_sample_positions() {
             frame.pixels(),
             &Pixels::PlanarYCbCr8 {
                 subsampling,
-                y: vec![63_u8; 25],
+                y: vec![63_u8; 25].into(),
                 cb: cb.iter().map(|&v| u8::try_from(v).unwrap()).collect(),
                 cr: cr.iter().map(|&v| u8::try_from(v).unwrap()).collect(),
             }

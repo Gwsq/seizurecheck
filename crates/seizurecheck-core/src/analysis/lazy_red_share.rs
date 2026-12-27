@@ -13668,9 +13668,9 @@ mod tests {
             },
             Pixels::PlanarYCbCr8 {
                 subsampling,
-                y,
-                cb,
-                cr,
+                y: y.into(),
+                cb: cb.into(),
+                cr: cr.into(),
             },
         )
         .expect("valid PlanarYCbCr8 frame")

@@ -6531,9 +6531,9 @@ mod tests {
                 }
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb,
-                    cr,
+                    y: y.into(),
+                    cb: cb.into(),
+                    cr: cr.into(),
                 }
             } else {
                 let mut rgb = vec![0_u16; width * height * 3];
@@ -6775,9 +6775,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y: vec![y_val; width * height],
-                    cb: vec![128; (width / 2) * (height / 2)],
-                    cr: vec![128; (width / 2) * (height / 2)],
+                    y: vec![y_val; width * height].into(),
+                    cb: vec![128; (width / 2) * (height / 2)].into(),
+                    cr: vec![128; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("frame");

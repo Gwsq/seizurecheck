@@ -264,9 +264,9 @@ fn deeper_samples_are_converted_in_their_depth() {
 fn a_pixel_takes_the_chroma_sample_of_its_block() {
     let stored = Pixels::PlanarYCbCr8 {
         subsampling: ChromaSubsampling::Cs420,
-        y: vec![81, 81, 145, 81, 81, 145],
-        cb: vec![90, 54],
-        cr: vec![240, 34],
+        y: vec![81, 81, 145, 81, 81, 145].into(),
+        cb: vec![90, 54].into(),
+        cr: vec![240, 34].into(),
     };
     let conversion = ColourConversion::new(SD_525, HD, depth(8)).expect("a conversion");
     let frame = conversion.convert(&frame((3, 2), SD_525, 8, stored));

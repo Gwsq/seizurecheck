@@ -9,7 +9,9 @@ informed: [Future maintainers and coding agents working on this repository]
 # Native 8-bit planar Y'CbCr frame storage
 
 Narrowed by [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md): a frame returns its planes itself when it is dropped, and all
-decoders of a file share one `PlanePool`.
+decoders of a file share one `PlanePool`. Narrowed by
+[ADR 0629](0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md): a frame can also keep the
+planes FFmpeg wrote.
 
 ## Context and Problem Statement
 

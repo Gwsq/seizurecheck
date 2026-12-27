@@ -111,9 +111,9 @@ fn thinned(frame: &Frame, shape: Shape) -> Option<Frame> {
             let rows = positions(&rows, 4, v);
             Pixels::PlanarYCbCr8 {
                 subsampling: *subsampling,
-                y: plane(y, width, &across, &down),
-                cb: plane(cb, half, &columns, &rows),
-                cr: plane(cr, half, &columns, &rows),
+                y: plane(y, width, &across, &down).into(),
+                cb: plane(cb, half, &columns, &rows).into(),
+                cr: plane(cr, half, &columns, &rows).into(),
             }
         }
     };

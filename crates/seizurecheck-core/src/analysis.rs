@@ -5380,9 +5380,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb,
-                    cr,
+                    y: y.into(),
+                    cb: cb.into(),
+                    cr: cr.into(),
                 },
             )
             .expect("valid YCbCr8 frame")
@@ -5579,9 +5579,9 @@ mod tests {
                     },
                     Pixels::PlanarYCbCr8 {
                         subsampling: ChromaSubsampling::Cs420,
-                        y,
-                        cb: vec![128_u8; (width / 2) * (height / 2)],
-                        cr: vec![128_u8; (width / 2) * (height / 2)],
+                        y: y.into(),
+                        cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                        cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                     },
                 )
                 .expect("frame"),
@@ -5843,9 +5843,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid YCbCr8 frame")
@@ -6204,9 +6204,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("frame")
@@ -6445,9 +6445,9 @@ mod tests {
             };
             let pixels = Pixels::PlanarYCbCr8 {
                 subsampling: ChromaSubsampling::Cs420,
-                y: plane(0, 1),
-                cb: plane(1, 2),
-                cr: plane(2, 2),
+                y: plane(0, 1).into(),
+                cb: plane(1, 2).into(),
+                cr: plane(2, 2).into(),
             };
             let pts = i64::try_from(frame).expect("few frames");
             Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
@@ -6483,7 +6483,7 @@ mod tests {
                 y: (0..height)
                     .flat_map(|row| (0..width).map(move |column| luma(row, column)))
                     .collect(),
-                cb: vec![128; width * height / 4],
+                cb: vec![128; width * height / 4].into(),
                 // Groups begin once the video has colour.
                 cr: (0..width * height / 4)
                     .map(|at| if at < width / 2 { 140 } else { 128 })
@@ -6577,7 +6577,7 @@ mod tests {
             subsampling: crate::frame::ChromaSubsampling::Cs420,
             cb: chroma(128),
             cr: chroma(140),
-            y,
+            y: y.into(),
         };
         let time_base = TimeBase::new(1, 24).expect("a rate");
         let timestamp = Timestamp { pts, time_base };
@@ -6779,9 +6779,9 @@ mod tests {
                 },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid frame")
@@ -6915,9 +6915,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid frame")
@@ -7193,9 +7193,9 @@ mod tests {
                 },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid frame")
@@ -7798,9 +7798,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y: vec![luma; width * height],
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: vec![luma; width * height].into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid frame")
@@ -7956,9 +7956,9 @@ mod tests {
                 Timestamp { pts, time_base },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y,
-                    cb: vec![128_u8; (width / 2) * (height / 2)],
-                    cr: vec![128_u8; (width / 2) * (height / 2)],
+                    y: y.into(),
+                    cb: vec![128_u8; (width / 2) * (height / 2)].into(),
+                    cr: vec![128_u8; (width / 2) * (height / 2)].into(),
                 },
             )
             .expect("valid frame")

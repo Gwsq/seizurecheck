@@ -475,11 +475,11 @@ fn decoded_one_direction_apart(frame_rate: (u32, u32), apart: usize, width: usiz
                 },
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y: vec![luma; width * 64],
+                    y: vec![luma; width * 64].into(),
                     // Frames are analysed in batches only once one was not grey. Blue makes no
                     // red flash.
-                    cb: vec![136; width / 2 * 32],
-                    cr: vec![120; width / 2 * 32],
+                    cb: vec![136; width / 2 * 32].into(),
+                    cr: vec![120; width / 2 * 32].into(),
                 },
             )
             .expect("a frame")

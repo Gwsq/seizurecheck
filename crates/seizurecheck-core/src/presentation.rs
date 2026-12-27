@@ -365,9 +365,9 @@ fn bob(
             cr,
         } => Pixels::PlanarYCbCr8 {
             subsampling: ChromaSubsampling::Cs444,
-            y: repeat_rows(y, frame.width(), frame.height(), parity),
-            cb: repeat_rows(cb, frame.width(), frame.height(), parity),
-            cr: repeat_rows(cr, frame.width(), frame.height(), parity),
+            y: repeat_rows(y, frame.width(), frame.height(), parity).into(),
+            cb: repeat_rows(cb, frame.width(), frame.height(), parity).into(),
+            cr: repeat_rows(cr, frame.width(), frame.height(), parity).into(),
         },
         Pixels::PlanarYCbCr8 {
             subsampling: ChromaSubsampling::Cs422,
@@ -376,9 +376,9 @@ fn bob(
             cr,
         } => Pixels::PlanarYCbCr8 {
             subsampling: ChromaSubsampling::Cs422,
-            y: repeat_rows(y, frame.width(), frame.height(), parity),
-            cb: repeat_rows(cb, frame.width().div_ceil(2), frame.height(), parity),
-            cr: repeat_rows(cr, frame.width().div_ceil(2), frame.height(), parity),
+            y: repeat_rows(y, frame.width(), frame.height(), parity).into(),
+            cb: repeat_rows(cb, frame.width().div_ceil(2), frame.height(), parity).into(),
+            cr: repeat_rows(cr, frame.width().div_ceil(2), frame.height(), parity).into(),
         },
         Pixels::PlanarYCbCr8 {
             subsampling: ChromaSubsampling::Cs420,
@@ -391,9 +391,9 @@ fn bob(
         {
             Pixels::PlanarYCbCr8 {
                 subsampling: ChromaSubsampling::Cs444,
-                y: repeat_rows(y, frame.width(), frame.height(), parity),
-                cb: repeat_field_chroma(cb, frame.width(), frame.height(), parity),
-                cr: repeat_field_chroma(cr, frame.width(), frame.height(), parity),
+                y: repeat_rows(y, frame.width(), frame.height(), parity).into(),
+                cb: repeat_field_chroma(cb, frame.width(), frame.height(), parity).into(),
+                cr: repeat_field_chroma(cr, frame.width(), frame.height(), parity).into(),
             }
         }
         Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. } => {

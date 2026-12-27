@@ -5,6 +5,8 @@ use seizurecheck_core::frame::{Frame, Pixels};
 
 use crate::support::pattern;
 use crate::support::rawformat::{self, Backdrop, Family, Picture, RawFormat};
+use seizurecheck_decode::Options;
+
 use crate::{frames, once};
 
 /// A fixture and what it was encoded from.
@@ -367,6 +369,41 @@ fn fcc_preserves_every_source_sample() {
     check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
 }
 
+#[test]
+fn frames_keep_their_samples_while_and_after_the_decoder_goes_on() {
+    for name in [
+        "h264-flash-in-every-second-column-of-pixels-3-2.h264",
+        "h264-long-gop.mxf",
+    ] {
+        for decode_threads in [1, 4] {
+            let options = Options {
+                decode_threads,
+                ..once()
+            };
+            // Each frame is copied before the decoder goes on.
+            let copied: Vec<Vec<Vec<u8>>> = crate::open(name, &options)
+                .map(|frame| planes_of_bytes(&frame.unwrap()))
+                .collect();
+            let kept: Vec<Frame> = crate::open(name, &options)
+                .map(|frame| frame.unwrap())
+                .collect();
+            assert!(copied.len() > 1, "{name}");
+            assert_eq!(kept.len(), copied.len(), "{name}");
+            for (index, (kept, copied)) in kept.iter().zip(&copied).enumerate() {
+                assert!(planes_of_bytes(kept) == *copied, "frame {index} of {name}");
+            }
+        }
+    }
+}
+
+/// A copy of the three planes of an 8-bit frame.
+fn planes_of_bytes(frame: &Frame) -> Vec<Vec<u8>> {
+    let Pixels::PlanarYCbCr8 { y, cb, cr, .. } = frame.pixels() else {
+        panic!("no planes of bytes");
+    };
+    [y, cb, cr].map(|plane| plane.to_vec()).to_vec()
+}
+
 /// Where the planes the decoder fills last are in memory, and how many bytes one of them takes.
 fn last_planes(pixels: &Pixels) -> (Vec<usize>, usize) {
     match pixels {
@@ -375,10 +412,9 @@ fn last_planes(pixels: &Pixels) -> (Vec<usize>, usize) {
             vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
             2 * cb.capacity(),
         ),
-        Pixels::PlanarYCbCr8 { cb, cr, .. } => (
-            vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
-            cb.capacity(),
-        ),
+        Pixels::PlanarYCbCr8 { cb, cr, .. } => {
+            (vec![cb.as_ptr() as usize, cr.as_ptr() as usize], cb.len())
+        }
     }
 }
 

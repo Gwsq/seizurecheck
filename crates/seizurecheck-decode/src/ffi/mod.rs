@@ -3362,7 +3362,21 @@ impl Source {
             }
             timestamps.output(facts);
         }
-        Picture::new(frame, facts, layout).map_err(|message| self.fault(message))
+        let picture = Picture::new(frame, facts, layout).map_err(|message| self.fault(message))?;
+        Ok(Picture {
+            finished: self.returns_finished_pictures(),
+            ..picture
+        })
+    }
+
+    /// Whether the decoder is known to write to no picture that it has returned. FFmpeg's H.264
+    /// decoder can return a field picture whose frame still gets its other field
+    /// (`missing_fields` in `h264_field_start` in `libavcodec/h264_slice.c`).
+    fn returns_finished_pictures(&self) -> bool {
+        matches!(
+            &self.packet_rule,
+            PacketRule::H264(numbers) if !numbers.allows_fields()
+        )
     }
 }
 
@@ -4991,6 +5005,9 @@ pub(crate) struct Picture {
     /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
     /// shows in part, so that the step to it is no step of the frame rate.
     after_an_edit_boundary: bool,
+    /// Whether the decoder is known to write no sample of the picture any more. Why:
+    /// `docs/adr/0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md`.
+    finished: bool,
     /// For the first picture the decoder returns, the time code of the MPEG-1 or MPEG-2 group of
     /// pictures header before it, which FFmpeg's `timecode` tag need not give.
     group_time_code: Option<String>,
@@ -5058,6 +5075,7 @@ impl Picture {
             row_bytes,
             rows,
             after_an_edit_boundary: false,
+            finished: false,
             group_time_code: None,
         })
     }
@@ -5129,9 +5147,61 @@ impl Picture {
         }
     }
 
+    /// The first `height` rows of a plane as one piece, if they hold `width` bytes each, nothing
+    /// lies between them and the decoder writes to them no more.
+    pub(crate) fn whole_plane(
+        &self,
+        plane: usize,
+        width: usize,
+        height: usize,
+    ) -> Option<WholePlane> {
+        // SAFETY: `new` checked the frame. `linesize` and `buf` are plain fields of it.
+        let (line_size, owned) = unsafe {
+            let raw = self.frame.as_ptr();
+            ((*raw).linesize[plane], !(*raw).buf[0].is_null())
+        };
+        let one_piece = usize::try_from(line_size) == Ok(width)
+            && self.row_bytes[plane] == width
+            && height <= self.rows[plane]
+            && height > 0;
+        if !self.finished || !owned || !one_piece {
+            return None;
+        }
+        // SAFETY: both frames are valid. The call takes a further reference to each buffer.
+        let frame = unsafe {
+            let mut held = Video::empty();
+            if sys::av_frame_ref(held.as_mut_ptr(), self.frame.as_ptr()) < 0 {
+                return None;
+            }
+            held
+        };
+        Some(WholePlane {
+            frame,
+            plane,
+            bytes: width * height,
+        })
+    }
+
     /// The colours of a palette format: 256 times four bytes.
     pub(crate) fn palette(&self) -> &[u8] {
         self.row(1, 0)
+    }
+}
+
+/// A plane of a decoded frame whose rows follow each other without a gap. It keeps the frame's
+/// buffers. Nobody writes to them while it lives: a decoder writes only to buffers without a further
+/// reference.
+pub(crate) struct WholePlane {
+    frame: Video,
+    plane: usize,
+    bytes: usize,
+}
+
+impl AsRef<[u8]> for WholePlane {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: `whole_plane` checked that the plane has these bytes in one piece. They live as
+        // long as `self.frame`.
+        unsafe { slice::from_raw_parts((*self.frame.as_ptr()).data[self.plane], self.bytes) }
     }
 }
 
@@ -5485,6 +5555,42 @@ mod tests {
             field_order: FieldOrder::TopFieldFirst,
             chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
             field_pictures: false,
+        }
+    }
+
+    #[test]
+    fn a_plane_stays_where_ffmpeg_wrote_it_only_when_nothing_can_change_it_or_lie_between_its_rows()
+    {
+        for (name, shared) in [
+            ("h264-in-mxf-1920-wide.mxf", true),
+            // Rows with a gap behind them.
+            ("h264-portrait-with-a-flash-in-its-block.h264", false),
+            // Sets that allow field pictures.
+            ("h264-in-mxf-1920-wide-interlaced.mxf", false),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let mut source = Source::open(&path, None).unwrap();
+            let picture = source.next_picture().unwrap().unwrap();
+            let size = |length: u32| usize::try_from(length).unwrap();
+            let (width, height) = (size(picture.facts.width), size(picture.facts.height));
+            for (plane, width, height) in [
+                (0, width, height),
+                (1, width / 2, height / 2),
+                (2, width / 2, height / 2),
+            ] {
+                let whole = picture.whole_plane(plane, width, height);
+                assert_eq!(whole.is_some(), shared, "{name}, plane {plane}");
+                assert!(picture.whole_plane(plane, width - 1, height).is_none());
+                assert!(picture.whole_plane(plane, width, height + 1).is_none());
+                if let Some(whole) = whole {
+                    let rows: Vec<u8> = (0..height)
+                        .flat_map(|y| picture.row(plane, y).to_vec())
+                        .collect();
+                    assert_eq!(whole.as_ref(), rows, "{name}, plane {plane}");
+                }
+            }
         }
     }
 

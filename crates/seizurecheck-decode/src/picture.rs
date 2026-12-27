@@ -9,8 +9,10 @@
 //! opaque backdrop, because a frame has no place for opacity. Why:
 //! `docs/adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md`.
 
+use std::sync::Arc;
+
 use seizurecheck_core::colour::Range;
-use seizurecheck_core::frame::{BitDepth, ChromaSubsampling, Pixels, PlanePool};
+use seizurecheck_core::frame::{BitDepth, BytePlane, ChromaSubsampling, Pixels, PlanePool};
 
 use crate::colour::Components;
 use crate::error::DecodeError;
@@ -358,14 +360,17 @@ impl Plan {
         width: usize,
         height: usize,
         pool: &PlanePool,
-    ) -> Result<Vec<u8>, DecodeError> {
+    ) -> Result<BytePlane, DecodeError> {
         self.fits(picture, reader, width)?;
         let len = width * height;
+        if let Some(whole) = picture.whole_plane(reader.plane, width, height) {
+            return Ok(BytePlane::shared(Arc::new(whole)));
+        }
         let mut samples = pool.take_u8(len);
         for y in 0..height {
             samples.extend_from_slice(&picture.row(reader.plane, y)[..width]);
         }
-        Ok(samples)
+        Ok(samples.into())
     }
 
     /// One plane of `width` by `height` samples.
