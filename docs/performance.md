@@ -3482,6 +3482,25 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Lines or frames that need no search at all. 24% of the lookups draw the map
     with its weaker chains, and 44% are on lines where no run of stripes is found in the end.
 
+* **Comparing the brackets of up to 64 edges at once before a line is searched.**
+  * *Tried:* The places that an edge can still have, its bracket, are known without a lookup in the
+    picture. Before the probes of a line, vectors compared the brackets of its next 16, 32, 48 or 64
+    edges, and the search went only to places where no bracket breaks a step. The runs it finds stay the
+    same. The nine variants in "Eager/two-pass window bracket pre-filters" above looked at one bracket
+    after the other instead.
+  * *Measured outcome:* On ten one-minute passages of a feature film in HD with all six rule sets. In a
+    timing program that ran both ways in turn on blocks of 64 lines, the search along a line took 90.0%
+    of its time (84.4% to 94.3% by passage), about 18 of 181 core-seconds, and lookups per edge fell from
+    0.288 to 0.218. The drawing of the map stayed the same. The whole program showed no gain: over 20
+    pairs with two runs of each program, 16 threads on 16 reserved processors, the processor time changed
+    by +0.03% and the elapsed time by +0.06%, with standard errors of 0.53% and 0.66%. The reports were
+    the same in all 80 runs.
+  * *Outcome:* Not taken, because the whole program had to show at least 70 core-seconds less on the
+    film, about 0.4%. The spread of these runs is too wide to rule out a gain of that size.
+  * *Root cause:* Not known. The time of each function in the whole program was not sampled.
+  * *Revisit criteria:* A quieter measurement of the whole program, or samples by function that show the
+    gain. The code with its tests is on the branch `perf/filter-windows-by-brackets`, commit 2d472c232.
+
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
   * *Tried:* Raised `eval_pre_probe_tile_bound` cap from `600` to `1,536`/`2,400`/`4,096` lines;
