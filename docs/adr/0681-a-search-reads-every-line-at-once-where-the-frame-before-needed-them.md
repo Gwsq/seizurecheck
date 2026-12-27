@@ -38,7 +38,8 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
 4,948 such searches in the ten passages, 4,754 followed another one.
 
 * A search that began with half of the lines records whether that was too little, with the number of
-  its frame. Only the newest frame counts. Frames end out of order, and an older one says nothing new.
+  its frame. Only the newest frame counts. Frames end out of order, and an older one says nothing
+  new.
 * After a frame where the half was too little, a search reads every line at once.
 * A search that reads every line doesn't show whether half of them would do. So every 16th frame
   starts with the half whatever the ones before needed.
@@ -59,8 +60,9 @@ Chosen option: "Follow what the frame before needed", because frames of one shot
   `tears-of-steel-credits-crawl.mov` it never does, where it did on 172 frames before. That check
   uses `big-buck-bunny-fade-to-black-1080p30.mp4` instead: on four threads 175 scans read part of
   the lines first, 160 knew of unchanged lines and 64 left some out, the same as before this
-  decision. The generated clip of the check has stripes that Ofcom's display shows with too little
-  contrast, and so still takes all four steps.
+  decision. It does so from 4.5 GB of stated memory on, but not with 3.5 GB. The generated clip of
+  the check has stripes that Ofcom's display shows with too little contrast, and so still takes
+  all four steps.
 * Bad, because which lines are read now depends on when frames end, so the counts of the shared scan
   differ a little from run to run. The report doesn't.
 
