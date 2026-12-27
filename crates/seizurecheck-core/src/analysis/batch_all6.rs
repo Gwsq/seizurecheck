@@ -201,7 +201,7 @@ use super::red_cohorts::{
 };
 use super::rule_state::{links_moving_red, runs_over};
 use super::spans::OverTheLimit;
-use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
+use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, red_is_within};
 use super::tier::{RedBand, RedHistory, RedOverlap};
 use super::{Analyzer, FrameTime, MeasurementPass, frame_pixels};
 use crate::bands::BAND_ROWS;
@@ -971,9 +971,7 @@ impl Analyzer {
                 Some(GradualRed::RedShare { .. }) => return None,
             }
         }
-        let dual_photo_b_subset_of_a = self.photometries[1]
-            .photometer
-            .red_is_subset_of(&self.photometries[0].photometer);
+        let dual_photo_b_subset_of_a = red_is_within(&self.photometries, 1, 0);
         let mut share_pairs: Vec<(usize, usize)> = Vec::new();
         let mut paired = vec![false; self.red_detections.len()];
         for hi in 0..self.red_detections.len() {
@@ -995,11 +993,11 @@ impl Analyzer {
                     )
                     && self.red_detections[lo].distance == self.red_detections[hi].distance
                     && self.red_detections[hi].photometry != self.red_detections[lo].photometry
-                    && self.photometries[self.red_detections[hi].photometry]
-                        .photometer
-                        .red_is_subset_of(
-                            &self.photometries[self.red_detections[lo].photometry].photometer,
-                        )
+                    && red_is_within(
+                        &self.photometries,
+                        self.red_detections[hi].photometry,
+                        self.red_detections[lo].photometry,
+                    )
             }) {
                 paired[lo] = true;
                 paired[hi] = true;
