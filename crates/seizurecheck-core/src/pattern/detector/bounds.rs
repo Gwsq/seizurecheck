@@ -2758,6 +2758,10 @@ impl PatternDetector {
                     }
                     out
                 };
+                scratch_pool.truncate(MAX_BOUND_SCRATCHES);
+                for sc in &mut *scratch_pool {
+                    sc.trim_for_idle_ledger();
+                }
                 for past in range {
                     let frame = &mut recent.0[(past - start) as usize];
                     if let RecentData::Luminance(plane, _) = &frame.data {
@@ -5012,7 +5016,7 @@ mod tests {
         let grey = GreyCodes::new((0_u32..256).map(cd).collect());
         let mut det = PatternDetector::new(key, band, width, width * height, grey);
         let mut staging = Staging::default();
-        // Pre-seed with 6 cold-heavy scratches to verify the pool shrinks/caps at 4.
+        // Pre-seed with 6 dirty scratches to verify the pool caps at 2 and trims every entry.
         let mut scratch_pool: Vec<PreScanScratch> = (0..6)
             .map(|_| PreScanScratch {
                 exact_u32: vec![1; 1024],
@@ -5081,17 +5085,27 @@ mod tests {
 
     #[test]
     fn release_bound_maps_drops_idle_maps_and_recovers_on_scan() {
-        let width = 64_usize;
-        let height = 64_usize;
-        let band = Band::of(
-            &crate::rule_set::OFCOM_ANNEX_1.patterns.expect("ofcom"),
+        use crate::pattern::still::GreyCodes;
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+
+        let width: usize = 64;
+        let height: usize = 64;
+        let band = crate::pattern::Band::new(
             ViewingCondition::Default,
-            width as u32,
-            height as u32,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
         );
+        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
         let key = crate::pattern::DetectorKey {
             photometry: 0,
-            critical_difference: CriticalDifference::Absolute(cd(20)),
+            critical_difference: critical,
             least_pairs: 5,
             checkerboards_exempt: false,
             time_on_screen: Interval::fraction(1, 25),
@@ -5172,14 +5186,23 @@ mod tests {
 
     #[test]
     fn prescan_scratch_compact_uses_and_trim_compact() {
-        let width = 64_usize;
-        let height = 64_usize;
-        let band = Band::of(
-            &crate::rule_set::OFCOM_ANNEX_1.patterns.expect("ofcom"),
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+
+        let width: usize = 160;
+        let height: usize = 96;
+        let band = crate::pattern::Band::new(
             ViewingCondition::Default,
-            width as u32,
-            height as u32,
+            u32::try_from(width).unwrap(),
+            u32::try_from(height).unwrap(),
         );
+        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
         let mut sc = PreScanScratch::default();
         assert!(!sc.has_compact());
         assert_eq!(sc.compact_uses(), 0);
@@ -5201,10 +5224,10 @@ mod tests {
         let _ = scan::compact_planes_presence_view(
             &mut sc.compact,
             width,
-            scan_q::PlaneView::Exact(&plane),
-            CriticalDifference::Absolute(cd(20)),
+            PlaneView::exact(&plane),
+            critical,
             &band,
-            &mut cache,
+            &cache,
             &mut lines,
             5,
             false,

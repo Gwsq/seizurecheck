@@ -66,12 +66,13 @@ losing analysis speed?
 
 Chosen option: "Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer
 release, chunked scratch fan-out, and glibc 256 KiB mmap threshold", because it cuts full-film
-replay peak RSS from `6.24` GiB to `3.51` GiB, cuts Pass-1 peak on stripe-heavy 1080p passages by
-34% to 50% (`5.26 -> 3.46` GiB on the 120-second four-hotspot passage; `7.22 -> 3.62` GiB on the
-580-second multi-stretch passage; `4.34` GiB on full *Dominion* before the final three Pass-1
-fixes, which cut a further `138` MiB on the 21m30s to 24m30s spike passage and `66` MiB on the
-111m40s to 116m40s red-flash and uncounted-pattern passage), and matches or improves elapsed wall
-time and CPU work on warmed alternating comparisons with byte-identical reports.
+replay peak RSS from `6.24` GiB to `3.51` GiB, cuts Pass-1 peak RSS by 34% on the stripe-heavy
+120-second four-hotspot passage (`5.26 -> 3.46` GiB), cuts overall peak RSS by 50% on the
+580-second multi-stretch passage (`7.22 -> 3.62` GiB, where the base peaked during replay), brings
+full *Dominion* down to `4.34` GiB before the final three Pass-1 fixes (which cut a further `138`
+MiB on the 21m30s to 24m30s spike passage and `66` MiB on the 111m40s to 116m40s red-flash and
+uncounted-pattern passage), and matches or improves elapsed wall time and CPU work on warmed
+alternating comparisons with verified report parity.
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
 (capping parallel replay workers to 2 instead of up to 4) and narrows
@@ -139,9 +140,10 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
 ### Consequences
 
 * Good, because post-Pass-1 replay peak RSS on full 1080p *Dominion* drops from `6.24` GiB to
-  `3.51` GiB, Pass-1 peak drops by 34% to 50% on 1080p passages, and warmed alternating pairs on
-  the stripe-heavy 120-second passage are slightly faster in wall time, user time, system time and
-  page faults than the unmodified base.
+  `3.51` GiB, 1080p passage peak RSS drops by 34% on the Pass-1-bound 120-second clip and by 50% on
+  the replay-bound 580-second passage, and warmed alternating pairs on the stripe-heavy 120-second
+  passage are slightly faster in wall time, user time, system time and page faults than the
+  unmodified base.
 * Good, because `film_speed` peak RSS drops below the round-10 base at both 4 and 24 threads
   (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom) without raising
   the ADR 0642 CI ceilings.
@@ -151,7 +153,7 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
   stayed neutral or faster.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
-* Neutral, because `memory.rs` CLI startup memory estimates ([ADR 0576](0576-the-memory-estimates-include-the-map-of-the-flashes.md),
+* Neutral, because `memory.rs` CLI startup memory estimates ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md),
   [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md),
   [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) are left untouched
   here so they can be re-measured cleanly once the combined 1.0.0 allocator and decoder changes

@@ -368,13 +368,12 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
 tightens Pass-1 and parallel replay bounds on top of the post-0.7.0 join to halve peak RSS again
 (target `<= 4.13` GiB on full 1080p *Dominion*, all six rule sets, 24 threads, JSON and HTML
-reports enabled) without losing speed. All runs below were verified byte-identical in JSON and HTML
-output against their unmodified base on the same commit (and across 0.7.0 to 0.7.1 differing only in
-`tool_version` with identical HTML byte counts):
+reports enabled) without losing speed. Parity checks are reported per workload below:
 
 * **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
   six rule sets, 24 threads, musl, JSON + HTML, round 10 `fca747eb3` vs `5512ee35e`, measured
-  2026-12-27):
+  2026-12-27; exit code `1` on all four turns, JSON and HTML reports byte-identical by SHA-256
+  between base and head):
 
 | Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -384,22 +383,27 @@ output against their unmodified base on the same commit (and across 0.7.0 to 0.7
 | Base (`fca747eb3`, turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
 
 * **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
-  24 threads, musl, JSON + HTML): peak RSS dropped 50.0% from `7.22` GiB (`7,566,836` KiB, replay
-  peaking at `7.22` GiB) at join round 5 (`4d4df7057`) down to `3.62` GiB (`3,791,216` KiB, Pass 1
-  `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern workers (`50a9a31fb` on round 9).
-* **Full 1080p *Dominion*** (`5512ee35e`, musl without mimalloc, 24 threads, JSON + HTML, 2026-12-27;
-  wall time excluded because external browser/FFmpeg load started after minute 8; JSON SHA-256
+  24 threads, musl, JSON + HTML; exit code `1`, JSON byte-identical between base and head): overall
+  peak RSS dropped 50.0% from `7.22` GiB (`7,566,836` KiB, peaking in replay) at join round 5
+  (`4d4df7057`) down to `3.62` GiB (`3,791,216` KiB, Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with
+  8 steady pattern workers (`50a9a31fb` on round 9).
+* **Full 1080p *Dominion*** (`5512ee35e`, before the three follow-up Pass-1 fixes below; musl
+  without mimalloc, 24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because
+  external browser/FFmpeg load started after minute 8; JSON SHA-256
   `ced965be2421e5233a8287c694ab0df4403f8d3203ff1ffc9649ca32eb2502d8` matches round 11 bit for bit):
   Replay peaked at `3.51` GiB (`p95 = 3.29` GiB, median `2.74` GiB, down from `6.24` to `7.26` GiB),
   post-replay stills/marks/HTML streaming peaked at `0.66` GiB, and Pass 1 peaked at `4.34` GiB
-  (`4,552,416` KiB; `4.25` GiB quiet spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at
-  `t = 1383` s around 111m40s to 116m40s).
-* **Follow-up Pass-1 spike fixes (`5e9d66969` on `7ba44d08a` vs `5512ee35e`, musl, 24 threads, JSON + HTML):**
-  chunking `eval_exact_dropped_batch` to 4 concurrent scratches, idle-trimming worker `CompactPlanes`
-  after 64 calm frames, and releasing Pass-1 `PatternDetector` bound maps cut the 21m30s to 24m30s
-  passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB (`3,399,508` KiB, `-138` MiB, `-8.7` s
-  user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to 116m40s passage from `3.70` GiB
-  (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB, `-6.2` s sys, `-317k` faults).
+  (`4,552,416` KiB, still `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet spike at
+  `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to 116m40s).
+* **Follow-up Pass-1 spike fixes (`5e9d66969` on `7ba44d08a` vs `5512ee35e` on `fca747eb3`, musl,
+  24 threads, JSON + HTML; exit code `1`, JSON differing only in `tool_version` `0.7.0` to `0.7.1`,
+  equal HTML byte counts; same-base ABBA JSON/HTML SHA-256 parity and full-film confirmation follow
+  after the quiet slot):** chunking `eval_exact_dropped_batch` to 4 concurrent scratches,
+  idle-trimming worker `CompactPlanes` after 64 calm frames, and releasing Pass-1 `PatternDetector`
+  bound maps cut the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB
+  (`3,399,508` KiB, `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to
+  116m40s passage from `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB,
+  `-6.2` s sys, `-317k` faults).
 * **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, `fca747eb3` vs
   `5512ee35e`):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
   Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings
@@ -3988,9 +3992,9 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Tried:* Kept only 2 full `Scratch` entries in `P1B_SYNC_SCRATCH_POOL` and cleared `set`,
     `other_set`, and `cover` (`24.9 MiB` total at 1080p) on the remaining 6 pooled entries in
     `crates/seizurecheck-core/src/flash/admission.rs`.
-  * *Measured outcome:* Added `+16.7 M` Pass-1 minor page faults (`14.59 M -> 25.88 M` in Pass 1)
+  * *Measured outcome:* Added `+11.3 M` Pass-1 minor page faults (`14.59 M -> 25.88 M` in Pass 1)
     and `+36 to +87 s` of Linux kernel time on the 580-second *Dominion* passage (musl).
-    Reverting full-buffer stripping and instead capping the intact pool at 6 entries eliminated all
+    Reverting full-buffer stripping and instead capping the intact pool at 6 entries eliminated those
     `+11.3 M` extra Pass-1 faults (`25.88 M -> 14.59 M`) and cut Pass-1 system time from `149.6 s`
     to `113.2 s` (and `85.3 s` after round 7).
   * *Root cause:* `SynchronyGate::decide_batch_packed` checks out up to 6 `Scratch`es concurrently

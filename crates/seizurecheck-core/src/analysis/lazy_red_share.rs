@@ -4278,33 +4278,17 @@ impl LazyRedShare {
     /// Releases every Pass-1 heap buffer held by a settled `LazyRedShare` while keeping its
     /// lightweight status and diagnostic counters intact.
     pub(super) fn release_pass1_buffers(&mut self) {
-        self.join_bg_worker();
-        self.online_l1 = None;
+        self.release_ring_buffers();
         self.in_memory_l2 = None;
-        self.scratch_tile_counts = Vec::new();
+        self.cohorts = Vec::new();
+        self.affected_rules = Vec::new();
         self.red_popcount = Vec::new();
         self.window_red_union_ub = Vec::new();
         self.window_red_union_exact = Vec::new();
-        self.red_bits_spares = Vec::new();
-        self.or_bits_spares = Vec::new();
-        self.and_bits_spares = Vec::new();
-        self.front_masks = Vec::new();
-        self.window_frames = VecDeque::new();
-        self.recent_evicted = VecDeque::new();
-        self.back_agg_words = Vec::new();
-        self.back_and_words = Vec::new();
         self.window_from = Vec::new();
         self.timestamps = Vec::new();
         self.cum_red = Vec::new();
         self.local_exact_results = Vec::new();
-        self.tile_summaries = VecDeque::new();
-        self.tile_summary_spares = Vec::new();
-        self.scratch_d_tile_counts = Vec::new();
-        self.ring_buffers_allocated = 0;
-        self.or_buffers_allocated = 0;
-        self.and_buffers_allocated = 0;
-        self.back_start_idx = 0;
-        self.back_synced = 0;
     }
 
     /// Whether lazy resolution failed (missing/corrupted replay frame).
