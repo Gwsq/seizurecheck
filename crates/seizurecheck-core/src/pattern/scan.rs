@@ -17943,6 +17943,67 @@ pub(crate) mod tests {
         }
     }
 
+    /// Upright bars whose levels drift a little from bar to bar are a pattern, but none of their
+    /// rows has two equal levels in turn, so the check for such rows finds nothing. The rows must
+    /// still not be noted as free of patterns, or a later scan would pass over them.
+    #[test]
+    fn rows_with_stripes_of_drifting_levels_are_not_noted_as_clean() {
+        use super::{BoundLines, EdgeCache, covered_union};
+        use crate::pattern::Band;
+        use crate::pattern::scan_q::{ExactLuminance, PlaneView, quantize_row};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::viewing_condition::ViewingCondition;
+
+        let rule = |darker_state_below_cd_m2| CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2,
+            bright_state_contrast: None,
+        };
+        let (width, height) = (160_usize, 96_usize);
+        let band = Band::new(ViewingCondition::Default, 160, 96);
+        // The bars fill the first two groups of rows. Short level bars further down give some
+        // columns equal levels in turn, without which rows are not checked for them.
+        let level = |at: usize| match (at / width, at % width) {
+            (0..32, column) => [10, 140][column / 4 % 2] + 3 * (column / 4 % 3),
+            (row @ 48..80, 144..152) => [10, 140][row / 2 % 2],
+            _ => 40,
+        };
+        let plane: Vec<u32> = (0..width * height)
+            .map(|at| u32::try_from(level(at)).unwrap() * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let mut quantized = vec![0_i16; plane.len()];
+        quantize_row(&plane, &mut quantized);
+        let view = PlaneView {
+            oracle: ExactLuminance::Plane(&plane),
+            plane_q: Some(&quantized),
+        };
+        let mut lines: Option<BoundLines> = None;
+        let (results, clean) = covered_union(
+            view,
+            width,
+            [rule(Some(160)), rule(None)],
+            None,
+            &band,
+            5,
+            Some(&compute_block_ranges(&plane, width, height)),
+            true,
+            false,
+            None,
+            &mut lines,
+            &mut [Vec::new(), Vec::new()],
+            &mut [EdgeCache::default(), EdgeCache::default()],
+            &|_| false,
+        );
+        for ((found, _), clean) in results.iter().zip(&clean) {
+            assert!(found.covered >= 32 * 128, "{} pixels", found.covered);
+            assert!(!found.any_row_plateau, "no row has equal levels in turn");
+            let noted = clean.as_ref().unwrap().full[0].as_words()[0];
+            assert_eq!(noted & 0b11, 0, "the rows with stripes: {noted:b}");
+            // The search went as far as noting groups that have none.
+            assert_ne!(noted, 0);
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
