@@ -17,10 +17,10 @@ looked much longer than the others, its worker got half of the threads and the o
 24 threads instead of 8 + 8 + 8.
 
 The pattern rules of ITU-R and NHK/JBA use one photometric model, those of Ofcom and ISO another. A check with rule
-sets of both groups, such as one with all six, measures the patterns of each frame for both models. While three workers
-are active, a worker does that side by side only on 8 threads or more. With 6 threads it measures one model after the
-other. The unequal division was made for four workers. There the smaller pools have fewer than 8 threads on 24 threads
-either way. ADR 0685 later went down to three workers.
+sets of both groups, such as one with all six, measures the patterns of each frame of an SDR video for both models.
+While three workers are active, a worker does that side by side only on 8 threads or more. With 6 threads it measures
+one model after the other. The unequal division was made for four workers. There the smaller pools have fewer than 8
+threads on 24 threads either way. ADR 0685 later went down to three workers.
 
 On a passage of 580 seconds of a feature film, the same program took about 28 s for the replay in some checks and
 about 34 s in others. A log of the replay showed that the division was the difference. The first pass left 55 or 67
@@ -46,10 +46,15 @@ How should the workers share the threads?
 Chosen option: "Equal pools when only they reach 8 threads", because it is faster and needs less memory on the
 measured passage, and it takes one condition.
 
-It applies when the pattern rules of a check use both models. With one model a frame has nothing to measure side by
-side, so the reason is missing, and that case was not measured. Such a check keeps the unequal pools.
+It applies when a worker measures the frames in batches and for both models. The reason is missing in two cases, which
+keep the unequal pools and were not measured:
 
-This is the division on the command line after the full first pass, for a check with both models:
+* **One model.** That is a check with rule sets of one group, or a video whose brightness every rule set reads in the
+  same way, such as one in sRGB. A frame then has nothing to measure side by side.
+* **No batches.** Frames with more than 8 bits per sample or more than 2,100,000 pixels are measured one at a time. The
+  limit of 8 threads plays no part there.
+
+This is the division on the command line after the full first pass, for a check to which this applies:
 
 | Threads | Workers | Division when one stretch looks much longer |
 | --- | ---: | --- |
@@ -82,7 +87,8 @@ goes away: when the longest stretch had ended and three workers were still busy,
 * `wave197_weighted_priority_pool_lpt_presence_density_and_motion_skip_match_direct` in
   `crates/seizurecheck-core/src/analysis/replay.rs` states the division at the ends of the ranges in the table and of
   those for four and five workers, and for a check with one model.
-* `two_photometric_models_are_told_apart_by_the_rule_sets` in the same file states which rule sets need both models.
+* `two_photometric_models_in_a_batch_depend_on_the_rule_sets_and_the_video` in the same file states for which rule sets
+  and videos the equal pools apply.
 * Two made-up videos with four open stretches, one of them much longer, gave the same JSON and HTML reports with equal
   and with unequal pools on 24 threads.
 
@@ -125,6 +131,11 @@ alternating which division came first. All 12 checks gave the same reports and e
 
 The whole check was faster by 4.2% with a standard error of 0.2%. Without a forced division, 8 of 14 checks of the
 passage had chosen the unequal one. The other thread counts in the table were not measured.
+
+The gain is measured on this passage only. The whole film ran once with this change and four other speed changes
+together. Its replay took 83.7 s with equal pools, against 84.5 s with unequal ones in one run without the five changes.
+That is too small a difference for one run of each. One of the other changes does extra work beside the replay, so
+these two runs do not show what this change does on the film.
 
 Look at it again when the number of workers changes, when a measurement with one model shows that equal pools help there
 too, or when a video turns up whose replay is mostly one stretch.

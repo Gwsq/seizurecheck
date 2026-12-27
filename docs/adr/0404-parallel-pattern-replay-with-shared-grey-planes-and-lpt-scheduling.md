@@ -13,8 +13,8 @@ Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-f
 batches hold 4 frames to keep post-Pass-1 replay memory bounded.
 
 Narrowed by [ADR 0678](0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md):
-with two photometric models a dominant stretch gets no larger pool when only equal pools give every
-worker 8 threads.
+with batches for two photometric models a dominant stretch gets no larger pool when only equal pools
+give every worker 8 threads.
 
 ## Context and Problem Statement
 

@@ -456,12 +456,14 @@ sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc)
 reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
 about 15 s. That is an estimate: the film was not measured with these numbers.
 
-With all six rule sets the three workers get equal pools on 24 to 30 threads
-([ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md)). Before,
-a stretch that looked much longer than the others got 12 of 24 threads, and the pools of 6 measured the patterns for
-the two photometric models one after the other. The same passage, 24 program threads on all 24 processors, both reports, `--memory 20GB`,
-six rounds in alternating order. Measured 2026-12-27 with a trial build that could force either division. All 12
-checks ended with exit code `1` and wrote the same two reports. Times are means, the peak is the highest of six:
+With all six rule sets, 8-bit SDR video and pictures of up to 2,100,000 pixels, the three workers get
+equal pools on 24 to 30 threads
+([ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md)).
+Before, a stretch that looked much longer than the others got 12 of 24 threads, and the pools of 6
+measured the patterns for the two photometric models one after the other. The same passage, 24 program
+threads on all 24 processors, both reports, `--memory 20GB`, six rounds in alternating order. Measured
+2026-12-27 with a trial build that could force either division. All 12 checks ended with exit code `1`
+and wrote the same two reports. Times are means, the peak is the highest of six:
 
 | Division | Whole check | Replay | CPU time | Highest peak RSS |
 | --- | ---: | ---: | ---: | ---: |
@@ -471,6 +473,11 @@ checks ended with exit code `1` and wrote the same two reports. Times are means,
 Before this change the first pass left 55 or 67 frames open in one stretch of this passage, and that decided the
 division. Two checks with the same program could therefore differ by 5 s and several hundred MiB. Look at the division
 before comparing older numbers of this passage.
+
+The gain is measured on this passage only. The whole film ran once with this change and four other speed
+changes together. Its replay took 83.7 s with equal pools, against 84.5 s with unequal ones in one run
+without the five changes. That is too small a difference for one run of each. One of the other changes
+does extra work beside the replay, so these two runs do not show what this change does on the film.
 
 Two other changes to the replay were tried on this passage and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
@@ -4274,15 +4281,17 @@ future work does not repeat dead ends unless the listed assumptions change.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
-    With all six rule sets and 3 workers on 24 to 30 threads the pools are equal, so that each has at least 8 threads.
+    With all six rule sets, 8-bit SDR video and 3 workers on 24 to 30 threads the pools are equal, so
+    that each has at least 8 threads.
 
 * **Threads of their own for the detectors of each replay worker, and fewer frames at a time before a late start.**
   * *Tried:* (a) Gave each of the 3 replay workers 4 more threads that only run its detectors, and let every pool
     measure the two photometric models side by side. (b) The same, with at least 8 threads in each pool. (c) Read 8
     instead of 32 frames at a time before a late start.
-  * *Measured outcome:* Replay of the 580-second passage, all six rule sets, 24 threads, one to three checks each. With
-    pools of 8 + 8 + 8 it takes 28.0 s without these changes: (b) took 28.3 and 28.7 s, (c) 28.0 and 28.3 s. With
-    12 + 6 + 6 it takes 33.7 s: (a) took 28.6 s, (b) with its 12 + 8 + 8 took 28.5 s twice, (c) 33.5 s twice.
+  * *Measured outcome:* Replay of the 580-second passage, all six rule sets, 24 threads, one or two checks for each
+    division. With pools of 8 + 8 + 8 it takes 28.0 s without these changes: (b) took 28.3 and 28.7 s, (c) 28.0
+    and 28.3 s. With 12 + 6 + 6 it takes 33.7 s: (a) took 28.6 s, (b) with its 12 + 8 + 8 took 28.5 s twice, (c)
+    33.5 s twice.
   * *Root cause:* (a) and (b) only make up for what pools of 6 lose, and equal pools do that without more threads.
     Why (c) changes nothing was not looked into.
   * *Revisit criteria:* Another division of the threads, or a video that spends much of its replay before late starts.

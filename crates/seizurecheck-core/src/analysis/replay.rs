@@ -5024,14 +5024,6 @@ fn estimated_pipe_frames_for_plan(
 /// models side by side while three or more workers are active.
 const THREADS_FOR_TWO_MODELS: usize = 8;
 
-/// Whether the pattern rules of this check use two photometric models, such as those of ITU-R and
-/// of Ofcom. A batch then has two parts per frame that can run side by side.
-fn measures_two_models(patterns: &[super::PatternStage]) -> bool {
-    patterns
-        .windows(2)
-        .any(|pair| pair[0].key.photometry != pair[1].key.photometry)
-}
-
 /// Returns `Some((priority_threads, other_threads))` when `plan_scores[0]` clearly dominates
 /// `plan_scores[1]` and splitting threads as
 /// `priority_threads + (worker_count - 1) * other_threads <= total_threads`
@@ -5039,9 +5031,9 @@ fn measures_two_models(patterns: &[super::PatternStage]) -> bool {
 /// At `total_threads = 24, worker_count = 4`, allocates `9 + 5 + 5 + 5 = 24` instead of
 /// `12 + 4 + 4 + 4` so Workers 1–3 finish in lockstep with Worker 0.
 ///
-/// With `two_models`, returns `None` when only equal pools give every worker
-/// [`THREADS_FOR_TWO_MODELS`]. On the measured passage the smaller pools lost more than the largest
-/// one gained. Why:
+/// With `two_models`, see [`Analyzer::batches_two_models`], returns `None` when only equal pools
+/// give every worker [`THREADS_FOR_TWO_MODELS`]. On the measured passage the smaller pools lost more
+/// than the largest one gained. Why:
 /// `docs/adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md`.
 fn dominant_priority_split(
     plan_scores: &[u32],
@@ -5696,6 +5688,18 @@ impl<'a> WorkerBands<'a> {
 }
 
 impl Analyzer {
+    /// Whether the replay measures the frames of this video in batches and for two photometric
+    /// models, such as those of ITU-R and of Ofcom on SDR video. Only then does it take
+    /// [`THREADS_FOR_TWO_MODELS`] to measure both models side by side while three or more workers
+    /// are active.
+    fn batches_two_models(&self) -> bool {
+        self.can_batch_pattern_replay()
+            && self
+                .patterns
+                .windows(2)
+                .any(|pair| pair[0].key.photometry != pair[1].key.photometry)
+    }
+
     /// Replays all independent pattern stretches concurrently across `workers` threads,
     /// sharing `self.bands` so Rayon automatically load-balances across all P- and E-cores
     /// and expands remaining long stretches to the full thread pool. Returns `true` when
@@ -8248,7 +8252,7 @@ impl Analyzer {
         let split_mid_trials: Mutex<BTreeMap<(usize, usize), u32>> = Mutex::new(BTreeMap::new());
         let split_presence: Mutex<BTreeMap<u32, u16>> = Mutex::new(BTreeMap::new());
         let probed_presence: OnceLock<BTreeMap<u32, u16>> = OnceLock::new();
-        let two_models = measures_two_models(patterns_ref);
+        let two_models = self.batches_two_models();
         let priority_split: OnceLock<Option<(usize, usize)>> = OnceLock::new();
         let priority_worker_active = AtomicBool::new(false);
         let priority_plan: Mutex<Option<StretchPlan>> = Mutex::new(None);
@@ -12068,27 +12072,44 @@ mod tests {
     }
 
     #[test]
-    fn two_photometric_models_are_told_apart_by_the_rule_sets() {
-        use super::measures_two_models;
+    fn two_photometric_models_in_a_batch_depend_on_the_rule_sets_and_the_video() {
         use crate::rule_set::{ISO_9241_391, NHK_JBA_2020, OFCOM_ANNEX_1, TRACE_2024, WCAG_2_3_1};
 
-        let frame = make_yuv8_test_frame(64, 32, 0, |_, _| 16, 128, 128);
-        for (rule_sets, two) in [
-            (&[ITU_R_BT1702_3, OFCOM_ANNEX_1][..], true),
-            (&[NHK_JBA_2020, ISO_9241_391], true),
-            (&[ITU_R_BT1702_3, NHK_JBA_2020], false),
-            (&[OFCOM_ANNEX_1, ISO_9241_391], false),
-            (&[OFCOM_ANNEX_1], false),
-            (&[WCAG_2_3_1, TRACE_2024], false),
+        let all_six = [
+            ITU_R_BT1702_3,
+            OFCOM_ANNEX_1,
+            NHK_JBA_2020,
+            ISO_9241_391,
+            WCAG_2_3_1,
+            TRACE_2024,
+        ];
+        let sdr = *make_yuv8_test_frame(64, 32, 0, |_, _| 16, 128, 128).format();
+        let mut srgb = sdr;
+        srgb.colour.transfer = Transfer::Srgb;
+        let mut ten_bits = sdr;
+        ten_bits.bit_depth = BitDepth::new(10).expect("10 bits");
+        let mut large = sdr;
+        (large.width, large.height) = (2_048, 1_100);
+        for (video, format, rule_sets, two) in [
+            ("SDR", sdr, &all_six[..], true),
+            ("SDR", sdr, &[ITU_R_BT1702_3, OFCOM_ANNEX_1], true),
+            ("SDR", sdr, &[NHK_JBA_2020, ISO_9241_391], true),
+            ("SDR", sdr, &[ITU_R_BT1702_3, NHK_JBA_2020], false),
+            ("SDR", sdr, &[OFCOM_ANNEX_1, ISO_9241_391], false),
+            ("SDR", sdr, &[OFCOM_ANNEX_1], false),
+            ("SDR", sdr, &[WCAG_2_3_1, TRACE_2024], false),
+            ("sRGB", srgb, &all_six, false),
+            ("10-bit SDR", ten_bits, &all_six, false),
+            ("large SDR", large, &all_six, false),
         ] {
-            let analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, *frame.format())
-                .expect("analyzer");
-            assert_eq!(
-                measures_two_models(&analyzer.patterns),
-                two,
-                "{} rule sets, two photometric models: {two}",
-                rule_sets.len()
+            let mut analyzer =
+                Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("analyzer");
+            let width = usize::try_from(format.width).expect("width");
+            analyzer.bands = Arc::new(
+                Bands::with_threads(width, NonZeroUsize::new(4).expect("4")).expect("bands"),
             );
+            let names: Vec<_> = rule_sets.iter().map(|rules| rules.short_name).collect();
+            assert_eq!(analyzer.batches_two_models(), two, "{video}, {names:?}");
         }
     }
 
