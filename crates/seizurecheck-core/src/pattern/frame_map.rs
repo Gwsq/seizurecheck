@@ -189,7 +189,7 @@ impl Tiles {
     }
 
     /// The rows and the columns of `tile` inside a frame of `width` by `height` pixels.
-    fn pixels(self, tile: usize, width: usize, height: usize) -> (Range<usize>, Range<usize>) {
+    pub(crate) fn pixels(self, tile: usize, width: usize, height: usize) -> (Range<usize>, Range<usize>) {
         let row = tile / self.columns * self.side;
         let column = tile % self.columns * self.side;
         (

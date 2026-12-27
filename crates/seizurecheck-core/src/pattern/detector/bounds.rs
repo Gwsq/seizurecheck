@@ -4703,7 +4703,9 @@ mod tests {
             PreScanned::UnderMapped { presence, .. }
             | PreScanned::LargePresence { presence, .. } => Some(presence.to_vec()),
             PreScanned::OverMapped { map, .. } => Some(pack_presence(map).to_vec()),
-            PreScanned::UnderCovered { .. } | PreScanned::Unresolved(_) => None,
+            PreScanned::UnderCovered { .. }
+            | PreScanned::NotLargest(_)
+            | PreScanned::Unresolved(_) => None,
         }
     }
 
