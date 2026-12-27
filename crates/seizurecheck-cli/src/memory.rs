@@ -69,15 +69,7 @@ pub fn reclaim_heap() {
     // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
     // In a program that uses the library with another allocator this finds nothing to give back.
     #[cfg(target_env = "musl")]
-    {
-        #[expect(
-            unsafe_code,
-            reason = "mi_collect takes no pointer, may run on any thread, and only frees unused memory"
-        )]
-        unsafe {
-            libmimalloc_sys::mi_collect(true);
-        }
-    }
+    mimalloc::collect(true);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
@@ -94,6 +86,41 @@ pub fn reclaim_heap() {
         unsafe {
             let _ = malloc_trim(0);
         }
+    }
+}
+
+/// Tells the program's allocator when freed memory may wait and when it goes back to the system at
+/// once, if the program said how. It may wait only in the first pass of a check that replays the
+/// patterns afterwards. An analysis in one pass runs with little more than its estimate, and the replay
+/// holds the most memory while many of its buffers come and go, so there it would raise the peak.
+/// Why: `docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md`.
+pub struct GivesBackAtOnce(Option<fn(bool)>);
+
+impl GivesBackAtOnce {
+    /// `set` is [`CheckOptions::give_back_at_once`](crate::CheckOptions::give_back_at_once). `now` is
+    /// whether the first pass gives back at once already.
+    pub fn start(set: Option<fn(bool)>, now: bool) -> Self {
+        let this = Self(set);
+        this.say(now);
+        this
+    }
+
+    /// Nothing waits from here on until this is dropped. What waits already goes back with the next
+    /// [`reclaim_heap`].
+    pub fn first_pass_is_over(&self) {
+        self.say(true);
+    }
+
+    fn say(&self, at_once: bool) {
+        if let Some(set) = self.0 {
+            set(at_once);
+        }
+    }
+}
+
+impl Drop for GivesBackAtOnce {
+    fn drop(&mut self) {
+        self.say(false);
     }
 }
 
