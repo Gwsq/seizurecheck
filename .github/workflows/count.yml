@@ -2,7 +2,7 @@
 name: Red share trial
 on:
   push:
-    branches: ['tmp/900-near-m']
+    branches: ['tmp/900-near-n']
 permissions:
   contents: read
 jobs:
@@ -17,8 +17,14 @@ jobs:
             run: "cargo fmt --all --check; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings"
           - name: tests
             run: "cargo test --locked -p seizurecheck-core --lib -- flash::extended flash::counting analysis::"
-          - name: faults-b
-            run: "bash .github/try.sh b"
+          - name: faults-a
+            run: "bash .github/try.sh a"
+          - name: faults-b1-2
+            run: "bash .github/try.sh b[12]"
+          - name: faults-b3-4
+            run: "bash .github/try.sh b[34]"
+          - name: faults-c
+            run: "bash .github/try.sh c"
     name: ${{ matrix.name }}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
