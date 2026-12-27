@@ -70,8 +70,8 @@ PY
   M=$(cat target/zz/mode); echo "MODE $M"; ulimit -a | grep -E 'virtual|memory|processes'; cat /proc/sys/vm/max_map_count /proc/sys/vm/overcommit_memory /sys/fs/cgroup/memory.max; ldd /tmp/before | head -5
   one() { D=/tmp/a$1; mkdir -p $D; cd $D; A="/tmp/before --threads 4 --memory 14GB --no-html --json r.json $SEIZURECHECK_FOOTAGE/$CLIP"
     case $M in plain) $A > log 2>&1;; none) timeout -s KILL 40 valgrind --fair-sched=yes --tool=none $A > log 2>&1;; calls) timeout -s KILL 60 valgrind --fair-sched=yes --tool=none --trace-syscalls=yes $A 2>&1 | grep -aE 'Failure\(0xc\)|allocation of|^ +[0-9]+: |^ +at ' | head -n 200 > log;; esac
-    echo $? > code; if grep -aq 'allocation of' log; then echo "RES caught $1 exit $(cat code)"; grep -av '^==' log | tail -n 90 | cut -c1-400 | sed "s/^/LOG $1 /"; fi; cd /; rm -rf $D; }
-  E=$((SECONDS + 3900)); n=0; while [ $SECONDS -lt $E ]; do one $((n+1)) & one $((n+2)) & wait; n=$((n+2)); done; echo "RES runs $n";;
+    echo $? > code; if grep -aq 'allocation of' log; then echo "RES caught $1 exit $(cat code)"; touch /tmp/caught; grep -av '^==' log | tail -n 90 | cut -c1-400 | sed "s/^/LOG $1 /"; fi; cd /; rm -rf $D; }
+  E=$((SECONDS + 3900)); n=0; while [ $SECONDS -lt $E ]; do one $((n+1)) & one $((n+2)) & wait; n=$((n+2)); [ -f /tmp/caught ] && break; done; echo "RES runs $n";;
  again,*) CLIP=${W#again,}; (apt-get update && apt-get install -y valgrind) >/dev/null 2>&1; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg
   (cd target/zz/before && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/before; res build $?
   printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
