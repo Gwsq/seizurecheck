@@ -366,46 +366,49 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 #### Second feature-film memory reduction (post-0.7.0)
 
 [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-tightens Pass-1 and parallel replay bounds on top of the post-0.7.0 join to halve peak RSS again
-(target `<= 4.13` GiB on full 1080p *Dominion*, all six rule sets, 24 threads, JSON and HTML
-reports enabled) without losing speed. Parity checks are reported per workload below:
+tightens Pass-1 and parallel replay bounds and lowers the peak of the whole 1080p *Dominion* film
+from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON and HTML
+reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is not
+known because other programs ran beside it. Parity checks are reported per workload below:
 
 * **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
-  six rule sets, 24 threads, musl, JSON + HTML, round 10 `fca747eb3` vs `5512ee35e`, measured
-  2026-12-27; exit code `1` on all four turns, JSON and HTML reports byte-identical by SHA-256
-  between base and head):
+  six rule sets, 24 threads, musl, JSON + HTML, measured 2026-12-27 before the final three Pass-1
+  fixes; exit code `1` on all four turns, JSON and HTML reports byte-identical by SHA-256 between
+  base and modified build):
 
 | Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Base (`fca747eb3`, turn 1) | 5.26 GiB (`5,515,600` KiB) | 57.78 s | 818.74 s | 59.15 s | 7.02 M |
-| Head (`5512ee35e`, turn 1) | 3.46 GiB (`3,629,620` KiB) | 56.39 s | 815.64 s | 57.77 s | 6.89 M |
-| Head (`5512ee35e`, turn 2) | 3.48 GiB (`3,651,060` KiB) | 55.38 s | 814.52 s | 57.00 s | 6.93 M |
-| Base (`fca747eb3`, turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
+| Base (turn 1) | 5.26 GiB (`5,515,600` KiB) | 57.78 s | 818.74 s | 59.15 s | 7.02 M |
+| Modified (turn 1) | 3.46 GiB (`3,629,620` KiB) | 56.39 s | 815.64 s | 57.77 s | 6.89 M |
+| Modified (turn 2) | 3.48 GiB (`3,651,060` KiB) | 55.38 s | 814.52 s | 57.00 s | 6.93 M |
+| Base (turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
 
 * **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
-  24 threads, musl, JSON + HTML; exit code `1`, JSON byte-identical between base and head): overall
-  peak RSS dropped 50.0% from `7.22` GiB (`7,566,836` KiB, peaking in replay) at join round 5
-  (`4d4df7057`) down to `3.62` GiB (`3,791,216` KiB, Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with
-  8 steady pattern workers (`50a9a31fb` on round 9).
-* **Full 1080p *Dominion*** (`5512ee35e`, before the three follow-up Pass-1 fixes below; musl
-  without mimalloc, 24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because
-  external browser/FFmpeg load started after minute 8; JSON SHA-256
-  `ced965be2421e5233a8287c694ab0df4403f8d3203ff1ffc9649ca32eb2502d8` matches round 11 bit for bit):
-  Replay peaked at `3.51` GiB (`p95 = 3.29` GiB, median `2.74` GiB, down from `6.24` to `7.26` GiB),
-  post-replay stills/marks/HTML streaming peaked at `0.66` GiB, and Pass 1 peaked at `4.34` GiB
-  (`4,552,416` KiB, still `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet spike at
-  `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to 116m40s).
-* **Follow-up Pass-1 spike fixes (`5e9d66969` on `7ba44d08a` vs `5512ee35e` on `fca747eb3`, musl,
-  24 threads, JSON + HTML; exit code `1`, JSON differing only in `tool_version` `0.7.0` to `0.7.1`,
-  equal HTML byte counts; same-base ABBA JSON/HTML SHA-256 parity and full-film confirmation follow
-  after the quiet slot):** chunking `eval_exact_dropped_batch` to 4 concurrent scratches,
-  idle-trimming worker `CompactPlanes` after 64 calm frames, and releasing Pass-1 `PatternDetector`
-  bound maps cut the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB
-  (`3,399,508` KiB, `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to
-  116m40s passage from `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB,
-  `-6.2` s sys, `-317k` faults).
-* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, `fca747eb3` vs
-  `5512ee35e`):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
+  24 threads, musl, JSON + HTML; exit code `1`, JSON byte-identical between base and modified
+  build): overall peak RSS dropped 49.9% from `7.22` GiB (`7,566,836` KiB, peaking in replay) down
+  to `3.62` GiB (`3,791,216` KiB, Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern
+  workers.
+* **Full 1080p *Dominion*** (before the three follow-up Pass-1 fixes below; musl without mimalloc,
+  24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because external
+  browser/FFmpeg load started after minute 8; JSON SHA-256
+  `ced965be2421e5233a8287c694ab0df4403f8d3203ff1ffc9649ca32eb2502d8` matches the unmodified pre-1.0.0
+  build bit for bit): Replay peaked at `3.51` GiB (`p95 = 3.29` GiB, median `2.74` GiB, down from
+  `6.24` to `7.26` GiB), post-replay stills/marks/HTML streaming peaked at `0.66` GiB, and Pass 1
+  peaked at `4.34` GiB (`4,552,416` KiB, `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet
+  spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to
+  116m40s).
+* **Follow-up Pass-1 spike fixes (`5e9d66969` vs the build above, musl, 24 threads, JSON + HTML):**
+  chunking `eval_exact_dropped_batch` to 4 concurrent scratches, idle-trimming worker
+  `CompactPlanes` after 64 calm frames, and releasing Pass-1 `PatternDetector` bound maps cut the
+  21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB (`3,399,508` KiB,
+  `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to 116m40s passage from
+  `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB, `-6.2` s sys, `-317k`
+  faults). The whole film was not measured with these three fixes. The JSON reports differ only in
+  `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports had the same
+  byte size and were not compared byte by byte.
+* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, measured before
+  `film_speed` was updated from 4 replay workers to 2 and before `release_flash_on_feed_end` was
+  enabled there):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
   Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings
   in `docs/performance-baseline.toml` remain unchanged.
 
@@ -3741,6 +3744,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     core-efficient than 6-thread workers when decode-heavy stretches run alongside.
   * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
     allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
+    [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
+    now caps the replay at 2 workers to save memory.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
   `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,

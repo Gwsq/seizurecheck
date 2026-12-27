@@ -395,7 +395,8 @@ constant frame rate or the file states no timecode, and `pass`, as
 loop. The length of a margin has none of them.
 
 To check that a file is the one a report judged, calculate its fingerprint and compare it with
-`input.sha3_256`. OpenSSL 1.1.1 or newer does that on every system:
+`input.sha3_256`. OpenSSL 1.1.1 or newer does that on every system (note that `openssl` on macOS
+is LibreSSL, so older macOS versions may not support `-sha3-256`):
 
 ```sh
 openssl dgst -sha3-256 video.mp4

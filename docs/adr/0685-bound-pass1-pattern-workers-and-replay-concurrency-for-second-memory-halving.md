@@ -6,7 +6,7 @@ consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
 
-# Bound Pass-1 pattern workers, replay concurrency and idle pools for the second memory halving
+# Bound Pass-1 pattern workers, replay concurrency and idle pools for the second memory reduction
 
 ## Context and Problem Statement
 
@@ -14,10 +14,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 cut peak resident set size on the full two-hour 1080p *Dominion* film (`179,995` frames at 25 fps,
 all six rule sets, `--threads 24`, JSON and HTML reports enabled) from 20.42 GiB RSS plus 6.30 GiB
 swap down to 8.27 GiB (glibc) and 7.28 GiB (static musl archive at version 0.7.0). martinfrancois
-then asked to halve the feature-film memory footprint again (target `<= 4.13` GiB RSS with zero
-swap) while preserving bit-exact JSON and HTML output and without slowing full-film analysis (which
-must finish under 16 minutes for all six rule sets and under 15 minutes for Ofcom Annex 1 on a
-24-core Linux machine).
+then set a follow-up goal to cut feature-film memory footprint toward half of ADR 0642's 8.27 GiB
+(`<= 4.13` GiB RSS with zero swap) while preserving bit-exact JSON and HTML output and keeping
+full-film analysis within a target of under 16 minutes for all six rule sets and under 15 minutes
+for Ofcom Annex 1 on a 24-core Linux machine (a goal not yet met by the 19m35s pre-change musl
+build, and beyond the 15-minute goal named in
+[ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md)).
 
 Profiling full 1080p *Dominion* and multi-stretch excerpts after version 0.7.0 showed two separate
 peaks:
@@ -47,8 +49,9 @@ losing analysis speed?
   with zero swap across both static musl and glibc builds.
 * Preserve bit-exact JSON and HTML reports and identical exit codes across every rule set and
   thread count.
-* Avoid regressing wall-clock time or CPU work (core-seconds) on *Dominion* passages, respecting
-  the under-16-minute all-six and under-15-minute Ofcom budgets.
+* Avoid regressing wall-clock time or CPU work (core-seconds) on *Dominion* passages, working
+  toward the under-16-minute all-six and under-15-minute Ofcom full-film goals (not yet met by the
+  pre-change musl build and not measured on the full film here).
 * Keep `seizurecheck-core` free of `unsafe` code (`#![forbid(unsafe_code)]`) and keep deterministic
   verdict modules free of floating-point arithmetic.
 * Keep the `film_speed` peak-RSS CI ceilings in `docs/performance-baseline.toml` at or below their
@@ -67,15 +70,22 @@ losing analysis speed?
 Chosen option: "Tighter Pass-1 and replay concurrency bounds, phase-boundary and idle-buffer
 release, chunked scratch fan-out, and glibc 256 KiB mmap threshold", because it cuts full-film
 replay peak RSS from `6.24` GiB to `3.51` GiB, cuts Pass-1 peak RSS by 34% on the stripe-heavy
-120-second four-hotspot passage (`5.26 -> 3.46` GiB), cuts overall peak RSS by 50% on the
-580-second multi-stretch passage (`7.22 -> 3.62` GiB, where the base peaked during replay), brings
-full *Dominion* down to `4.34` GiB before the final three Pass-1 fixes (which cut a further `138`
-MiB on the 21m30s to 24m30s spike passage and `66` MiB on the 111m40s to 116m40s red-flash and
-uncounted-pattern passage), and matches or improves elapsed wall time and CPU work on warmed
-alternating comparisons with verified report parity.
+120-second four-hotspot passage (`5.26 -> 3.46` GiB) with byte-identical JSON and HTML output and
+matches or improves elapsed wall time and CPU work on warmed alternating comparisons, cuts overall
+peak RSS by 49.9% on the 580-second multi-stretch passage (`7.22 -> 3.62` GiB, where the base
+peaked during replay) with byte-identical JSON output, lowers the full *Dominion* musl peak from
+`7.28` GiB to `4.34` GiB (`40%` less; the `4.13` GiB goal was not reached in that run and its
+elapsed time was excluded due to external load) with byte-identical JSON output, and cuts a further
+`138` MiB on the 21m30s to 24m30s spike passage and `66` MiB on the 111m40s to 116m40s red-flash
+and uncounted-pattern passage (the full film has not yet been measured with those final three
+Pass-1 fixes).
 
 This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)
-(capping parallel replay workers to 2 instead of up to 4) and narrows
+(capping parallel replay workers to 2 instead of up to 4), narrows
+[ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md) (lowering 24-thread
+counted ProRes replay decoder pictures from 20 to 12), narrows
+[ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) (lowering
+buffered parallel-replay decoded frames from up to 64 to up to 16), and narrows
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
 (replacing the earlier pool, queue, batch and mmap-threshold limits with the measured values below).
 
@@ -85,10 +95,12 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
      while halving concurrent replay analyzers, `MapBufferPool`s and double-buffered batches.
    - `REPLAY_FRAMES_AHEAD` drops from `16` to `8` (`16` when a single reader remains, down from
      `24`), `pretrial_cap` in `replay.rs` drops from `128` to `32` at 1080p (`16` above 1080p),
-     multi-worker 1080p `current_batch_cap` drops from `threads.clamp(4, 12)` to
-     `threads.clamp(4, 6)` with `shared_worker_pool` sized to `(photometries * 6).min(total_threads)`
-     (`12` on all six at 24 cores), `batch_replay_chunk_size` caps at `clamp(2, 4)`, and each
-     worker keeps its own `MapBufferPool` (`MAX_POOLED = 8`) rather than sharing one across workers.
+     `current_batch_cap` in `replay.rs` drops to `threads.clamp(4, 6)` for every resolution and
+     also for a single worker (was `16` for one worker, `threads.clamp(4, 12)` at 1080p, and
+     `threads.clamp(4, 8)` above 1080p) with `shared_worker_pool` sized to
+     `(photometries * 6).min(total_threads)` (`12` on all six at 24 cores),
+     `batch_replay_chunk_size` caps at `clamp(2, 4)`, and each worker keeps its own `MapBufferPool`
+     (`MAX_POOLED = 8`) rather than sharing one across workers.
    - `GREY_CODE_POOL_MAX` in `crates/seizurecheck-core/src/pattern/still.rs` drops from `24` to
      `12`. `History::MAX_SPARES` stays at `16` (`flash/history.rs`) because lowering it to `8` or
      `12` caused `+383k` minor page faults under Ofcom replay.
@@ -99,7 +111,9 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
    - `AsyncPatternBounds` keeps `(threads / 3).clamp(4, 8)` steady workers (`8` on 24 threads; 6
      workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage), caps
      `max_burst` to `1` and `flush_max_burst` to `0` on `max_concurrent >= 6` (avoiding extra
-     `100+` MiB tail scratch sets and `caller_scratch` allocation), and aligns `max_in_flight` to
+     `100+` MiB tail scratch sets and `caller_scratch` allocation) and lowers burst limits on
+     smaller pools (`max_concurrent < 6`) to `(threads / 6).clamp(1, 2)` steady burst and at most
+     `2` (down from `4`) during flush, and aligns `max_in_flight` to
      `(max_concurrent * 4).clamp(20, 24)` (`24` on 24 threads) alongside
      `PhotometryStage::MAX_LUM_Q_SPARES = 24` (down from `64`) so overlapped 20-frame `batch_all6`
      batches never starve or churn `4.15` MiB `lum_q` planes.
@@ -108,9 +122,10 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
      from `(12288 / bands).clamp(32, 160)` to `(5440 / bands).clamp(64, 80)`.
    - `plan_parallel_schedule` in `run.rs` caps `recent_budget` to `pixels * 96` (`190` MiB, 64
      frames at 1080p) for HD+ frames (`pixels > 500_000`) while keeping `pixels * 6 * 256` on
-     small frames so low-resolution 256-picture checkpoint tests stay unchanged, and defers
-     in-pass `AsyncWindowReplay` on all-six HD runs (`replay_recent` runs once at end of Pass 1)
-     while slicing in-window replay snapshots to the active stretch range.
+     small frames so low-resolution 256-picture checkpoint tests stay unchanged, and `replay.rs`
+     defers in-pass `AsyncWindowReplay` for every rule-set selection above `500_000` pixels
+     (`replay_recent` runs once at end of Pass 1) while slicing in-window replay snapshots to the
+     active stretch range.
 3. **Phase-boundary release, lazy allocation and chunked scratch fan-out (`seizurecheck-core`):**
    - `release_pass1_flash_only` frees dead Pass-1 flash, counting, detection, tier run-strength,
      and batch pools before `flush_async_pattern_bounds` drains the final in-flight pattern frames;
@@ -140,24 +155,28 @@ This narrows [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and
 ### Consequences
 
 * Good, because post-Pass-1 replay peak RSS on full 1080p *Dominion* drops from `6.24` GiB to
-  `3.51` GiB, 1080p passage peak RSS drops by 34% on the Pass-1-bound 120-second clip and by 50% on
-  the replay-bound 580-second passage, and warmed alternating pairs on the stripe-heavy 120-second
-  passage are slightly faster in wall time, user time, system time and page faults than the
-  unmodified base.
-* Good, because `film_speed` peak RSS drops below the round-10 base at both 4 and 24 threads
-  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom) without raising
-  the ADR 0642 CI ceilings.
+  `3.51` GiB, 1080p passage peak RSS drops by 34% on the Pass-1-bound 120-second clip and by 49.9%
+  on the replay-bound 580-second passage, and warmed alternating pairs on the stripe-heavy
+  120-second passage are slightly faster in wall time, user time, system time and page faults than
+  the unmodified base.
+* Good, because paired `film_speed` peak RSS drops below the prior base at both 4 and 24 threads
+  (`-158` MiB at 4t all six, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom; those 24-thread
+  figures were measured while `film_speed` still ran 4 replay workers before it was aligned to 2
+  workers and `release_flash_on_feed_end`) without raising the ADR 0642 CI ceilings.
 * Bad, because capping `replay_worker_count` to `2` and `current_batch_cap` to `6` limits maximum
-  concurrent stretch parallelism when a video has four or more simultaneous long stretches, though
-  each of the 2 workers now gets 12 threads on a 24-core machine and paired multi-stretch user time
-  stayed neutral or faster.
+  concurrent stretch parallelism when a video has four or more simultaneous long stretches; an
+  earlier full-film experiment logged in [Performance](../performance.md) measured `+468` core-s
+  and `+14.0` s wall time for `2 x 12t` against `4 x 6t` replay, so 2 versus 3 versus 4 workers
+  with 6-frame batches must be compared directly against the full-film time target.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
-* Neutral, because `memory.rs` CLI startup memory estimates ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md),
+* Neutral, because the per-pixel memory estimates in `memory.rs`
+  ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md),
   [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md),
-  [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) are left untouched
-  here so they can be re-measured cleanly once the combined 1.0.0 allocator and decoder changes
-  settle.
+  [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)) stay unchanged here
+  for re-measurement after the combined 1.0.0 allocator and decoder changes settle, while
+  `pictures_in_decoding` in `run.rs` drops from 20 to 12 pictures on 24 threads so ProRes asks for
+  less memory ([ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
 
 ### Confirmation
 
@@ -212,5 +231,7 @@ workers.
 * Related records:
   [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md),
   [ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md),
+  [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md),
   [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md),
+  [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md),
   [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md).
