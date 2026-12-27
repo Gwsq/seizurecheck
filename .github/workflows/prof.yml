@@ -13,6 +13,7 @@ jobs:
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - run: |
+          set +e
           gh run download 52058676640 -R ${{ github.repository }} -n program-fl1 -D p; chmod +x p/*; ls p
           sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
           which perf || { sudo apt-get update -q >/dev/null; sudo apt-get install -yq linux-perf >/dev/null 2>&1 || sudo apt-get install -yq linux-tools-common "linux-tools-$(uname -r)" >/dev/null; }
