@@ -11,7 +11,7 @@ use super::{
     PhotometricModel, SDR_WHITE_CD_M2, SYSTEM_GAMMA_STEP_BITS,
 };
 use crate::colour::{PngGamma, Range};
-use crate::flash::code_share::{CodeSteps, RATIOS};
+use crate::flash::code_share::CodeSteps;
 use crate::frame::BitDepth;
 
 /// IEC 61966-2-1: signal levels up to this one are on the linear part.
@@ -182,12 +182,12 @@ pub(super) fn build_system_gamma() -> Vec<u32> {
     clippy::cast_sign_loss,
     reason = "table building; the highest step is 14,597, and a test proves the steps for every colour"
 )]
-pub(super) fn build_code_steps(range: Range) -> CodeSteps {
+pub(super) fn build_code_steps(bit_depth: BitDepth, range: Range) -> CodeSteps {
     CodeSteps {
         steps: core::array::from_fn(|q| {
             libm::ceil(8_192.0 * libm::pow(q as f64 / 4_096.0, 1.0 / BT1886_EXPONENT)) as u16
         }),
-        black: range.black(BitDepth::Eight) as u8,
+        black: range.black(bit_depth) as u8,
     }
 }
 

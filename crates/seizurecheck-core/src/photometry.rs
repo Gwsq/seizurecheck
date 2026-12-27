@@ -21,6 +21,7 @@ use crate::colour::{
     Primaries, Range, Transfer,
 };
 use crate::conversion::rgb_row;
+use crate::flash::code_share::CodeSteps;
 use crate::frame::{BitDepth, Frame};
 
 /// Luminance is counted in units of 1/65,536 cd/m2. The closest that any of
@@ -693,7 +694,7 @@ impl Photometer {
             }))
         });
         let code_steps = (model == PhotometricModel::Bt1886 && table.len() == 256)
-            .then(|| Box::new(table::build_code_steps(range)));
+            .then(|| Box::new(table::build_code_steps(bit_depth, range)));
         Self {
             model,
             bit_depth,

@@ -15,7 +15,7 @@ use super::detection::pack_flags_64;
 /// Bits after the point of a stored step.
 const STEP_BITS: u32 = 13;
 /// How many ratios have a step: every one below 4, in steps of 1/4,096.
-pub(crate) const RATIOS: usize = 16_384;
+const RATIOS: usize = 16_384;
 /// `(m, n)` of the chords `(m * larger + n * smaller) / 128` over the norm of green and blue.
 const CHORDS: [(u16, u16); 3] = [(128, 11), (119, 41), (99, 72)];
 /// Bits after the point of a red code when it is compared.
@@ -58,7 +58,12 @@ impl CodeSteps {
         let mut open = [0_u8; 64];
         let mut least_red = u8::MAX;
         for k in 0..64 {
-            open[k] = u8::from(!above([r[k], g[k], b[k]], steps[k] & 0x3FFF, self.black, MARGIN));
+            open[k] = u8::from(!above(
+                [r[k], g[k], b[k]],
+                steps[k] & 0x3FFF,
+                self.black,
+                MARGIN,
+            ));
             least_red = least_red.min(r[k]);
         }
         (pack_flags_64(&open, 64), least_red > self.black)
@@ -92,12 +97,12 @@ mod tests {
     use super::*;
     use crate::colour::{Primaries, Range};
     use crate::frame::BitDepth;
-    use crate::photometry::{PhotometricModel, Photometer};
+    use crate::photometry::{Photometer, PhotometricModel};
 
     fn photometer(range: Range) -> Photometer {
         Photometer::new(
             PhotometricModel::Bt1886,
-            BitDepth::Eight,
+            BitDepth::new(8).expect("a bit depth"),
             range,
             Primaries::Bt709,
         )
@@ -134,7 +139,8 @@ mod tests {
                         }
                     }
                     let red = u64::from(table[usize::from(r)]);
-                    wrong += u64::from(red == 0 || red * 4_096 <= highest[usize::from(low)] * other);
+                    wrong +=
+                        u64::from(red == 0 || red * 4_096 <= highest[usize::from(low)] * other);
                 }
             }
         }
@@ -174,8 +180,12 @@ mod tests {
             PhotometricModel::Pq,
             PhotometricModel::Hlg,
         ] {
-            let photometer =
-                Photometer::new(model, BitDepth::Eight, Range::Narrow, Primaries::Bt709);
+            let photometer = Photometer::new(
+                model,
+                BitDepth::new(8).expect("a bit depth"),
+                Range::Narrow,
+                Primaries::Bt709,
+            );
             assert!(photometer.code_steps().is_none(), "{model:?}");
         }
     }
