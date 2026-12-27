@@ -6353,11 +6353,12 @@ mod tests {
             .map(|pts| {
                 if pts == 0 || draw(6) == 0 {
                     luma.fill(90);
-                    for _ in 0..1 + draw(3) {
+                    for _ in 0..=draw(3) {
                         let (across, down) = (24 + draw(80), 24 + draw(60));
                         let (left, top) = (draw(width - across + 1), draw(height - down + 1));
                         let (kind, stripe, noise) = (draw(5), 2 + draw(6), draw(3));
-                        let dark = [16, 40, 120][draw(3)];
+                        // Only NHK/JBA sees stripes whose dark state is the brightest of these.
+                        let dark = [16, 40, 120, 217][draw(4)];
                         let light = dark + [45, 80, 110][draw(3)];
                         for row in top..top + down {
                             for column in left..left + across {

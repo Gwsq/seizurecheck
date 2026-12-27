@@ -4734,6 +4734,24 @@ mod tests {
         assert_eq!(scratch.take_step(), scan::ScanStep::EveryLine);
     }
 
+    /// The scan says once whether it read the other lines because part of them was too little.
+    #[test]
+    fn a_scan_says_whether_part_of_the_lines_was_too_little() {
+        let picture = bars_with_a_bright_edge((640, 360), false, (48, 192, 300), 0);
+        let mut scratch = PreScanScratch::default();
+        let mut too_little = |sampled, limit| {
+            let scans = Scans {
+                limit,
+                ..Scans::new(640, 360, sampled)
+            };
+            let _ = scans.shared_with(&picture, itu_r_and_nhk_jba(), None, &mut scratch);
+            [(); 2].map(|()| scratch.take_part_was_too_little())
+        };
+        assert_eq!(too_little(true, 0), [true, false]);
+        assert_eq!(too_little(true, 640 * 360), [false, false]);
+        assert_eq!(too_little(false, 0), [false, false]);
+    }
+
     /// Upright stripes in the upper two thirds, with a grey pixel at every other place of every other
     /// row. Some rows have stripes, and the tile tests drop them. A scan of a part of the lines reads
     /// no line with stripes.
