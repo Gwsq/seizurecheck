@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: drift, ref: 2ee8f390ece1c6c0b404f8b38f2465db4cabf0d6}
-          - {issue: fault7, what: drift, ref: 2ee8f390ece1c6c0b404f8b38f2465db4cabf0d6}
+          - {issue: head, what: lint, ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: head, what: core-pattern, ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
+          - {issue: head, what: core-analysis, ref: b083ce050fd9e0011891240fb536f9e5365c5b90}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
