@@ -1,40 +1,17 @@
-# Experiment: Linux programs for timed runs. Never merged.
-name: Film program
+# Experiment: the film program of round eleven with other allocators. Never merged.
+name: Film program with other allocators
 on:
   push:
-    branches: [exp/film-100-r11]
+    branches: [exp/film-100-r11-allocators]
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          ci/run bash -c 'cargo fmt --all --check; cargo xtask fetch-ffmpeg; cargo test -p seizurecheck-core --lib -- analysis:: pattern::events || bad=1; cargo test -p seizurecheck-cli --lib --test library --test reports || bad=1; cargo clippy -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings || bad=1; exit ${bad:-0}'
-  # The new tests on the code before the last change: they have to fail.
-  red:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - run: |
-          cd crates/seizurecheck-core/src
-          git checkout ce0a4f3a90e523e3cb25b29aeeeac9222341170a -- analysis/replay.rs analysis/setup.rs analysis/batch_all6.rs analysis.rs pattern/events.rs
-          sed -i 's/self.join_async_window()/self.join_async_window(window.as_deref().map(|w| \&w.pictures))/' analysis/batch.rs
-      - run: |
-          ci/run bash -c 'cargo xtask fetch-ffmpeg; cargo test -p seizurecheck-core --lib -- analysis::parallel::tests::a_ analysis::batch::tests::a_failure || bad=1; cargo test -p seizurecheck-cli --test library -- the_last_frame || bad=1; exit ${bad:-0}'
   musl:
+    name: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, 3.7.2]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
@@ -44,10 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: gate/variant.sh ${{ matrix.variant }}
       - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-      - run: ci/run bash -c 'cargo xtask smoke-test --archive dist/seizurecheck-*-x86_64-unknown-linux-musl.tar.gz'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: film-program-musl
+          name: film-program-${{ matrix.variant }}
           path: dist/*.tar.gz
           retention-days: 7
