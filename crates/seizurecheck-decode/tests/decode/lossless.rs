@@ -371,6 +371,7 @@ fn fcc_preserves_every_source_sample() {
     check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
 }
 
+/// Whether such a frame shares FFmpeg's memory is a unit test in `src/ffi/mod.rs`.
 #[test]
 fn frames_keep_their_samples_while_and_after_the_decoder_goes_on() {
     for name in [

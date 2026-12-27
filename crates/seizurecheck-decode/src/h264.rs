@@ -713,7 +713,7 @@ impl FrameNumbers {
             .held_back
             .as_ref()
             .is_some_and(|held| !held.is_empty() || origin == Origin::FirstConfiguration)
-            && (header & FORBIDDEN_BIT != 0 || split_at_start_codes(unit).is_some())
+            && (header & FORBIDDEN_BIT != 0 || holds_start_code(unit))
         {
             // FFmpeg reads this unit otherwise than this reader, which takes it whole and by
             // its type. FFmpeg skips a unit with the forbidden bit, and behind a length it ends
@@ -931,8 +931,9 @@ impl FrameNumbers {
         } else if let Some((&header, payload)) = unit.split_first()
             && header & TYPE_BITS == unit_type::SEQUENCE_PARAMETER_SET
         {
-            // FFmpeg reads a set that it refuses once more with the bytes that keep start codes out
-            // (`decode_nal_units` in `libavcodec/h264dec.c`).
+            // FFmpeg reads a set that it refuses once more with the bytes that keep start codes out.
+            // It reads one of a configuration record in further ways (`decode_extradata_ps_mp4` in
+            // `libavcodec/h264_parse.c`), but only after an error in its log, which ends the decoding.
             let frames_only = |payload: &[u8]| {
                 sequence(payload).and_then(|(_, sequence, _)| sequence?.frames_only) == Some(true)
             };
@@ -2825,9 +2826,19 @@ pub(crate) mod tests {
             assert!(hides(&start_code), "{before} bytes before");
         }
 
-        // FFmpeg may have read more of a record than this reader.
-        let cut = FrameNumbers::new(&record(4)[..12]);
-        assert!(cut.allows_fields());
+        // FFmpeg reads a refused set again without taking out the bytes that keep start codes out.
+        let only_without_them = [&[0x67, 77, 0, 0, 3][..], &frames()[4..]].concat();
+        assert!(allows(&[vec![only_without_them]]));
+        let only_with_them = vec![0x67, 77, 0, 40, 0xd0, 0, 0, 3, 4, 0xff, 0xff, 0xdc, 0x40];
+        assert!(allows(&[vec![only_with_them]]));
+
+        let mut record = vec![1, 77, 0, 40, 0xff, 0xe1];
+        record.extend(with_lengths(&[frames()], 2));
+        record.push(1);
+        record.extend(with_lengths(&[picture_set()], 2));
+        assert!(!FrameNumbers::new(&record).allows_fields());
+        // The sequence parameter set is read, and the record ends inside the picture parameter set.
+        assert!(FrameNumbers::new(&record[..record.len() - 1]).allows_fields());
     }
 
     #[test]
