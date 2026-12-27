@@ -393,6 +393,10 @@ fn the_table_of_places_finds_the_cell_of_every_pixel() {
         [1280, 720],
         [3840, 2160],
         [2048, 858],
+        // One block reaches over several rows, and past the band.
+        [1, 40],
+        [7, 90],
+        [65, 17],
     ];
     let small = (0..200).map(|_| [random(300) + 1, random(90) + 1]);
     for [width, height] in named.into_iter().chain(small.collect::<Vec<_>>()) {
@@ -404,8 +408,7 @@ fn the_table_of_places_finds_the_cell_of_every_pixel() {
             let first = band * BAND_ROWS * width;
             let pixels = (width * height - first).min(BAND_ROWS * width);
             let mut started = Started::of_maps(2);
-            for _ in 0..40 {
-                let block = random(pixels.div_ceil(BLOCK));
+            for block in 0..pixels.div_ceil(BLOCK) {
                 let inside = u64::MAX >> (BLOCK - (pixels - block * BLOCK).min(BLOCK));
                 let starts = (random(1 << 24) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) & inside;
                 started.add(&places, [1, band, block], starts);

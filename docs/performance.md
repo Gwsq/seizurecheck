@@ -2304,8 +2304,9 @@ instructions. No look back happens in those pictures, so it has no count of its 
 
 A check that writes a report adds the runs that start in each block of 64 pixels to the cells of the
 flash map ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)). To find
-these cells it divided up to nine times for each block, although every band of the picture is cut into
-blocks in the same way. The cells now come from a table that is worked out once for each batch.
+these cells it divided three times for each part of a block that lies in another cell or row, so six
+times for a block at 1080p, although every band of the picture is cut into blocks in the same way. The
+cells now come from a table that each map works out once for the whole check.
 
 Nine one-minute passages of *Dominion* (1080p) with all six rule sets, `--threads 8` and both reports,
 sampled every millisecond on 2026-12-27 on 8 reserved processors, one run of each build in turn. The
@@ -2324,9 +2325,12 @@ as the highest count, the relaxed tier and the moving flashes, stayed within 0.3
 runners with 4 threads, six runs of each build on six public clips, the function also took 47% less
 in total (30% to 63% by clip).
 
+The figures are of a build that worked the table out once for each batch, and again for each frame that
+was checked on its own. Frames checked one at a time have no figure here.
+
 An earlier trial of such a table was rejected because it saved no instructions and whole runs showed no
-gain. A division counts as one instruction but takes many cycles, so counting instructions hides this
-gain, and whole runs spread by more than 1%.
+gain. The likely reason: a division counts as one instruction but takes many cycles, so a count of
+instructions hides this gain, and whole runs spread by more than 1%.
 
 ### The highest count of a failure
 
@@ -3068,9 +3072,12 @@ future work does not repeat dead ends unless the listed assumptions change.
     (medians of four pairs). Together with the change of the next entry it took 99.9% and 100.5% of
     #1079 (medians of six pairs, single pairs 88.6% to 112.1%). A gain below about 1% could be hidden.
     For 77 frames Callgrind counted 0.30 thousand million instructions for the maps, against 0.29 before.
-  * *Root cause:* The two parts were judged together, by whole runs and by instructions. Neither can show
-    a saving of divisions below 1%. Samples of the function alone showed later that the table does save
-    time, so the table is back: [The cells of the flash maps from a
+    The maps were about 0.5% of all instructions here, and 2.4% of the processor time over ten one-minute
+    passages. Timed alone, the table took 4 to 7 ns a block instead of 24.
+  * *Root cause:* The two parts were judged together, by whole runs and by instructions, and the table was
+    only to come back with fewer instructions. The likely reason that neither showed the gain is that the
+    table saves divisions, which are few instructions but slow ones. Samples of the function in a whole
+    check showed later that it saves time, so the table is back: [The cells of the flash maps from a
     table](#the-cells-of-the-flash-maps-from-a-table). The shared read has no measured gain of its own.
   * *Revisit criteria:* Only if samples show the read of the starts, not the adding, as a cost of the maps.
 

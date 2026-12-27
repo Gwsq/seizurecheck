@@ -218,7 +218,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
-use crate::flash::map::{Grid, Places, Started, Tally};
+use crate::flash::map::{Grid, Started, Tally};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -2036,12 +2036,12 @@ fn run_all6_p1_parts(
         Vec::with_capacity(num_batch_counts);
     let mut twin_detached_iters: Vec<Option<core::slice::IterMut<'_, Vec<u64>>>> =
         Vec::with_capacity(num_batch_counts);
-    let map_places = &Places::of(Grid::of(width, height));
-    // The place among the batch's counts of each stage with a map of the flashes.
+    // The place among the batch's counts of each stage with a map of the flashes, and where the
+    // cells of the map lie.
     let mut mapped_counts = Vec::new();
     for (bpos, stage) in p1_countings.iter_mut().enumerate() {
-        if stage.tally.is_some() {
-            mapped_counts.push(bpos);
+        if let Some(map) = &stage.tally {
+            mapped_counts.push((bpos, map.places()));
         }
         count_iters.push(stage.counter.band_rings_raw(bands).into_iter());
         twin_detached_iters
@@ -5039,7 +5039,7 @@ fn run_all6_p1_parts(
                             }
 
                             // Where the `AdmitAll` counts start a run, for the maps.
-                            for (map, &bpos) in mapped_counts_ref.iter().enumerate() {
+                            for (map, &(bpos, ref places)) in mapped_counts_ref.iter().enumerate() {
                                 let any = match batch_count_dets_ref[bpos] {
                                     Detection::Luminance(di) => det_any[di],
                                     Detection::Red(ri) => red_detected[ri].any,
@@ -5051,7 +5051,7 @@ fn run_all6_p1_parts(
                                     tile_counts[bpos].as_ref().expect("tile count")
                                 };
                                 let add = |block, pixels| {
-                                    fo.started.add(map_places, [map, band, t_blk0 + block], pixels);
+                                    fo.started.add(places, [map, band, t_blk0 + block], pixels);
                                 };
                                 if let Some(parent) = plan_ref.twin_parent_pos[bpos] {
                                     let detached =

@@ -6,6 +6,8 @@
 //! `docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`
 //! and `docs/adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md`.
 
+use std::sync::Arc;
+
 use super::clock::FrameNumber;
 use super::counting::Counter;
 use crate::bands::{BAND_ROWS, Bands};
@@ -70,8 +72,8 @@ struct Piece {
 }
 
 /// Which cells the blocks of a band lie in. Every band is cut into blocks in the same way, so this
-/// is worked out once, and [`Started::add`], which runs for each block with a run that starts,
-/// divides nothing.
+/// is worked out once for a [`Tally`], and [`Started::add`], which runs for each block with a run
+/// that starts, divides nothing.
 #[derive(Debug)]
 pub(crate) struct Places {
     grid: Grid,
@@ -182,7 +184,7 @@ impl Started {
 /// How many counted transitions the pixels of each cell saw so far.
 #[derive(Clone, Debug)]
 pub(crate) struct Tally {
-    grid: Grid,
+    places: Arc<Places>,
     counts: Vec<u64>,
     /// The newest frame whose transitions the map has.
     newest: Option<FrameNumber>,
@@ -192,18 +194,19 @@ impl Tally {
     pub(crate) fn new(width: usize, height: usize) -> Self {
         let grid = Grid::of(width, height);
         Self {
-            grid,
+            places: Arc::new(Places::of(grid)),
             counts: vec![0; grid.columns * grid.rows],
             newest: None,
         }
     }
 
     pub(crate) fn grid(&self) -> Grid {
-        self.grid
+        self.places.grid
     }
 
-    pub(crate) fn places(&self) -> Places {
-        Places::of(self.grid)
+    /// For a batch, which adds up what starts while it also borrows the stage of the map.
+    pub(crate) fn places(&self) -> Arc<Places> {
+        Arc::clone(&self.places)
     }
 
     pub(crate) fn counts(&self) -> &[u64] {
@@ -283,7 +286,7 @@ impl Tally {
         bands: &Bands,
         find: impl Fn(&T, &mut dyn FnMut(usize, u64)) + Sync,
     ) {
-        let places = &self.places();
+        let places = &*self.places;
         let started = bands.run(jobs, |(band, job)| {
             let mut started = Started::of_maps(1);
             find(&job, &mut |block, pixels| {
