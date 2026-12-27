@@ -372,9 +372,9 @@ reports enabled). The target of `4.13` GiB was not reached in that run, and its 
 known because other programs ran beside it. Parity checks are reported per workload below:
 
 * **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
-  six rule sets, 24 threads, musl, JSON + HTML, measured 2026-12-27 before the final three Pass-1
-  fixes; exit code `1` on all four turns, JSON and HTML reports byte-identical by SHA-256 between
-  base and modified build):
+  six rule sets, 24 threads, musl, JSON + HTML, base `fca747eb3` vs an intermediate pre-fix build
+  not in this history, measured 2026-12-27; exit code `1` on all four turns, JSON and HTML reports
+  byte-identical by SHA-256 between base and modified build):
 
 | Run | Peak RSS (`VmHWM`) | Elapsed wall | User time | System time | Minor faults |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -384,10 +384,10 @@ known because other programs ran beside it. Parity checks are reported per workl
 | Base (turn 2, brief background backup) | 5.22 GiB (`5,468,744` KiB) | 61.39 s | 826.96 s | 60.46 s | 6.90 M |
 
 * **Multi-stretch 580-second *Dominion* passage** (`-ss 5320 -t 580 -c copy`, all six rule sets,
-  24 threads, musl, JSON + HTML; exit code `1`, JSON byte-identical between base and modified
-  build): overall peak RSS dropped 49.9% from `7.22` GiB (`7,566,836` KiB, peaking in replay) down
-  to `3.62` GiB (`3,791,216` KiB, Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern
-  workers.
+  24 threads, musl, JSON + HTML, base `4d4df7057` vs an intermediate build not in this history;
+  exit code `1`, JSON byte-identical between base and modified build): overall peak RSS dropped
+  49.9% from `7.22` GiB (`7,566,836` KiB, peaking in replay) down to `3.62` GiB (`3,791,216` KiB,
+  Pass 1 `3.56` GiB, replay `<= 3.62` GiB) with 8 steady pattern workers.
 * **Full 1080p *Dominion*** (before the three follow-up Pass-1 fixes below; musl without mimalloc,
   24 threads, JSON + HTML, 2026-12-27; exit code `1`; wall time excluded because external
   browser/FFmpeg load started after minute 8; JSON SHA-256
@@ -397,20 +397,24 @@ known because other programs ran beside it. Parity checks are reported per workl
   peaked at `4.34` GiB (`4,552,416` KiB, `0.21` GiB above the `4.13` GiB target; `4.25` GiB quiet
   spike at `t = 218` s around 21m30s to 24m30s and `4.34` GiB at `t = 1383` s around 111m40s to
   116m40s).
-* **Follow-up Pass-1 spike fixes (`5e9d66969` vs the build above, musl, 24 threads, JSON + HTML):**
-  chunking `eval_exact_dropped_batch` to 4 concurrent scratches, idle-trimming worker
-  `CompactPlanes` after 64 calm frames, and releasing Pass-1 `PatternDetector` bound maps cut the
-  21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB (`3,399,508` KiB,
-  `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to 116m40s passage from
-  `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB, `-6.2` s sys, `-317k`
-  faults). The whole film was not measured with these three fixes. The JSON reports differ only in
-  `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports had the same
-  byte size and were not compared byte by byte.
-* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, measured before
-  `film_speed` was updated from 4 replay workers to 2 and before `release_flash_on_feed_end` was
-  enabled there):** lowered peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t
-  Ofcom, `-303` MiB at 24t all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings
-  in `docs/performance-baseline.toml` remain unchanged.
+* **Follow-up build with three Pass-1 spike fixes (`5e9d66969` vs the build above, musl, 24
+  threads, JSON + HTML):** compared against the pre-fix build above, a later build adding chunked
+  `eval_exact_dropped_batch` (4 concurrent scratches), idle-trimmed worker `CompactPlanes` after
+  64 calm frames, and Pass-1 `PatternDetector` bound-map release (alongside intervening lazy
+  red-share, counting and batching changes; the three fixes were not isolated in this comparison)
+  lowered the 21m30s to 24m30s passage from `3.38` GiB (`3,540,696` KiB) to `3.24` GiB
+  (`3,399,508` KiB, `-138` MiB, `-8.7` s user, `-3.9` s sys, `-2.1` s wall) and the 111m40s to
+  116m40s passage from `3.70` GiB (`3,882,900` KiB) to `3.64` GiB (`3,815,020` KiB, `-66` MiB,
+  `-6.2` s sys, `-317k` faults). The whole film was not measured with this build. The JSON reports
+  differ only in `tool_version` (`0.7.0` to `0.7.1`) with identical exit code `1`; the HTML reports
+  had the same byte size and were not compared byte by byte.
+* **Paired `film_speed` peak memory (`--frames 240 --repeat 1`, Linux container, base `fca747eb3`
+  vs an intermediate build not in this history; the CI gate runs on 4 threads where the old formula
+  already used 2 workers, while the 24-thread figures were measured before `film_speed` was updated
+  from 4 replay workers to 2 and before `release_flash_on_feed_end` was enabled there):** lowered
+  peak RSS in all four cases (`-158` MiB at 4t all six, `-22` MiB at 4t Ofcom, `-303` MiB at 24t
+  all six, `-356` MiB at 24t Ofcom); the ADR 0642 `film_speed` CI ceilings in
+  `docs/performance-baseline.toml` remain unchanged.
 
 The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
 15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
@@ -3745,7 +3749,11 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
     allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-    now caps the replay at 2 workers to save memory.
+    currently caps replay at 2 workers with 6-frame batches to save memory; whether that earlier
+    `+468 core-s` / `+14.0 s` penalty (measured with batches of up to 12 frames) still holds is
+    open, as 2 workers with 6-frame batches took `2,731.6 s` user time against `2,739.9 s` for the
+    4-worker base on the 580-second passage. Direct 2 versus 3 versus 4 worker comparisons with
+    6-frame batches remain to be measured.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
   `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,
@@ -3994,7 +4002,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   against `ALL6_MAX_BATCH_FRAMES = 20`.**
   * *Tried:* (a) Capped `MAX_LUM_Q_SPARES` at 24 while `AsyncPatternBounds::max_in_flight` was
     still 48; (b) lowered `max_in_flight` to 18 (`< ALL6_MAX_BATCH_FRAMES`) and `MAX_LUM_Q_SPARES`
-    to 20 in `p2e2`.
+    to 20.
   * *Measured outcome:* Both caused continuous 4.15 MiB `lum_q` drop/re-fault churn across
     overlapped 20-frame batches. In (b), Pass-1 minor page faults on the 580-second *Dominion*
     passage (musl) jumped by `+10.82 M` (`15.27 M -> 26.09 M`) and Pass-1 kernel time rose by
@@ -4038,7 +4046,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     and `+36 to +87 s` of Linux kernel time on the 580-second *Dominion* passage (musl).
     Reverting full-buffer stripping and instead capping the intact pool at 6 entries eliminated those
     `+11.3 M` extra Pass-1 faults (`25.88 M -> 14.59 M`) and cut Pass-1 system time from `149.6 s`
-    to `113.2 s` (and `85.3 s` after round 7).
+    to `113.2 s` (and `85.3 s` after later flash-stage cleanups).
   * *Root cause:* `SynchronyGate::decide_batch_packed` checks out up to 6 `Scratch`es concurrently
     on flashing batches; stripping `24.9 MiB` (`6,374` 4 KiB pages) from 4 to 6 of them forced
     re-faulting on every flashing batch.
@@ -4088,7 +4096,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     while keeping `max_burst = 1`, `flush_max_burst = 0`, `max_in_flight = 24`, and
     `MAX_LUM_Q_SPARES = 24`.
   * *Measured outcome:* In warmed alternating A/B/C on the stripe-heavy 120-second *Dominion*
-    passage (all six rule sets, 24 threads, musl, round 9 `9e96adfe8`), 6 steady workers saved only
+    passage (all six rule sets, 24 threads, musl, base `9e96adfe8`), 6 steady workers saved only
     `38 MiB` peak RSS over 8 steady workers (`3.39 GiB` vs `3.42 GiB`, both `-1.89 GiB` below the
     `5.23 GiB` base), while regressing mean user time by `+28.4 s` (`823.7 s` vs `795.3 s` for 8
     workers and `814.4 s` for base). On the 580-second passage, 8 steady workers cost only `+43 MiB`
