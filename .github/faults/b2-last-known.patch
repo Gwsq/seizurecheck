@@ -1,9 +1,9 @@
 diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
-index 66876cd8b..9c0bf0264 100644
+index 077057e5e..44b178e18 100644
 --- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
 +++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
 @@ -6938,7 +6938,7 @@ impl Analyzer {
-                                     self.bounds_needed_differently +=
+                                     self.bounds_read_in_part[1] +=
                                          usize::from(job.needed != needed);
                                  }
 -                                job.needed = job.needed.and(needed);
