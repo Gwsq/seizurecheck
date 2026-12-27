@@ -5949,8 +5949,9 @@ impl Analyzer {
         let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
-        let shared_map_pool =
-            Arc::new(crate::pattern::MapBufferPool::with_cap(SHARED_REPLAY_MAP_POOL_CAP));
+        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(
+            SHARED_REPLAY_MAP_POOL_CAP,
+        ));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
         let split_restart = Arc::new(Restart {
             photometries: self
