@@ -664,6 +664,14 @@ impl Analyzer {
     /// only read luminance through `materialize_u32` and `exact_oracle`, which `OracleOnly`
     /// already supports.
     pub(super) fn clean_release_mask(&self) -> Option<u64> {
+        #[cfg(test)]
+        if self
+            .async_pattern
+            .as_ref()
+            .is_some_and(|pool| pool.disable_clean_release)
+        {
+            return None;
+        }
         if self.patterns.len() > u64::BITS as usize {
             return None;
         }

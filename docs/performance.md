@@ -4040,9 +4040,12 @@ future work does not repeat dead ends unless the listed assumptions change.
     overlapped 20-frame batches. In (b), Pass-1 minor page faults on the 580-second *Dominion*
     passage (musl) jumped by `+10.82 M` (`15.27 M -> 26.09 M`) and Pass-1 kernel time rose by
     `+80.4 s` (`85.3 s -> 165.7 s`).
-  * *Root cause:* Whenever `max_in_flight < ALL6_MAX_BATCH_FRAMES` or `MAX_LUM_Q_SPARES < 24`,
-    overlapped `p1(N+1)` batches drain spares to zero while `batch N`'s frames are still in flight
-    and then drop excess planes on return.
+  * *Root cause:* Without early `lum_q` release, lowering `max_in_flight` below
+    `ALL6_MAX_BATCH_FRAMES` or capping `MAX_LUM_Q_SPARES` below 24 let overlapped `p1(N+1)` batches
+    drain spares to zero while `batch N`'s frames were still in flight and then drop excess planes
+    on return. Once proven-clean Pass-1 frames return their `lum_q` plane directly on pattern
+    workers (`BoundPlane::OracleOnly`), `MAX_LUM_Q_SPARES = 20` is enough to cover one full
+    `ALL6_MAX_BATCH_FRAMES` batch of idle spares without drop/re-fault churn.
   * *Revisit criteria:* Keep `max_in_flight` at or above two `ALL6_MAX_BATCH_FRAMES` batches
     (`(max_concurrent * 8).clamp(48, 80)` bounded by the `512` MiB luminance cap) and pair
     `MAX_LUM_Q_SPARES = 20` with early `lum_q` return (`BoundPlane::OracleOnly`) on proven-clean
@@ -4137,9 +4140,11 @@ future work does not repeat dead ends unless the listed assumptions change.
     workers and `814.4 s` for base). On the 580-second passage, 8 steady workers cost only `+43 MiB`
     peak RSS (`3.62 GiB` vs `3.57 GiB`) while cutting `-0.53 M` minor faults (`33.60 M` vs
     `34.13 M`) and `-20.5 s` kernel time (`173.5 s` vs `194.0 s`).
-  * *Root cause:* Once `max_burst` is capped at 1 and EOF `flush_max_burst` / `caller_scratch` are
-    disabled on large pools, the 2 extra steady workers add only ~40 MiB while preventing pattern
-    queue starvation on dense stripe scenes.
+  * *Root cause:* Under that trial's tight burst limits (`max_burst = 1`, `flush_max_burst = 0`,
+    and disabled `caller_scratch` on large pools), the 2 extra steady workers added only ~40 MiB
+    while preventing pattern queue starvation on dense stripe scenes. (On 24 threads today,
+    `max_burst` and `flush_max_burst` are restored to `8` and `8` alongside caller draining; see
+    the next entry.)
   * *Revisit criteria:* Keep 8 steady pattern workers on `>= 16` threads (`(threads / 3).clamp(4, 8)`).
 
 * **Tight Pass-1 `AsyncPatternBounds` queue (`20..=24` frames) and disabled burst/caller workers
