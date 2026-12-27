@@ -15,7 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: program-pairstripes, ref: 8659d7633bfe32d2a529b6eb8e93919f53454280}
+          - {issue: head, what: "lint", ref: e18696fcef80a2dd5df413e3d47ca8e8704c6382}
+          - {issue: head, what: "core-pattern", ref: e18696fcef80a2dd5df413e3d47ca8e8704c6382}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
