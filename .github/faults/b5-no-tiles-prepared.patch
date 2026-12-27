@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2700,7 +2700,7 @@
+             self.prepared.push_back(PreparedFrame {
+                 number: red.number,
+                 mask,
+-                changing,
++                changing: ChangingRed { tiles: None, ..changing },
+             });
+         }
+     }

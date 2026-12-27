@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -2713,7 +2713,7 @@
+             self.discard_prepared();
+         }
+         if matches!(self.phase, LazyPhase::Collecting) && self.prepared.front()?.number == number {
+-            let prepared = self.prepared.pop_front()?;
++            let prepared = self.prepared.pop_back()?;
+             #[cfg(test)]
+             {
+                 self.stats.prepared_f += 1;
