@@ -19,7 +19,7 @@ the tests of their footprint in points 2 and 5 are gone with that memory.
 Narrowed by [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md):
 the second memory reduction tightens `REPLAY_FRAMES_AHEAD` (`16 -> 8`), `GREY_CODE_POOL_MAX`
 (`24 -> 12`), `lum_q_spares` (`64 -> 24`), `AsyncPatternBounds` `max_in_flight` (`48..80 -> 20..24`),
-replay `current_batch_cap` (`clamp(4, 12)` at 1080p and `clamp(4, 8)` above 1080p -> `clamp(4, 6)`), and glibc
+the frames of a replay batch (`clamp(4, 12)` at 1080p and `clamp(4, 8)` above 1080p -> `4`), and glibc
 `M_MMAP_THRESHOLD` (`1 MiB -> 256 KiB`), and adds phase-boundary and idle-buffer release.
 
 ## Context and Problem Statement

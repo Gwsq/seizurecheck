@@ -335,7 +335,7 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 const SMALL_PASS_PER_PIXEL: u64 = 145;
 
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
-/// concurrently (stays ahead of the 6-frame replay batch cap while keeping replay RSS bounded).
+/// concurrently (two replay batches of 4 frames, so the memory of the replay stays bounded).
 const REPLAY_FRAMES_AHEAD: usize = 8;
 
 /// How the decoder reads the file, the same in both passes.
@@ -1728,10 +1728,11 @@ fn held_in_decoding(
 }
 
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
-/// Capped at 2 so each worker receives up to half the thread pool (12 threads on a 24-core
-/// machine) while halving concurrent replay-analyzer and double-buffered batch memory.
+/// 2 below 18 threads and 3 from there on. Each worker has at least 4 threads. A third one saves
+/// time in the replay, and a fourth costs more memory than its time is worth. Why:
+/// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
 fn replay_worker_count(threads: usize) -> Option<usize> {
-    (threads >= 8).then_some(2)
+    (threads >= 8).then(|| (threads / 6).clamp(2, 3))
 }
 
 /// The most pictures that decoders with several threads hold at once in a check on `threads`
@@ -3319,8 +3320,8 @@ mod tests {
         assert_eq!(super::pictures_in_decoding(4, 2), 4);
         // Two replay readers with 4 threads, of which the last one left can open again with 8.
         assert_eq!(super::pictures_in_decoding(8, 2), 12);
-        // Two of them: 4 and 8.
-        assert_eq!(super::pictures_in_decoding(24, 5), 12);
+        // Three of them on 24 threads: twice 4 and 8.
+        assert_eq!(super::pictures_in_decoding(24, 5), 16);
         // After the analysis the replay readers are gone: 6 readers of stills with 2 threads.
         assert_eq!(super::pictures_in_decoding_for_stills(24, 1), 0);
         assert_eq!(super::pictures_in_decoding_for_stills(8, 2), 4);
@@ -3525,11 +3526,11 @@ mod tests {
             // A pass that is not parallel has nothing to lose.
             assert_eq!(run(one_thread, false), (2, None));
         }
-        // With 2 replay workers (`8 + 4 = 12` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
-        // 5 decoder threads (what ADR 0603 gives on 24 threads) hold 12 pictures (`96` B/px),
+        // With 3 replay workers (`8 + 4 + 4 = 16` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
+        // 5 decoder threads (what ADR 0603 gives on 24 threads) hold 16 pictures (`128` B/px),
         // while 20 decoder threads hold 20 pictures (`160` B/px, more than the 145 of the small pass).
-        assert_eq!(super::pictures_in_decoding(24, 5), 12);
-        let real_pictures = 96 * 128;
+        assert_eq!(super::pictures_in_decoding(24, 5), 16);
+        let real_pictures = 128 * 128;
         let run_real = |memory, parallel| run_on(24, 5, memory, parallel);
         for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
             assert_eq!(run_real(one_thread - 1, true), (5, below));
@@ -4495,8 +4496,19 @@ mod tests {
         for expect in &cases {
             assert_cli_schedule(format, &info, expect);
         }
-        assert_eq!(super::replay_worker_count(24), Some(2));
-        assert_eq!(super::replay_worker_count(12), Some(2));
-        assert_eq!(super::replay_worker_count(4), None);
+        for (threads, workers) in [
+            (7, None),
+            (8, Some(2)),
+            (17, Some(2)),
+            (18, Some(3)),
+            (24, Some(3)),
+            (64, Some(3)),
+        ] {
+            assert_eq!(
+                super::replay_worker_count(threads),
+                workers,
+                "{threads} threads"
+            );
+        }
     }
 }
