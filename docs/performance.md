@@ -3529,6 +3529,18 @@ future work does not repeat dead ends unless the listed assumptions change.
     for the map. That uses up about what the drawing and the counting save.
   * *Revisit criteria:* If the map can take over the first tests of a tile.
 
+* **The fast tile test before the weak chains too.**
+  * *Tried:* `compact_tile_is_coherent` tells whether the strong chains of a tile hold together, one
+    pixel at a time. The test of 16 pixels at once gives the same answer, so the function took that
+    one for the tiles inside the frame.
+  * *Outcome:* Nothing. In the full parallel pass, with 4 threads and six runs each, two excerpts of
+    *Tears of Steel* took +0.9% and +0.7% processor time, and two generated clips with irregular bars
+    0.0% and -0.1%. The first 36 frames of the excerpts took 0.005% and 0.003% fewer instructions.
+    Reports were the same with 1, 4 and 24 threads. No feature film was measured.
+  * *Root cause:* These clips hardly use the function, as the instructions show. Where the frame before
+    needed its map, all chains are drawn in one pass, and nothing asks this function.
+  * *Revisit criteria:* If a profile shows a large share of the time in this function.
+
 * **The exact area only for the frames of a run that can be its largest.**
   * *Tried:* In a run of frames whose uncounted patterns are over the limit, the report needs the
     largest area alone. Without the weak chains, the strong ones already bound that area from above
