@@ -45,12 +45,12 @@ counting stage keeps already and leaves the counting itself alone.
   unpacked rings therefore writes down the starts it drops while they are inside the window. So the
   count does not depend on the frame at which the tally begins, nor on which rule sets run together
   or whether frames come in batches.
+* A tally runs only while the count of a rule set is at the limit or over it, and only for the bands
+  of rows with a pixel that near the limit. It also runs in the frames read before a time range.
 * Bit slices, which batches use, hold the whole count of up to 63 runs of each pixel already, as it
-  stands at the last frame of the batch. There a tally takes these counts over once and then steps
-  them from frame to frame. It keeps no starts of its own, and it begins only with a pixel over the
-  limit, because it can't miss a run by beginning later.
-* Everywhere else it runs only while the count of a rule set is at the limit or over it, and only for the bands of
-  rows with a pixel that near the limit. It also runs in the frames read before a time range.
+  stands at the last frame of the batch. A tally that begins there takes these counts over and then
+  steps them from frame to frame. It keeps no starts of its own. It can't miss a run by beginning
+  later, so it begins only once the count is over the limit, in the bands with a pixel over it.
 * The count is the largest number of runs that enough pixels have, in the area or the window the
   rule set asks for. That is the reading the count over the whole video has already
   ([ADR 0248](0248-whole-video-counts-require-the-rules-area.md)).
@@ -96,6 +96,7 @@ a failure as a lower bound.
 rates for the six rule sets. The unit tests of
 `crates/seizurecheck-core/src/flash/counting/tally.rs` compare the tally with a counter whose rings
 are deep enough for every run, from whichever frame it begins.
+`a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch` there does so for bit slices.
 `a_count_over_the_limit_does_not_depend_on_when_the_area_reaches_it` in
 `crates/seizurecheck-core/src/analysis/batch_all6.rs` compares the ways of analysing a clip whose
 areas reach the limit one after the other. `all6_batches_count_past_the_limit_like_single_frames` in

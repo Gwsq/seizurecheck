@@ -535,7 +535,7 @@ impl RuleState {
     /// has as many transitions as its rings can tell on enough pixels, whose
     /// number at each count is in `hist_totals`. Without `slices` the tally
     /// begins one transition earlier, so that it only has to go on when its
-    /// number is read.
+    /// number is read. [`CountingStage::tallied_from`] says the same of one pixel.
     pub(super) fn needs_tally(
         &self,
         counting_idx: usize,
@@ -1144,8 +1144,9 @@ impl RuleState {
         let supported_at_cap =
             over_the_flash_limit.filter(|_| cap == frame.stage.transition_limit + 1);
         let count = self.largest_count(state.kind, cap, supported_at_cap, frame);
-        // The tally begins one count before the limit is passed, also in the
-        // frames read before a time range.
+        // The tally begins one count before the limit is passed, or once it is
+        // passed where bit slices hold the count, also in the frames read before
+        // a time range.
         if count > 0 && count + 1 >= cap {
             frame.tally_runs();
         }

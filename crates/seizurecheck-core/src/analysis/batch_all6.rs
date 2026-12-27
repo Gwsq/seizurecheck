@@ -7212,8 +7212,8 @@ impl Analyzer {
                     balanced = self.boxes.finalize(&snap.box_counts);
                 }
                 let over_snap = lazy_snap.or_else(|| over_from_p1.take());
+                let slices = self.countings[ci].counter.is_bitsliced();
                 let needs_tally = self.rules.iter().any(|rule| {
-                    let slices = self.countings[ci].counter.is_bitsliced();
                     rule.needs_tally(ci, &counting_for, &hist_totals, frame_px, slices)
                 });
                 // The plan ends a batch before its counters can lose a start

@@ -572,8 +572,8 @@ impl CountingStage {
     }
 
     /// The first place of the rings that the tally reads at the window that
-    /// starts at `window_from`, where it runs. It begins one transition below
-    /// the limit it tells. A flash that is only large in the view gives no count.
+    /// starts at `window_from`, where it runs. Outside bit slices it begins one
+    /// transition below the limit it tells. A flash that is only large in the view gives no count.
     fn place_the_tally_reads(&mut self, window_from: FrameNumber) -> Option<usize> {
         let near_runs = runs_at(self.transition_limit);
         let pixels = self.counter.active_pixels(near_runs, window_from)?;
