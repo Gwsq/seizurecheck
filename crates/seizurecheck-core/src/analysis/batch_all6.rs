@@ -7429,7 +7429,7 @@ impl Analyzer {
     /// Executes Phase 1b (`RedCohorts`, `WCAG`, `Trace`) for batch `N`, optionally overlapped
     /// across all 24 cores via `bands.join` with Phase 1 (`run_all6_p1_parts`) for batch `N+1`
     /// and in-memory pattern window replay (`use_window_parts`). The moving flashes of batch `N` are
-    /// followed beside all of that.
+    /// followed and its red for the shares settled later is worked out beside all of that.
     #[expect(
         clippy::too_many_lines,
         reason = "overlaps Phase 1b of batch N, Phase 1 of batch N+1, and pattern window replay on disjoint Analyzer borrows"

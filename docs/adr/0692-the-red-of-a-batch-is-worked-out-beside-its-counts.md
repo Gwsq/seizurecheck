@@ -40,7 +40,8 @@ Chosen option: "Work out ahead what depends only on the red of the frames, and r
 because it moves nearly all of the time and none of the decisions.
 
 * `LazyRedShare::prepare_batch` runs beside the counts of its batch. For each frame it makes the mask,
-  the bound on the pixels that can change, and for rule sets with a window where these pixels are.
+  the bound on the pixels that can change, and for rule sets with a window where these pixels are. Today
+  no rule set with a window settles its red share later.
 * The union of the masks in the window, `RedUnion`, runs ahead with it. Only the recording of frames
   reads it.
 * `record_frame` still runs in the commit, in the order of the frames. It takes the values of its frame.
@@ -49,20 +50,23 @@ because it moves nearly all of the time and none of the decisions.
   union starts again from the recorded masks, and the frame is worked out in the commit.
 * Nothing is prepared when the buffers for masks could reach their limit within the batch. There the
   order in which frames take and give back buffers decides which masks are left out. At 1080p the limit
-  is 258 buffers. In 4K it is 64, so there the commit does the work as before.
+  is 258 buffers and in 4K it is 64, so in 4K the commit does the work as before. A counting window also
+  holds more frames at a higher frame rate, so at 1080p and 60 frames per second many batches are not
+  prepared either.
 
 ### Consequences
 
 * Good, because the thread that commits has less to do while the others wait.
 * Good, because a buffer is now cleared when it is used again, which is mostly beside the counts too.
-* Bad, because a batch of 20 frames holds up to 20 masks more, 5 MB at 1080p.
+* Bad, because a batch of 20 frames holds up to 20 masks more for each red share that is settled later,
+  5 MB at 1080p. A check has at most two of them.
 * Bad, because the same frame can be worked out in two places. Both call the same functions.
 
 ### Confirmation
 
 `prepared_batches_record_what_single_frames_record` records random frames with and without prepared
 batches and compares after every frame all that the certification can read. It covers values that are
-thrown away in the middle of a batch, frames that are not collected, and few buffers.
+thrown away in the middle of a batch, frames that are not collected, few buffers, and windows.
 `a_check_gives_the_same_with_prepared_red_and_without` compares whole checks with 4, 7 and 24 threads.
 Below 4 threads no red share is settled later.
 

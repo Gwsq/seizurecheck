@@ -2915,6 +2915,10 @@ impl LazyRedShare {
             }
 
             let (mask, changing) = if let Some(prepared) = prepared {
+                debug_assert!(
+                    tile_red_summary.is_none(),
+                    "the prepared bound leaves the summaries of tiles out"
+                );
                 if matches!(prepared.mask, Some(ExactRedBits::Mask { .. })) {
                     // The pool gives a buffer for this frame, as if its mask had been made only now.
                     if let Some(spare) = self.red_bits_spares.pop() {
@@ -12247,8 +12251,9 @@ mod tests {
     use super::super::parallel::ParallelAnalyzer;
     use super::super::{Analysis, Analyzer, Offered, Verdict};
     use super::{
-        ExactRedBits, LazyPhase, LazyRedShare, Level1Stretch, RedBitBand, RedOfFrame, RuleState,
-        the_proof_spares_little,
+        ExactRedBits, LazyPhase, LazyRedShare, Level1Stretch, PreparedFrame, RedBitBand,
+        RedOfFrame, RuleState, Window, max_allowed_under_limit, the_proof_spares_little,
+        window_pigeonhole_bound,
     };
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::flash::red::ShareStates;
@@ -12962,19 +12967,34 @@ mod tests {
         }
     }
 
-    /// The lazy red share of all rule sets at 25 fps, and the rules it records for.
-    fn lazy_and_rules(width: u32, height: u32) -> (Box<LazyRedShare>, Vec<RuleState>) {
+    /// The lazy red share of all rule sets for frames of 200x40, with at most `most_buffers`, and the
+    /// rules it records for. Today no rule set with a window settles its red share later, so `windowed`
+    /// gives the cohorts one of 64x32.
+    fn lazy_and_rules(most_buffers: usize, windowed: bool) -> (Box<LazyRedShare>, Vec<RuleState>) {
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
             ViewingCondition::Default,
-            sdr_rgb8_format(width, height),
+            sdr_rgb8_format(200, 40),
             NonZeroUsize::new(4).expect("4 threads"),
             true,
             0,
         )
         .expect("parallel");
         let analyzer = parallel.primary_mut();
-        let lazy = analyzer.lazy_red_share.take().expect("lazy red share");
+        let mut lazy = analyzer.lazy_red_share.take().expect("lazy red share");
+        lazy.max_ring_buffers = lazy.max_ring_buffers.min(most_buffers);
+        lazy.union.max_ring_buffers = lazy.max_ring_buffers;
+        lazy.has_windowed_cohort = windowed;
+        let frame_size = lazy.frame_size;
+        for cohort in lazy.cohorts.iter_mut().filter(|_| windowed) {
+            let window = Window::whole(64, 32);
+            let max_ok = max_allowed_under_limit(cohort.settings.limit, window.field_pixels());
+            cohort.is_windowed = true;
+            cohort.settings.window = window;
+            cohort.max_ok = max_ok;
+            cohort.pigeonhole_bound =
+                window_pigeonhole_bound(frame_size, window, max_ok.expect("a limit"));
+        }
         (lazy, core::mem::take(&mut analyzer.rules))
     }
 
@@ -13079,11 +13099,8 @@ mod tests {
             state ^= state << 17;
             u32::try_from((state >> 20) % u64::from(below)).expect("below u32")
         };
-        let (mut used, mut exact, mut left_out) = (0, 0, 0);
+        let (mut used, mut exact, mut left_out, mut with_tiles) = (0, 0, 0, 0);
         for round in 0..60 {
-            let (mut ahead, mut rules) = lazy_and_rules(200, 40);
-            let (mut plain, mut plain_rules) = lazy_and_rules(200, 40);
-            let words = plain.frame_red_words;
             // After values were thrown away the union may have other buffers than it would have had,
             // and then a limit on them can leave out another mask.
             let throws_away = round % 5 == 4;
@@ -13092,10 +13109,10 @@ mod tests {
             } else {
                 [usize::MAX, 90, 40, 12][round % 4]
             };
-            for lazy in [&mut ahead, &mut plain] {
-                lazy.max_ring_buffers = lazy.max_ring_buffers.min(most);
-                lazy.union.max_ring_buffers = lazy.max_ring_buffers;
-            }
+            let windowed = round / 4 % 2 == 1;
+            let (mut ahead, mut rules) = lazy_and_rules(most, windowed);
+            let (mut plain, mut plain_rules) = lazy_and_rules(most, windowed);
+            let words = plain.frame_red_words;
             let window = 2 + random(28);
             let mut window_from = 1;
             let mut number = 0_u32;
@@ -13125,6 +13142,8 @@ mod tests {
                     ahead.prepare_batch(&batch);
                     assert_eq!(recorded(&ahead), before, "round {round}: shown too early");
                     left_out += usize::from(ahead.prepared.is_empty());
+                    let has_tiles = |frame: &&PreparedFrame| frame.changing.tiles.is_some();
+                    with_tiles += ahead.prepared.iter().filter(has_tiles).count();
                 }
                 for (number, window_from, bands) in &frames {
                     if throws_away {
@@ -13174,6 +13193,7 @@ mod tests {
         assert!(used > 2000, "only {used} prepared frames were recorded");
         assert!(exact > 2000, "only {exact} frames had an exact union");
         assert!(left_out > 20, "only {left_out} batches short of buffers");
+        assert!(with_tiles > 500, "only {with_tiles} frames had tiles");
     }
 
     /// Red over a third of the frame that flashes, moves and rests. A check in batches gives the same

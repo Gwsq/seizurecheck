@@ -2,7 +2,7 @@
 name: Red beside the counts, trial
 on:
   push:
-    branches: ['tmp/900-lazy-red-check']
+    branches: ['tmp/900-lazy-red-reports']
 permissions:
   contents: read
 jobs:
@@ -13,18 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: clippy
-            run: "cargo fmt --all --check; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings && cargo xtask check-adr"
-          - name: tests
-            run: "cargo test --locked -p seizurecheck-core --lib -- analysis::lazy_red_share"
-          - name: tests-batch
-            run: "cargo test --locked -p seizurecheck-core --lib -- analysis::batch analysis::parallel analysis::replay analysis::counting"
-          - name: faults-a
-            run: "bash .github/try.sh a"
-          - name: faults-b
-            run: "bash .github/try.sh b"
-          - name: faults-c
-            run: "bash .github/try.sh c"
           - name: new
             run: "cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p dist/new && cp $CARGO_TARGET_DIR/release/seizurecheck dist/new/new"
           - name: base
