@@ -30,6 +30,7 @@ W=$1; case $W in
   (apt-get update && apt-get install -y time) >/dev/null 2>&1; printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1; nproc
   P=$CARGO_TARGET_DIR/release/seizurecheck; for n in 0 1 2 3 4 5 6; do case $((n % 2)) in 0) O="now pad small";; *) O="small pad now";; esac; for k in $O; do case $k in now) V="Z=1";; pad) V="PAD=262144";; small) V="MAP=131072";; esac
    env LD_PRELOAD=/tmp/set.so $V /usr/bin/time -o /tmp/t -f '%U %S %e %M %R' $P --threads 4 --memory 14GB --no-html --json /tmp/r.json $SEIZURECHECK_FOOTAGE/$CLIP > /tmp/o 2>&1; e=$?; echo "RES $n $k exit $e user/sys/wall/kB/faults $(tail -1 /tmp/t) json $(sha256sum < /tmp/r.json | cut -c1-12)"; done; done;;
+ cli-unit) cargo xtask fetch-ffmpeg && cargo clippy -p seizurecheck-cli --all-targets -- -D warnings; res clippy-cli $?; cargo test -p seizurecheck-cli --lib > /tmp/s.txt 2>&1; r=$?; grep -E "FAILED|panicked|^test result|^error" /tmp/s.txt | head -20; res cli-unit $r;;
  allocator) cargo xtask fetch-ffmpeg && cargo test -p seizurecheck-cli --test allocator > /tmp/s.txt 2>&1; r=$?; grep -E "^test |^test result|^error|panicked|left|right|attempt" /tmp/s.txt | head -30; res allocator $r;;
  cli-steps) cargo xtask fetch-ffmpeg && cargo test -p seizurecheck-cli --test cli -- shared_pattern_scan twelve_threads; res cli-steps $?;;
  agreement) $T --test agreement; res agreement $?;;
