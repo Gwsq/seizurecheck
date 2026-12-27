@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/extended.rs b/crates/seizurecheck-core/src/flash/extended.rs
+index cceaa6dc4..f87556237 100644
+--- a/crates/seizurecheck-core/src/flash/extended.rs
++++ b/crates/seizurecheck-core/src/flash/extended.rs
+@@ -143,7 +143,7 @@ impl ExtendedFlashingState {
+                 };
+                 ahead.track(at, near.then_some(of_frame), true);
+                 let joins = ahead.open.is_some_and(|now| {
+-                    now.start.frame == open.start.frame && at.frame <= now.end.frame + 1
++                    at.frame <= now.end.frame + 1
+                 });
+                 match (near, joins) {
+                     (false, _) => BoundsNeeded::Nothing,

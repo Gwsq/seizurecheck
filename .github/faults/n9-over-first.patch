@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/extended.rs b/crates/seizurecheck-core/src/flash/extended.rs
+index cceaa6dc4..3fef66905 100644
+--- a/crates/seizurecheck-core/src/flash/extended.rs
++++ b/crates/seizurecheck-core/src/flash/extended.rs
+@@ -147,7 +147,7 @@ impl ExtendedFlashingState {
+                 });
+                 match (near, joins) {
+                     (false, _) => BoundsNeeded::Nothing,
+-                    (true, true) => BoundsNeeded::Outside(open.bounds),
++                    (true, true) => BoundsNeeded::Nothing,
+                     (true, false) => BoundsNeeded::All,
+                 }
+             })

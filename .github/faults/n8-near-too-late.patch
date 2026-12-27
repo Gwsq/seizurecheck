@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 10c74d2ac..e736bb8fc 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -6926,7 +6926,7 @@ impl Analyzer {
+                     && (is_last_f || plan.spill_ok)
+                 {
+                     let needed = near_bounds_needed[bpos][f];
+-                    if needed != BoundsNeeded::Nothing {
++                    if needed == BoundsNeeded::All {
+                         if plan.spill_ok {
+                             let known = match needed {
+                                 BoundsNeeded::Outside(known) => Some(known),

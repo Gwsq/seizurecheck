@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/counting.rs b/crates/seizurecheck-core/src/analysis/counting.rs
+index 09b8902c3..8aa9110db 100644
+--- a/crates/seizurecheck-core/src/analysis/counting.rs
++++ b/crates/seizurecheck-core/src/analysis/counting.rs
+@@ -1872,7 +1872,7 @@ impl Analyzer {
+                 &mut needed,
+             );
+         }
+-        if self.gate.limited {
++        if false {
+             // A frame that the result leaves out is in no warning.
+             for needed in &mut needed {
+                 if *needed != BoundsNeeded::Nothing {
