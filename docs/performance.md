@@ -2594,16 +2594,17 @@ The instructions are those of the first 36 frames on one thread, counted with Ca
 
 | Excerpt | Measured | Before | After | Difference |
 | --- | --- | ---: | ---: | ---: |
-| from 2:00 | processor seconds, 4 threads, mean | 17.36 | 17.32 | -0.2% |
-| from 2:00 | processor seconds, 1 thread | 47.28 | 45.29 | -4.2% |
+| from 2:00 | processor seconds, 4 threads, mean | 16.83 | 16.58 | -1.5% |
+| from 2:00 | processor seconds, 1 thread | 47.50 | 47.16 | -0.7% |
 | from 2:00 | thousand millions of instructions | 97.8 | 94.5 | -3.4% |
-| from 7:00 | processor seconds, 4 threads, mean | 19.93 | 19.57 | -1.8% |
-| from 7:00 | processor seconds, 1 thread | 59.05 | 58.02 | -1.7% |
+| from 7:00 | processor seconds, 4 threads, mean | 21.00 | 20.73 | -1.3% |
+| from 7:00 | processor seconds, 1 thread | 65.76 | 65.93 | +0.3% |
 | from 7:00 | thousand millions of instructions | 137.3 | 133.2 | -3.0% |
 
-On 4 threads the six runs of one program differ by up to 5%, so the difference on the first excerpt
-isn't shown by the time. The reports with 1, 4 and 24 threads are the same byte for byte, and the peak
-memory is the same.
+The time hardly shows a gain of this size: on 4 threads the six runs of one program differ by up to
+8%. An earlier round, with a build without one comparison per marked tile, gave -0.2% and -1.8% with
+4 threads, -4.2% and -1.7% with one, and the same instructions. The reports with 1, 4 and 24 threads
+are the same byte for byte, and the peak memory differs by less than 2%.
 
 ### Pictures of the HTML report
 
