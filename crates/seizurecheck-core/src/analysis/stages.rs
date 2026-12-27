@@ -452,10 +452,10 @@ impl PhotometryStage {
             .unwrap_or_else(|| vec![0_i16; pixels])
     }
 
-    /// Maximum number of quantized `i16` luminance planes retained per photometry stage
-    /// (aligned with `AsyncPatternBounds::max_in_flight == 24` and `ALL6_MAX_BATCH_FRAMES == 20`
-    /// to avoid drop/re-fault churn across overlapped batches).
-    pub(super) const MAX_LUM_Q_SPARES: usize = 24;
+    /// Maximum number of idle quantized `i16` luminance planes retained per photometry stage:
+    /// one full All-6 batch (`ALL6_MAX_BATCH_FRAMES`), since proven-clean frames return their
+    /// planes directly from async pattern workers instead of waiting for ordered apply.
+    pub(super) const MAX_LUM_Q_SPARES: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES;
 
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
@@ -6630,5 +6630,19 @@ mod tests {
             );
         }
         analyzer.photometries[0].trim_replay_spares(0);
+    }
+
+    #[test]
+    fn lum_q_spares_are_capped_at_one_all6_batch() {
+        use std::sync::{Arc, Mutex};
+
+        let pixels = 64_usize;
+        let pool: Mutex<Vec<Vec<i16>>> = Mutex::new(Vec::new());
+        let cap = super::super::batch_all6::ALL6_MAX_BATCH_FRAMES;
+        assert_eq!(super::PhotometryStage::MAX_LUM_Q_SPARES, cap);
+        for _ in 0..(cap + 8) {
+            super::recycle_lum_q_into(&pool, pixels, Arc::new(vec![0_i16; pixels]));
+        }
+        assert_eq!(pool.lock().unwrap().len(), cap);
     }
 }
