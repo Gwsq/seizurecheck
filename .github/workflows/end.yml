@@ -1,54 +1,77 @@
-# Experiment: checks and programs of the end of a check. Never merged.
-name: End of a check trial
+name: Reports of the end of a check
 on:
   push:
-    branches: ['tmp/900-end-bench']
+    branches: [tmp/900-end-reports]
 permissions:
   contents: read
+  actions: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  BASE: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
-  SIDE: 79c9d4cc2ac7d5e231f121480fdc17d8d2a8b294
-  E4: 7e37c9f136f58da73c54e58223305873caa055c9
+  NEW: 4dd7f5dfa341562fd99d79b8355b7afd17e77377
 jobs:
-  part:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
+  html:
+    name: ${{ matrix.videos }} ${{ matrix.new }} ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
+        new: [SIDE, E4]
+        videos: [footage]
+        part: [0, 1, 2, 3]
         include:
-          - { name: clippy side, ref: SIDE, run: "cargo fmt --all --check; f=$?; cargo xtask fetch-ffmpeg && cargo clippy --locked -p seizurecheck-cli --all-targets -- -D warnings && exit $f" }
-          - { name: tests side, ref: SIDE, run: "cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli" }
-          - { name: fault one read at a time, ref: SIDE, run: "sed -i 's/let state = self.pictures.state();/let state = self.pictures.state_to_change();/' crates/seizurecheck-cli/src/waiting.rs && git diff --stat && cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli --lib waiting" }
-          - { name: adr and wording, ref: SIDE, run: "cargo xtask check-adr && cargo xtask check-wording" }
-          - { name: clippy with E4, ref: E4, run: "cargo fmt --all --check; f=$?; cargo xtask fetch-ffmpeg && cargo clippy --locked --workspace --all-targets -- -D warnings && exit $f" }
-          - { name: tests with E4, ref: E4, run: "cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli" }
-    name: ${{ matrix.name }}
+          - { videos: test videos, new: SIDE, part: 0 }
+          - { videos: test videos, new: E4, part: 0 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - run: gh run download 52154491299 -n programs -D programs && chmod 755 programs/* && cp programs/BASE programs/OLD && cp "programs/${{ matrix.new }}" programs/NEW
+        env:
+          GH_TOKEN: ${{ github.token }}
       - env:
-          PART: ${{ matrix.run }}
-          REF: ${{ matrix.ref }}
+          VIDEOS: ${{ matrix.videos }}
+          PART: ${{ matrix.part }}
         run: |
-          git checkout -q --detach "${!REF}"
-          ci/run bash -c "git config --global --add safe.directory /work; $PART"
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - shell: bash
-        run: |
-          git checkout -q --detach "$SIDE"
-          rustup toolchain install
-          export FFMPEG_DIR="$RUNNER_TEMP/ffmpeg"
-          cargo xtask fetch-ffmpeg
-          cargo clippy --locked -p seizurecheck-cli --lib --tests -- -D warnings
-          cargo test --locked -p seizurecheck-cli --lib waiting
+          git checkout -q --detach "$NEW"
+          if [ "$VIDEOS" = footage ]; then
+            git init -q footage && git -C footage fetch -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media 8f5c995de318c056ac6cce935b03034dd3fdb193 && git -C footage checkout -q FETCH_HEAD
+            find footage/clips -type f \( -name '*.mp4' -o -name '*.mov' -o -name '*.mkv' -o -name '*.webm' -o -name '*.avi' -o -name '*.mxf' \) | sort > list; jobs=1
+          else find crates/seizurecheck-decode/tests/fixtures/media -type f | sort > list; jobs=4; fi
+          if [ "$VIDEOS" = footage ]; then awk -v p="$PART" 'NR % 4 == p' list > part && mv part list; fi
+          sha256sum programs/*; wc -l list
+          cat > compare.py <<'PY'
+          import base64, difflib, hashlib, json, os, re, subprocess, sys, tempfile
+          from concurrent.futures import ThreadPoolExecutor
+          def run(state, path, threads, out):
+              r = subprocess.run([f'programs/{state}', path, '--threads', str(threads), '--memory', '12GB', '--json', out + '.json', '--html', out + '.html'], capture_output=True, text=True, errors='replace')
+              read = lambda e: open(out + e, encoding='utf-8', errors='replace').read() if os.path.exists(out + e) else ''
+              clean = lambda t: t.replace(out, 'REPORT')
+              html = re.sub(r'data:([a-z/+-]+);base64,([A-Za-z0-9+/=]+)', lambda m: f'data:{m[1]}:{hashlib.sha256(m[2].encode()).hexdigest()[:12]}', clean(read('.html')))
+              return r.returncode, clean(r.stdout + r.stderr), clean(read('.json')), html
+          def pieces(t): return re.sub(r'(<(?!/))', r'\n\1', t).split('\n')
+          def compare(path):
+              lines = []; name = os.path.basename(path)
+              with tempfile.TemporaryDirectory() as d:
+                  old, new = (run(s, path, 4, f'{d}/{s}') for s in ('OLD', 'NEW'))
+                  other = run('NEW', path, 24, f'{d}/N24')
+              for what, a, b in zip(('exit', 'text', 'json', 'html'), old, new):
+                  if a == b: continue
+                  a, b = (str(a), str(b)) if what == 'exit' else (a, b)
+                  split = pieces if what == 'html' else str.splitlines
+                  diff = [x for x in difflib.unified_diff(split(a), split(b), lineterm='', n=0) if not x.startswith(('---', '+++', '@@'))]
+                  lines.append(f'DIFFERS {what} {name} ({len(diff)} pieces)'); lines += [f'    {x[:420]}' for x in diff[:40]]
+              for what, a, b in zip(('exit', 'text', 'json', 'html'), new, other):
+                  if a != b: lines.append(f'THREADS {what} {name}: 4 and 24 differ')
+              return lines or [f'same exit {new[0]} html {"yes" if new[3] else "no"}']
+          from collections import Counter
+          count = Counter()
+          with ThreadPoolExecutor(int(sys.argv[1])) as pool:
+              for lines in pool.map(compare, open('list').read().split('\n')[:-1]):
+                  if lines[0].startswith('same'): count[lines[0]] += 1
+                  else:
+                      count['with a difference'] += 1; print('\n'.join('RESULT ' + l for l in lines), flush=True)
+          for k, v in sorted(count.items()): print('RESULT total', v, k)
+          PY
+          python3 compare.py $jobs
