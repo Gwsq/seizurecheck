@@ -369,7 +369,11 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 tightens Pass-1 and parallel replay bounds and lowers the peak of the whole 1080p *Dominion* film
 from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON and HTML
 reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is not
-known because other programs ran beside it. Parity checks are reported per workload below:
+known because other programs ran beside it. The Pass-1 and full-film peaks listed below were
+measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
+before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
+`lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
+checks are reported per workload below:
 
 * **Warmed alternating A/B on the stripe-heavy 120-second four-hotspot *Dominion* passage** (all
   six rule sets, 24 threads, musl, JSON + HTML, base `fca747eb3` vs an intermediate pre-fix build
@@ -4005,12 +4009,13 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Measured outcome:* Starved 16 concurrent Phase-1 replay jobs under all six rule sets, adding
     `+320k` voluntary context switches and `+590k` minor page faults as workers dropped and
     reallocated scratch sets.
-  * *Root cause:* Under all six rule sets, the replay batch pool must cover the jobs that actually
-    run concurrently (`<= 12` with 2 replay workers and batches of 6 frames, as here, and with the 3
-    workers and batches of 4 frames of today); a hard cap below
-    active concurrency churns multi-megabyte scratch allocations on every batch.
-  * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
-    (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
+  * *Root cause:* Under all six rule sets, `shared_worker_pool` must retain enough scratch entries
+    to avoid churning multi-megabyte buffers across active replay frames (`12` concurrent frames
+    across 2 workers with batches of 6 frames, as here, and across today's 3 workers with batches
+    of 4 frames, though dual-photometry splits can still check out additional temporary scratch);
+    a hard cap of 8 below that frame concurrency churned allocations on every batch.
+  * *Revisit criteria:* Size `shared_worker_pool`'s retained capacity to active replay batch frame
+    concurrency (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
 
 * **Lowering `History::MAX_SPARES` to 8 or 12.**
   * *Tried:* Reduced `History::MAX_SPARES` in `crates/seizurecheck-core/src/flash/history.rs` from
@@ -4035,8 +4040,10 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Whenever `max_in_flight < ALL6_MAX_BATCH_FRAMES` or `MAX_LUM_Q_SPARES < 24`,
     overlapped `p1(N+1)` batches drain spares to zero while `batch N`'s frames are still in flight
     and then drop excess planes on return.
-  * *Revisit criteria:* Keep `max_in_flight` in `20..=24` (`24` on `>= 6` workers) and
-    `MAX_LUM_Q_SPARES = 24`.
+  * *Revisit criteria:* Keep `max_in_flight` at or above two `ALL6_MAX_BATCH_FRAMES` batches
+    (`(max_concurrent * 8).clamp(48, 80)` bounded by the `512` MiB luminance cap) and pair
+    `MAX_LUM_Q_SPARES = 20` with early `lum_q` return (`BoundPlane::OracleOnly`) on proven-clean
+    Pass-1 frames.
 
 * **Lowering `ReplayWindow`'s hard 256-frame cap in `ParallelAnalyzer`.**
   * *Tried:* Lowered the hard 256-frame eviction cap inside `ReplayWindow::trim` in
@@ -4130,8 +4137,29 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Once `max_burst` is capped at 1 and EOF `flush_max_burst` / `caller_scratch` are
     disabled on large pools, the 2 extra steady workers add only ~40 MiB while preventing pattern
     queue starvation on dense stripe scenes.
-  * *Revisit criteria:* Keep 8 steady pattern workers on `>= 16` threads (`(threads / 3).clamp(4, 8)`)
-    with `max_burst = 1` and `flush_max_burst = 0`.
+  * *Revisit criteria:* Keep 8 steady pattern workers on `>= 16` threads (`(threads / 3).clamp(4, 8)`).
+
+* **Tight Pass-1 `AsyncPatternBounds` queue (`20..=24` frames) and disabled burst/caller workers
+  (`max_burst = 1`, `flush_max_burst = 0`, no caller drain on `>= 6` workers).**
+  * *Tried:* Capped `max_in_flight` to `(max_concurrent * 4).clamp(20, 24)`, `max_burst` to `1`,
+    and `flush_max_burst` to `0` (with no caller-thread draining in `take_next_blocking`) on
+    `max_concurrent >= 6` alongside `MAX_LUM_Q_SPARES = 24`.
+  * *Measured outcome:* On three 60-second *Dominion* passages (first pass, all six rule sets,
+    24 threads on 24 processors), those tight limits lowered peak RSS to `3,669` MiB (against
+    `4,846` MiB on the unmodified base) but cost **`+18.9%` first-pass elapsed time** (`14.3`
+    busy processors against `18.3` on the base). Restoring only burst/caller workers reduced the
+    loss to `+12.5%` (`15.6` busy, `3,758` MiB); restoring only the `48..=80`-frame queue reduced
+    it to `+9.5%` to `+10.4%` (`15.9` busy, `4,043` MiB); restoring both together cut the elapsed
+    difference to **`+1.9%`** (rounds `+3.5%`, `+0.2%`, `18.2` busy processors, `4,126` MiB peak
+    before adding early `lum_q` return on proven-clean frames and capping idle spares to `20`).
+  * *Root cause:* A 20-to-24-frame queue equals one `ALL6_MAX_BATCH_FRAMES` (`20`) batch, forcing
+    `batch_all6` to drain in-flight pattern frames to zero before submitting the next batch, while
+    disabling burst workers and caller draining starved pattern pre-scans during busy scenes.
+  * *Revisit criteria:* Keep the `(max_concurrent * 8).clamp(48, 80)` frame cap bounded by `512`
+    MiB of retained luminance and restored burst/caller workers; save Pass-1 memory instead by
+    returning `lum_q` early on proven-clean frames (`BoundPlane::OracleOnly`), capping idle
+    `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
+    blocking.
 
 ### Compiler, target codegen and SIMD dispatch
 
