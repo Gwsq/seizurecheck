@@ -53,6 +53,10 @@ struct Room {
     freed: Condvar,
 }
 
+fn from_env(name: &str, or: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -165,9 +169,9 @@ pub(super) fn write(
     writer: &mut dyn io::Write,
 ) -> io::Result<()> {
     let pictures: Vec<&Picture> = page.pictures().collect();
-    let helpers = (threads.get() - 1).min(MOST_HELPERS).min(pictures.len());
+    let helpers = (threads.get() - 1).min(from_env("HELPERS", MOST_HELPERS)).min(pictures.len());
     let room = Arc::new(Room {
-        buffers: Mutex::new(Some(vec![String::new(); MOST_WAITING])),
+        buffers: Mutex::new(Some(vec![String::new(); from_env("WAITING", MOST_WAITING)])),
         freed: Condvar::new(),
     });
     let next = AtomicUsize::new(0);
@@ -418,5 +422,83 @@ mod tests {
         let (pictures, reads) = pictures(90, None);
         writer(pictures, 2)(&mut Slow::new(Arc::clone(&reads))).expect("every byte is taken");
         assert_eq!(*lock(&reads), *lock(&printed));
+    }
+
+    struct Stored {
+        file: Arc<Mutex<std::fs::File>>,
+        beside: Arc<std::fs::File>,
+        side: bool,
+        offset: u64,
+        length: usize,
+    }
+
+    impl PngSource for Stored {
+        fn length(&self) -> usize {
+            self.length
+        }
+
+        fn read_at(&self, offset: usize, buffer: &mut [u8]) -> io::Result<()> {
+            use std::io::{Read, Seek, SeekFrom};
+            let at = self.offset + offset as u64;
+            if self.side {
+                return std::os::unix::fs::FileExt::read_exact_at(&*self.beside, buffer, at);
+            }
+            let mut file = lock(&self.file);
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(buffer)
+        }
+    }
+
+    /// STORE: the file of the pictures. OUT: where the report goes. LENGTH: bytes of a picture.
+    #[test]
+    #[ignore = "a measurement"]
+    fn end_bench() {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let length = super::from_env("LENGTH", 550_000);
+        let open = || std::fs::File::open(var("STORE")).expect("the pictures");
+        let count = usize::try_from(open().metadata().expect("size").len()).unwrap() / length;
+        let (file, beside) = (Arc::new(Mutex::new(open())), Arc::new(open()));
+        // Six rule sets, each through the film from start to end, a sixth of the pictures twice.
+        let order: Vec<usize> = (0..6)
+            .flat_map(|set| {
+                (0..count).filter(move |at| at * 7 % 6 == set || (at % 36 == 6 * set + 1))
+            })
+            .collect();
+        let side = NonZeroU32::new(960).expect("non-zero");
+        let places = [("rule-a", 0, 0), ("rule-a", 1, 48), ("rule-b", 0, 0), ("rule-b", 1, 72)];
+        let total = order.len();
+        let stills = order.into_iter().enumerate().map(|(number, at)| {
+            let (rule_set, failure, frame) = places[number * places.len() / total];
+            let source = Stored {
+                file: Arc::clone(&file),
+                beside: Arc::clone(&beside),
+                side: var("READ") == "side",
+                offset: (at * length) as u64,
+                length,
+            };
+            let picture = StillData::from_png_source(Arc::new(source));
+            (rule_set, failure, time(frame, 24), side, side, None, picture)
+        });
+        let write = sample_report()
+            .html_writer_with_still_data(stills, &[], None, NonZeroUsize::new(24).unwrap())
+            .expect("the pictures fit the report");
+        let out = std::fs::File::create(var("OUT")).expect("a report");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            if var("EARLY") == "1" {
+                scope.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        out.sync_data().expect("synced");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
+            let mut writer = io::BufWriter::with_capacity(8 << 20, &out);
+            write(&mut writer).expect("written");
+            writer.flush().expect("written");
+            println!("seconds {:.2} pictures {total} bytes {}", start.elapsed().as_secs_f64(), out.metadata().unwrap().len());
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
     }
 }
