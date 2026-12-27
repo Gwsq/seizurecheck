@@ -366,11 +366,13 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 #### Second feature-film memory reduction (post-0.7.0)
 
 [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-tightens Pass-1 and parallel replay bounds and lowers the peak of the whole 1080p *Dominion* film
-from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON and HTML
-reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is not
-known because other programs ran beside it. The Pass-1 and full-film peaks listed below were
-measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
+tightens Pass-1 and parallel replay bounds. An intermediate build lowered the peak of the whole 1080p
+*Dominion* film from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON
+and HTML reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is
+not known because other programs ran beside it. The film has not been measured with today's limits. That
+build replayed on 2 workers with batches of 6 frames, where the replay now has
+[3 workers and batches of 4](#workers-and-batches-of-the-replay) and holds more. The Pass-1 and full-film
+peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and burst-worker (`1`/`0`) limits
 before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
 checks are reported per workload below:
@@ -2929,7 +2931,7 @@ missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-v
 read again.
 
 Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
-rule sets at 1080p the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
+rule sets at 1080p on 24 threads the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB free leave 2.5 to
 3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
 again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
 them wait on the disk. Pictures on the disk no longer count as memory
@@ -4250,8 +4252,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Static partitions strand cores whenever one stretch or the 3-detector `P2` stage
     cannot saturate its dedicated threads, while 12-thread per-frame barriers are ~22% less
     core-efficient than 6-thread workers when decode-heavy stretches run alongside.
-  * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
-    allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
+  * *Revisit criteria:* Keep unified Rayon pools (allowing dynamic priority allocation like
+    `12 + 4 + 4 + 4` only when a single stretch dominates).
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
@@ -4589,8 +4591,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Always chunk `compact_recent_range` to `MAX_BOUND_SCRATCHES`.
 
 * **Raising multi-worker 1080p replay `current_batch_cap` from 6 to 8.**
-  * *Tried:* Raised `current_batch_cap` in `replay_parallel` from 6 to 8 after restoring per-worker
-    `MapBufferPool` to see if wider batches reduced replay user time.
+  * *Tried:* Raised `current_batch_cap` in `replay_parallel` (now `REPLAY_BATCH_FRAMES`, 4) from 6 to 8
+    after restoring per-worker `MapBufferPool` to see if wider batches reduced replay user time.
   * *Measured outcome:* Raised replay peak RSS on the 580-second *Dominion* passage by `+930 MiB`
     (`3.36 -> 4.27 GiB`) while delivering worse user time (`2,745.9 s` at `batch_cap = 8` vs
     `2,731.6 s` at `batch_cap = 6`).
