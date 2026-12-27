@@ -2634,9 +2634,9 @@ In the run of the whole *Dominion* with all six rule sets
 7 s while one thread wrote the HTML report.
 
 On 2026-12-27 a throw-away test, which is not in the repository, wrote a report in release mode with 5,000
-made-up pictures of 400 kB, read from one file in the order of the rule sets, which is not the order of the file. The file was dropped from the
-page cache before each run. The machine had 24 threads and a load average of about 30 from other work.
-The report has 2.7 GB. The runs took turns.
+made-up pictures of 400 kB, read from one file in the order of the rule sets, which is not the order of
+the file. The file was dropped from the page cache before each run. The machine had 24 threads and a load
+average of about 30 from other work. The report has 2.7 GB. The runs took turns.
 
 | | One thread | Four helpers ([ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md)) |
 | --- | ---: | ---: |

@@ -13,8 +13,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 The still frames of the HTML report wait in a temporary file until the report is written
 ([ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
 One thread then read each picture, turned it into base64 text and wrote it. For a two-hour film with
-all six rule sets the report has 6.0 GB, and that took about 9 s. The thread was busy for about half of
-that time ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). How does the
+all six rule sets the report has 6.0 GB, and at the end of the check only about half a processor was busy
+for 7 s ([the measurement](../performance.md#writing-the-pictures-of-the-html-report)). How does the
 report get its pictures sooner?
 
 ## Decision Drivers
@@ -52,7 +52,7 @@ takes both the waiting and the encoding off the thread that writes.
   was not measured with it.
 * Bad, because up to 8 pictures as text and 4 as PNG files are in memory while the report is
   written. A picture of 960 by 540 pixels full of noise is a PNG file of up to 1.6 MB, so that is about
-  24 MB for 16:9 video, and more for upright video. Usually the most memory was held long before. After a
+  24 MB for 16:9 video, and it can be more for upright video. Usually the most memory was held long before. After a
   full disk, when the pictures wait in memory, it comes on top of them and `--memory` does not count it.
 * Neutral, because the pictures are still read one after the other: the store lends its file to one
   thread at a time.
@@ -87,8 +87,9 @@ The length of every part is known before, so each thread could write its part to
 
 * Good, because the writing itself would be shared out too.
 * Bad, because the report also goes to writers that have no places, such as a pipe.
-* Bad, because it was slower in a small imitation with 3 GB of pictures: 6.9 and 7.4 s, against 4.9 and
-  5.4 s when helpers only read the file ahead.
+* Bad, because it was slower in a script of 2026-12-27 that only reads, encodes and writes: 6.9 and 7.4 s
+  for 3 GB of pictures, against 4.9 and 5.4 s when helpers only read the file ahead. The computer had
+  24 threads and other work, and the pictures had to come from the disk.
 
 ### One thread, as it was
 

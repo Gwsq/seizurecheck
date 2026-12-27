@@ -105,8 +105,8 @@ pub trait PngSource: Send + Sync {
     fn read_at(&self, offset: usize, buffer: &mut [u8]) -> io::Result<()>;
 }
 
-/// A pre-encoded PNG still frame ready to stream as a `data:image/png;base64,...` URI into an
-/// HTML report without keeping the full base64 string in memory.
+/// A pre-encoded PNG still frame that goes into an HTML report as a `data:image/png;base64,...` URI.
+/// A PNG file becomes text only while the report is written, a few pictures at a time.
 #[derive(Clone)]
 pub struct StillData(StillDataRepr);
 
@@ -138,7 +138,7 @@ impl StillData {
         Self(StillDataRepr::InlineUri(uri.0))
     }
 
-    /// References a PNG file, streamed and base64-encoded in fixed-size chunks when rendering HTML.
+    /// References a PNG file, which is read and base64-encoded when the report is written.
     #[must_use]
     pub fn from_png_source(png: Arc<dyn PngSource>) -> Self {
         Self(StillDataRepr::Png(png))

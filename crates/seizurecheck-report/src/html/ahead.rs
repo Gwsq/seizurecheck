@@ -208,18 +208,21 @@ pub(super) fn write(
 mod tests {
     use std::io::{self, Write};
     use std::num::{NonZeroU32, NonZeroUsize};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use super::super::tests::{sample_report, time};
     use super::super::{PngSource, StillData};
-    use super::{DATA_URI_PREFIX, MOST_HELPERS, MOST_WAITING};
+    use super::{DATA_URI_PREFIX, MOST_HELPERS, MOST_WAITING, lock};
 
-    /// A picture of made-up bytes that counts how often it is read.
+    /// The numbers of the pictures read so far, in the order of the reads.
+    type Reads = Arc<Mutex<Vec<usize>>>;
+
+    /// A picture of made-up bytes that notes when it is read.
     struct Source {
+        number: usize,
         bytes: Vec<u8>,
-        reads: Arc<AtomicUsize>,
+        reads: Reads,
         readable: bool,
     }
 
@@ -229,7 +232,7 @@ mod tests {
         }
 
         fn read_at(&self, offset: usize, buffer: &mut [u8]) -> io::Result<()> {
-            self.reads.fetch_add(1, Ordering::SeqCst);
+            lock(&self.reads).push(self.number);
             if !self.readable {
                 return Err(io::ErrorKind::NotFound.into());
             }
@@ -238,11 +241,12 @@ mod tests {
         }
     }
 
-    fn pictures(count: usize, unreadable: Option<usize>) -> (Vec<StillData>, Arc<AtomicUsize>) {
-        let reads = Arc::new(AtomicUsize::new(0));
+    fn pictures(count: usize, unreadable: Option<usize>) -> (Vec<StillData>, Reads) {
+        let reads = Reads::default();
         let pictures = (0..count)
             .map(|number| {
                 StillData::from_png_source(Arc::new(Source {
+                    number,
                     bytes: (0..100 + number * 37)
                         .map(|at| (at * 31 + number * 7).to_le_bytes()[0])
                         .collect(),
@@ -295,11 +299,7 @@ mod tests {
         for threads in [2, 3, 5, 24] {
             let (pictures, reads) = pictures(90, None);
             assert_eq!(written(pictures, threads), alone, "{threads} threads");
-            assert_eq!(
-                reads.load(Ordering::SeqCst),
-                90,
-                "each picture is read once"
-            );
+            assert_eq!(lock(&reads).len(), 90, "each picture is read once");
         }
     }
 
@@ -348,10 +348,28 @@ mod tests {
 
     /// Takes the beginning of the report and each picture only once the helpers stand still.
     struct Slow {
-        reads: Arc<AtomicUsize>,
+        reads: Reads,
+        /// How many pictures were read before this report.
+        before: usize,
         /// How many pictures were read at the beginning and before each picture was taken.
         seen: Vec<usize>,
         last_wait: Instant,
+    }
+
+    impl Slow {
+        fn new(reads: Reads) -> Self {
+            let before = lock(&reads).len();
+            Self {
+                reads,
+                before,
+                seen: Vec::new(),
+                last_wait: Instant::now() + Duration::from_secs(30),
+            }
+        }
+
+        fn read(&self) -> usize {
+            lock(&self.reads).len() - self.before
+        }
     }
 
     impl Write for Slow {
@@ -359,13 +377,11 @@ mod tests {
             if self.seen.is_empty() || bytes == DATA_URI_PREFIX.as_bytes() {
                 let pictures_taken = self.seen.len().saturating_sub(1);
                 let expected = (MOST_WAITING + pictures_taken).min(90);
-                while self.reads.load(Ordering::SeqCst) < expected
-                    && Instant::now() < self.last_wait
-                {
+                while self.read() < expected && Instant::now() < self.last_wait {
                     std::thread::yield_now();
                 }
                 std::thread::sleep(Duration::from_millis(2));
-                self.seen.push(self.reads.load(Ordering::SeqCst));
+                self.seen.push(self.read());
             }
             Ok(bytes.len())
         }
@@ -377,16 +393,30 @@ mod tests {
 
     #[test]
     fn helpers_stay_a_few_pictures_ahead_until_the_end() {
+        let half = written(pictures(90, None).0, 1).len() / 2;
         let (pictures, reads) = pictures(90, None);
-        let mut slow = Slow {
-            reads,
-            seen: Vec::new(),
-            last_wait: Instant::now() + Duration::from_secs(30),
-        };
-        writer(pictures, 1 + MOST_HELPERS)(&mut slow).expect("every byte is taken");
+        let write = writer(pictures, 1 + MOST_HELPERS);
         let expected: Vec<usize> = std::iter::once(MOST_WAITING)
             .chain((0..90).map(|taken| (MOST_WAITING + taken).min(90)))
             .collect();
+        let mut slow = Slow::new(Arc::clone(&reads));
+        write(&mut slow).expect("every byte is taken");
         assert_eq!(slow.seen, expected);
+
+        // A report that broke off leaves nothing behind for the next one.
+        let holds = Vec::new();
+        assert!(write(&mut Disk { room: half, holds }).is_err());
+        let mut slow = Slow::new(reads);
+        write(&mut slow).expect("every byte is taken");
+        assert_eq!(slow.seen, expected, "after a full disk");
+    }
+
+    #[test]
+    fn a_helper_takes_the_pictures_in_the_order_of_the_report() {
+        let (alone, printed) = pictures(90, None);
+        written(alone, 1);
+        let (pictures, reads) = pictures(90, None);
+        writer(pictures, 2)(&mut Slow::new(Arc::clone(&reads))).expect("every byte is taken");
+        assert_eq!(*lock(&reads), *lock(&printed));
     }
 }
