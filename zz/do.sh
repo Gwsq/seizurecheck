@@ -26,6 +26,7 @@ W=$1; case $W in
  scan-counts) $T --lib -- the_shared_pattern_scan; res scan-counts $?;;
  step-clips) cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli; res build $?; printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none > /dev/null 2>&1
   for f in $SEIZURECHECK_FOOTAGE/*; do [ $(stat -c %s "$f") -lt 60000000 ] || continue; n=$(timeout 100 $CARGO_TARGET_DIR/release/seizurecheck --memory 14GB --threads 4 --count-shared-pattern-scans --no-html --json /tmp/j "$f" 2>&1 >/dev/null | grep '^shared pattern scan'); echo "STEP $(basename "$f") exit $(python3 -c 1 2>/dev/null; grep -c . /tmp/j) $n"; done;;
+ allocator) cargo xtask fetch-ffmpeg && cargo test -p seizurecheck-cli --test allocator > /tmp/s.txt 2>&1; r=$?; grep -E "^test |^test result|^error|panicked|left|right|attempt" /tmp/s.txt | head -30; res allocator $r;;
  cli-steps) cargo xtask fetch-ffmpeg && cargo test -p seizurecheck-cli --test cli -- shared_pattern_scan twelve_threads; res cli-steps $?;;
  agreement) $T --test agreement; res agreement $?;;
  fault-both-started) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true))/';;
