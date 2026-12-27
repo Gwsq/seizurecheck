@@ -6405,16 +6405,16 @@ mod tests {
         Frame::new(narrow_format(128, 96), timestamp, pixels).expect("a frame")
     }
 
-    /// Stripes on a sixth of the picture stay below every area limit. After half a second the same
-    /// come in other rows. The first ones have not changed since a scan that read them, but they
-    /// still count: only both together break a limit.
+    /// Stripes on just under a quarter of the picture stay below every area limit. After half a
+    /// second the same come in other rows, and the two are over the 40% for stripes that stand still.
+    /// The first ones have not changed since a scan that read them, but they still count.
     #[test]
     fn stripes_that_stay_count_when_others_come() {
         let found_with_others_from = |first: i64| {
             let frame = |pts: i64| {
                 let striped = |row| row < 32 || (pts >= first && row >= 64);
                 let level = |at: usize| match (at / 128, at % 128) {
-                    (row, column @ 0..64) if striped(row) => [16, 200][column / 4 % 2],
+                    (row, column @ 0..92) if striped(row) => [16, 200][column / 4 % 2],
                     _ => 90,
                 };
                 small_frame(pts, (0..128 * 96).map(level).collect())
