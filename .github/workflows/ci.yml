@@ -15,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: t7, what: "lint", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
-          - {issue: t7, what: "allocator", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
-          - {issue: t7, what: "cli-unit", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
-          - {issue: t7, what: "settings,tears-of-steel-street-pan.mov", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
-          - {issue: t7, what: "settings,big-buck-bunny-fast-cuts-1080p30.mp4", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
-          - {issue: t7, what: "settings,tears-of-steel-bridge-daylight.mov", ref: d4f4c3d386e25d6592a03cb038ff62fed108d1be}
+          - {issue: e10, what: "lint", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
+          - {issue: e10, what: "cross-faults,01,02,08,19,24", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
+          - {issue: e10, what: "pairs,tears-of-steel-bridge-daylight.mov", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
+          - {issue: e10, what: "pairs,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
+          - {issue: e10, what: "pairs,tears-of-steel-street-pan.mov", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
+          - {issue: e10, what: "program-pairstripes", ref: 6fd4a0af83c24362572c0f863f55c1ba3606ab5c}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

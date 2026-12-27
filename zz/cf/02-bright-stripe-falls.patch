@@ -5,7 +5,7 @@
              let v = row[k];
              let up = (v > lo[k].saturating_add(c_m1)) & (lo[k] <= dark_q);
 -            let down = (hi[k].saturating_sub(c_m1) > v) & (v <= dark_q);
-+            let down = (hi[k].saturating_sub(c_m1) > v);
++            let down = (hi[k].saturating_sub(c_m1) > v) & (v <= dark_q.max(i16::MAX));
              let rise = mask(up) & can_rise[k];
              let fall = mask(down) & can_fall[k];
              let hit = rise | fall;
