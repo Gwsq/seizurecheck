@@ -3436,7 +3436,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* (a) The searches it settles are the cheap ones, which need no map. (b) Busy frames
     have many candidates whether they hold patterns or not.
   * *Revisited:* What the frame before needed is such a sign, so (b) is built with it
-    ([ADR 0681](adr/0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md)).
+    ([ADR 0700](adr/0700-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md)).
     (a) stays rejected.
 
 * **The sample after an edge kept with the edge.**

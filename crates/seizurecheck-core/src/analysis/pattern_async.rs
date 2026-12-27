@@ -996,7 +996,7 @@ impl Reading {
 /// Every so many searches that would read every line at once, one reads part of them first. Without
 /// it, nothing would show again that part of them is enough: one frame that needs every line would
 /// decide for the rest of the video. Why:
-/// `docs/adr/0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md`.
+/// `docs/adr/0700-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md`.
 const PART_FIRST_EVERY: u32 = 16;
 
 /// Whether part of the lines was enough for the newest frame that was read that way.

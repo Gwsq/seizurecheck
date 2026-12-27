@@ -9,7 +9,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The release check sees the shared pattern scan run
 
 Narrowed by
-[ADR 0681](0681-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md):
+[ADR 0700](0700-a-search-reads-every-line-at-once-where-the-frame-before-needed-them.md):
 `big-buck-bunny-fade-to-black-1080p30.mp4` takes the place of `tears-of-steel-credits-crawl.mov`,
 which no longer reaches the scan, and takes the third step too.
 
