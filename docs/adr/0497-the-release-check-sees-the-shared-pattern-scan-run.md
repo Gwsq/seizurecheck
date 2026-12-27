@@ -13,7 +13,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 One pattern scan can answer for two rule sets at once, ITU-R BT.1702-3 and NHK/JBA. Where it can, it
 reads part of the lines first and leaves out those that have not changed since an earlier frame. The
 program uses it only when it checks all six rule sets, on at least four threads, with memory to
-spare, and the video is 8-bit SDR, progressive, not grey and has at most about 25 frames a second.
+spare, and the video is 8-bit SDR, progressive, not grey and has at most about 25 frames a second, or about
+30 where its width is a multiple of 64.
 
 The real footage check of a release runs four files side by side on a runner with four processors, so
 each file gets one thread. The two files above 1920x1080 run alone on all processors, but one has 60
@@ -73,9 +74,9 @@ Four threads are the fewest that reach the scan. The number is fixed, so that a 
 more processors checks the same path as the runner.
 
 Neither demand depends on how fast the machine is. A scan knows of unchanged lines when the result
-of an earlier frame has been taken. In the full parallel pass on four threads at most 48 scans may wait for that, so a video
-with more frames has to take earlier results before it goes on. The generated clip has 120 frames
-and the two real ones 193 or more. Free memory does matter: with too little, the program doesn't
+of an earlier frame has been taken. In the full parallel pass on four threads at most 48 scans may
+wait for that, so a video with more frames has to take earlier results before it goes on. The
+generated clip has 120 frames and the two real ones 193 or more. Free memory does matter: with too little, the program doesn't
 start this scan. So the test of the generated clip states `--memory 1GB`, and the footage step runs
 alone on a runner with 16 GB.
 

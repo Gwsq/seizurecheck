@@ -13,11 +13,6 @@ Narrowed by [ADR 0398](0398-band-persistent-multi-frame-flash-batching.md): elig
 Narrowed by [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md): with less memory
 than this path asks for, a check can run in a small parallel pass.
 
-The figures for a single rule set below are those of the time. The thresholds in megabytes changed with the estimates
-(ADR 0576 and ADR 0652). The numbers of scans, waiting jobs and queued frames changed too, and a single rule set can now
-get a replay window from `keep_recent`. Today's are in `plan_parallel_schedule` and `small_parallel_schedule` of
-`crates/seizurecheck-cli/src/run.rs`.
-
 ## Context and Problem Statement
 
 A frame's spatial scan needs its luminance and detector settings. It can
@@ -58,9 +53,10 @@ band at each step. Only the ordered reduction updates the frame summaries.
 
 The parallel path needs at least four threads, distinct rules and progressive
 SDR or sRGB input. The CLI checks the available memory first. The number
-of simultaneous scans stays within the two worker allowances per rule
-in the CLI's memory estimate and never exceeds twelve. Flash work uses
-spare capacity on frames with little spatial work.
+of simultaneous scans starts within the two worker allowances per rule
+in the CLI's memory estimate. With memory to spare the CLI allows more,
+and further workers help while many scans wait. Flash work uses spare
+capacity on frames with little spatial work.
 
 The flash stages share measurements only while their inputs and histories
 agree. A different darker-state test can separate two pixels' histories
@@ -69,6 +65,16 @@ states agree again. Near the red chromaticity threshold it uses the full
 integer comparison whenever the error bound reaches the threshold.
 
 ### Memory for a single rule set
+
+The figures in this section are those of the time. The thresholds in megabytes changed with the
+estimates
+([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) and
+[ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)). The numbers of scans,
+waiting jobs and queued frames changed too, and a single rule set can now get a replay window from
+`keep_recent`. Today's scans and queues are in `plan_parallel_schedule` and `small_parallel_schedule`
+of `crates/seizurecheck-cli/src/run.rs`. The waiting jobs are in `AsyncPatternBounds::new` of
+`crates/seizurecheck-core/src/analysis/pattern_async.rs`, and for the small pass in
+`SMALL_PASS_PATTERN_QUEUE` of `run.rs`.
 
 For a single rule set with a pattern check, four to seven threads allow
 one scan at a time. Eight or more allow two. A worker takes one of that

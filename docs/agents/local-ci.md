@@ -336,8 +336,8 @@ That comparison gives a file one thread on the runners. The two files above 1920
 every processor, but one has 60 frames a second and the other 10 bits. One pattern scan can answer for
 ITU-R BT.1702-3 and NHK/JBA at once and leave out lines that have not changed, but the program uses
 it only for all six rule sets on four threads or more, with memory to spare, and for 8-bit SDR
-video, progressive, with colour and at most about 25 frames a second. So a second step on Linux and
-Windows runs
+video, progressive, with colour and at most about 25 frames a second, or about 30 where the width is a
+multiple of 64. So a second step on Linux and Windows runs
 
 ```sh
 cargo xtask real-footage --offline --shared-pattern-scan
