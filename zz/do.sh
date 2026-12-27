@@ -46,6 +46,7 @@ W=$1; case $W in
   for r in before mid after; do echo "RES $CLIP $FROM $r $(grep refs /tmp/$r.log)"; sha256sum /tmp/w-$r/r.json; cg_annotate --threshold=0.4 /tmp/$r.cg 2>&1 | grep -E 'seizurecheck_core|scan_q|pattern' | cut -c1-190 | head -45; done
   cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  xtask) cargo test -p xtask; res xtask $?; cargo clippy -p xtask -p seizurecheck-testgen --all-targets -- -D warnings; res clippy $?;;
+ drift) cargo fmt --all --check; res fmt $?; $T --lib -- rows_with_stripes_of_drifting > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error|panicked|-->|left|right|pixels|the rows|no row' /tmp/s.txt | cut -c1-300 | head -40; res drift $r;;
  lines,*) CLIP=${W#lines,}; (apt-get update && apt-get install -y valgrind python3) >/dev/null 2>&1; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli; res build $?
   printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
   valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/l.cg $CARGO_TARGET_DIR/release/seizurecheck --threads 4 --memory 14GB --no-html --json /tmp/r.json $SEIZURECHECK_FOOTAGE/$CLIP > /tmp/l.log 2>&1; grep refs /tmp/l.log
