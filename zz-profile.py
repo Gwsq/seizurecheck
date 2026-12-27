@@ -21,41 +21,28 @@ def one(side):
     runs[side].append((pid, ranked))
     print("RUN", side, "samples", sum(sum(c.values()) for _, c in ranked), "busiest (thread number after the main one: ms)",
         [(t - pid, sum(c.values()) // 2) for t, c in ranked[:8]], flush=True)
-one("base"); one("head"); runs = {"base": [], "head": []}
-for _ in range(6):
-    for side in ("base", "head", "head", "base"): one(side)
-def mean(side, pick):
-    total = collections.Counter()
-    for pid, ranked in runs[side]:
-        for c in pick(ranked): total.update(c)
-    return {k: v / 2 / len(runs[side]) for k, v in total.items()}
-for name, pick in (("BUSIEST THREAD", lambda r: [r[0][1]]), ("THREAD 7", None), ("THREADS 2 AND 3, mean of the two", lambda r: [r[1][1], r[2][1]]), ("ALL THREADS", lambda r: [c for _, c in r])):
-    if pick is None:
-        def seventh(side):
-            total = collections.Counter()
-            for pid, ranked in runs[side]: total.update(dict(ranked).get(pid + 7, {}))
-            return {k: v / 2 / len(runs[side]) for k, v in total.items()}
-        b, h = seventh("base"), seventh("head")
-    else:
-        b, h = mean("base", pick), mean("head", pick)
-    if "2 AND 3" in name: b, h = {k: v / 2 for k, v in b.items()}, {k: v / 2 for k, v in h.items()}
-    print(f"== {name}: base {sum(b.values()):.0f} ms, head {sum(h.values()):.0f} ms")
-    for k in sorted(set(b) | set(h), key=lambda k: -max(b.get(k, 0), h.get(k, 0)))[:45]:
-        print(f"PROF {b.get(k, 0):8.1f} {h.get(k, 0):8.1f} {h.get(k, 0) - b.get(k, 0):+8.1f}  {k[:150]}")
 
-# Who starts the work of a thread: the outermost named functions of its samples.
+# Who gives memory back in the seventh thread: the callers of free and of the kernel's unmapping.
+import re
+KEY = re.compile(r"zap_present_ptes|_raw_spin_unlock_irqrestore|__libc_free|munmap|madvise|tlb")
 for side in ("base", "head"):
-    subprocess.run(["sudo", "rm", "-f", "p.data"])
-    subprocess.run(["sudo", "perf", "record", "-q", "-e", "cpu-clock", "-F", "297", "--call-graph", "dwarf,32768", "-o", "p.data", "--",
-        f"dist/prof-{side}", "--threads", "24", *ARGS[side], "--json", "/tmp/r.json", "--html", "/tmp/r.html", clip], stdout=subprocess.DEVNULL)
-    out = subprocess.run("sudo timeout 600 perf script --no-inline -i p.data -F pid,tid,ip,sym 2>/dev/null | c++filt", shell=True, capture_output=True, text=True).stdout
-    outer = collections.defaultdict(collections.Counter)
-    for block in out.split("\n\n"):
-        lines = block.strip().splitlines()
-        if len(lines) < 2 or "/" not in lines[0]: continue
-        pid, tid = map(int, lines[0].split()[0].split("/"))
-        names = [l.split(None, 1)[1] if len(l.split(None, 1)) > 1 else "?" for l in lines[1:]]
-        ours = [n for n in names if "seizurecheck" in n]
-        outer[tid - pid][" < ".join(n[:110] for n in ours[-3:][::-1]) or "none of ours: " + names[-1][:80]] += 1
-    for t in sorted(outer, key=lambda t: -sum(outer[t].values()))[:12]:
-        print("OUTER", side, "thread", t, "samples", sum(outer[t].values()), outer[t].most_common(4))
+    total, chains = collections.Counter(), collections.Counter()
+    for _ in range(3):
+        subprocess.run(["sudo", "rm", "-f", "p.data"])
+        subprocess.run(["sudo", "perf", "record", "-q", "-e", "cpu-clock", "-F", "499", "--call-graph", "dwarf,40000", "-o", "p.data", "--",
+            f"dist/prof-{side}", "--threads", "24", *ARGS[side], "--json", "/tmp/r.json", "--html", "/tmp/r.html", clip], stdout=subprocess.DEVNULL)
+        out = subprocess.run("sudo timeout 900 perf script --no-inline -i p.data -F pid,tid,ip,sym 2>/dev/null | c++filt", shell=True, capture_output=True, text=True).stdout
+        for block in out.split("\n\n"):
+            lines = block.strip().splitlines()
+            if len(lines) < 2 or "/" not in lines[0]: continue
+            pid, tid = map(int, lines[0].split()[0].split("/"))
+            if tid - pid != 7: continue
+            names = [l.split(None, 1)[1] if len(l.split(None, 1)) > 1 else "?" for l in lines[1:]]
+            total["samples"] += 1
+            if not any(KEY.search(n) for n in names[:12]): continue
+            total["giving memory back or unlocking"] += 1
+            kind = next((n for n in names if re.search(r"__do_sys_munmap|__x64_sys_munmap|__x64_sys_madvise|__x64_sys_futex|asm_exc_page_fault|__x64_sys_", n)), "no system call")
+            ours = [re.sub(r"\s+", " ", n)[:150] for n in names if "seizurecheck" in n or "drop_in_place" in n][:4]
+            chains[(kind, " < ".join(ours))] += 1
+    print("CALLER", side, dict(total))
+    for (kind, c), n in chains.most_common(25): print("CALLER", side, n, kind, "|", c)
