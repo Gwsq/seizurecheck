@@ -646,11 +646,34 @@ impl Analyzer {
                 det.set_bound_map_pool(Arc::clone(&self.map_pool));
             }
         }
+        let lum_q_pools = self
+            .photometries
+            .iter()
+            .map(|p| (Arc::clone(&p.lum_q_spares), p.luminance.pixels()))
+            .collect();
         self.async_pattern = Some(AsyncPatternBounds::new(
             workers,
             self.frame.width,
             Arc::clone(&self.bands),
+            lum_q_pools,
         ));
+    }
+
+    /// Bitmask of pattern stages with an active detector when early `lum_q` return is allowed
+    /// (at most 64 pattern stages so the mask fits in `u64`). Probe history and plateau checks
+    /// only read luminance through `materialize_u32` and `exact_oracle`, which `OracleOnly`
+    /// already supports.
+    pub(super) fn clean_release_mask(&self) -> Option<u64> {
+        if self.patterns.len() > u64::BITS as usize {
+            return None;
+        }
+        let mut mask = 0_u64;
+        for (i, stage) in self.patterns.iter().enumerate() {
+            if stage.detector.is_some() {
+                mask |= 1_u64 << i;
+            }
+        }
+        Some(mask)
     }
 
     /// Lets at most `frames` frames wait for their pattern bounds, and at least one.
@@ -1746,6 +1769,7 @@ impl Analyzer {
                 .map(|t| i128::from(t.pts));
             let restart = self.restart_after_newest();
             let needs_empty_proof = restart.is_some();
+            let clean_release_mask = self.clean_release_mask();
             if let Some(pool) = self.async_pattern.as_mut() {
                 pool.submit(PreScanJob {
                     number: pattern_number,
@@ -1759,6 +1783,7 @@ impl Analyzer {
                     needs_empty_proof,
                     allow_sampled: false,
                     prefer_direct_compact: false,
+                    clean_release_mask,
                 });
             }
             if need_detect {

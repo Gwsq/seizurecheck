@@ -2,7 +2,7 @@
 //! stages of luminance transitions and of red transitions. Each stands here with what it keeps
 //! of the newest frames, how the analysis sets it up, and how the analysis fills it for a frame.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::bands::{BAND_ROWS, Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into_grey_hint};
@@ -297,6 +297,23 @@ pub(super) struct FrameSummary {
     pub(super) band_any_red_own: Vec<bool>,
 }
 
+/// Recycles a quantized `i16` luminance plane into `pool` when no other stage holds a reference
+/// and `pool` has room below [`PhotometryStage::MAX_LUM_Q_SPARES`].
+pub(super) fn recycle_lum_q_into(pool: &Mutex<Vec<Vec<i16>>>, pixels: usize, plane: Arc<Vec<i16>>) {
+    let Ok(buffer) = Arc::try_unwrap(plane) else {
+        return;
+    };
+    if buffer.len() != pixels {
+        return;
+    }
+    let mut spares = pool
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if spares.len() < PhotometryStage::MAX_LUM_Q_SPARES {
+        spares.push(buffer);
+    }
+}
+
 /// The luminance and the saturated-red flag of the newest frames under one
 /// photometric model.
 #[derive(Debug)]
@@ -310,8 +327,9 @@ pub(super) struct PhotometryStage {
     /// Shared precomputed grey-code plane (`u8` for SDR, `u16` for HDR) for the newest replay frame.
     pub(super) replay_grey_codes: Option<Arc<crate::pattern::GreyCodePlane>>,
     pub(super) luminance: History<u32>,
-    /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path.
-    pub(super) lum_q_spares: Vec<Vec<i16>>,
+    /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path,
+    /// shared with async pattern workers so proven-clean frames can return their planes early.
+    pub(super) lum_q_spares: Arc<Mutex<Vec<Vec<i16>>>>,
     /// Reusable per-16×16 block `(min, max)` luminance buffers for the All-6 SDR fast path.
     pub(super) block_range_spares: Vec<Vec<(u32, u32)>>,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane for the newest frame during replay.
@@ -366,7 +384,10 @@ impl PhotometryStage {
         self.luminance.clear();
         self.replay_grey_codes = None;
         self.grey_code_pool.trim(0);
-        self.lum_q_spares = Vec::new();
+        *self
+            .lum_q_spares
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Vec::new();
         self.block_range_spares = Vec::new();
         self.replay_lum_q = Vec::new();
         self.replay_lum_q_valid = false;
@@ -383,9 +404,15 @@ impl PhotometryStage {
     pub(super) fn trim_replay_spares(&mut self, max_spares: usize) {
         self.luminance.trim_spares(max_spares);
         self.grey_code_pool.trim(max_spares);
-        if self.lum_q_spares.len() > max_spares {
-            self.lum_q_spares.truncate(max_spares);
-            self.lum_q_spares.shrink_to_fit();
+        {
+            let mut spares = self
+                .lum_q_spares
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if spares.len() > max_spares {
+                spares.truncate(max_spares);
+                spares.shrink_to_fit();
+            }
         }
         if self.block_range_spares.len() > max_spares {
             self.block_range_spares.truncate(max_spares);
@@ -419,6 +446,8 @@ impl PhotometryStage {
     pub(super) fn take_lum_q_buffer(&mut self) -> Vec<i16> {
         let pixels = self.luminance.pixels();
         self.lum_q_spares
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop()
             .unwrap_or_else(|| vec![0_i16; pixels])
     }
@@ -426,16 +455,11 @@ impl PhotometryStage {
     /// Maximum number of quantized `i16` luminance planes retained per photometry stage
     /// (aligned with `AsyncPatternBounds::max_in_flight == 24` and `ALL6_MAX_BATCH_FRAMES == 20`
     /// to avoid drop/re-fault churn across overlapped batches).
-    const MAX_LUM_Q_SPARES: usize = 24;
+    pub(super) const MAX_LUM_Q_SPARES: usize = 24;
 
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
-        if self.lum_q_spares.len() < Self::MAX_LUM_Q_SPARES
-            && let Ok(buffer) = Arc::try_unwrap(plane)
-            && buffer.len() == self.luminance.pixels()
-        {
-            self.lum_q_spares.push(buffer);
-        }
+        recycle_lum_q_into(&self.lum_q_spares, self.luminance.pixels(), plane);
     }
 
     /// Recycles either an exact `u32` plane or a quantized `i16` plane back into its pool.
@@ -443,6 +467,7 @@ impl PhotometryStage {
         match plane {
             crate::pattern::BoundPlane::Exact(p) => self.luminance.recycle(p),
             crate::pattern::BoundPlane::Quantized { q, .. } => self.recycle_lum_q(q),
+            crate::pattern::BoundPlane::OracleOnly { .. } => {}
         }
     }
 
@@ -2695,7 +2720,7 @@ impl Analyzer {
             grey_code_pool: Arc::new(crate::pattern::GreyCodePool::default()),
             replay_grey_codes: None,
             luminance: History::new(pixels),
-            lum_q_spares: Vec::new(),
+            lum_q_spares: Arc::new(Mutex::new(Vec::new())),
             block_range_spares: Vec::new(),
             replay_lum_q: Vec::new(),
             replay_lum_q_valid: false,

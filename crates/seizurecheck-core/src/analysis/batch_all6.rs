@@ -6329,6 +6329,7 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
+                        let clean_release_mask = self.clean_release_mask();
                         batch_jobs.push(PreScanJob {
                             number: pattern_number,
                             timestamp: fp.timestamp,
@@ -6341,6 +6342,7 @@ impl Analyzer {
                             needs_empty_proof,
                             allow_sampled,
                             prefer_direct_compact,
+                            clean_release_mask,
                         });
                         early_pattern_submitted += 1;
                     }
@@ -11490,6 +11492,7 @@ impl Analyzer {
                         let allow_sampled =
                             self.should_sample_pattern_with_override(fp.timestamp, fp.next, false);
                         let prefer_direct_compact = self.pattern_need_clean_checkpoint;
+                        let clean_release_mask = self.clean_release_mask();
                         if let Some(pool) = self.async_pattern.as_mut() {
                             pool.submit(PreScanJob {
                                 number: pattern_number,
@@ -11503,6 +11506,7 @@ impl Analyzer {
                                 needs_empty_proof,
                                 allow_sampled,
                                 prefer_direct_compact,
+                                clean_release_mask,
                             });
                         }
                     }
@@ -16064,6 +16068,12 @@ mod tests {
         assert_eq!(rep_early2, 0);
         assert_eq!(rep_in_flight, 0);
 
+        // Consecutive clean non-repeated batches downgrade `ready_pattern` to `OracleOnly` (0
+        // retained luminance bytes), so batch 2 still overlaps all 16 frames early.
+        let (clean_early2, clean_deferred, clean_in_flight, _) = run_case(false);
+        assert_eq!(clean_deferred, 0);
+        assert_eq!(clean_early2, 16);
+        assert_eq!(clean_in_flight, budget);
     }
 
     /// A batch keeps the directions of the strong turns per band and tile, and a single frame reads
