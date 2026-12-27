@@ -427,14 +427,10 @@ fn peak_memory_kb() -> Option<u64> {
         })
 }
 
-fn run_replay(
-    analyzer: &mut ParallelAnalyzer,
-    frames: &[Frame],
-    threads: NonZeroUsize,
-) -> (Vec<ReplayRequest>, usize) {
+fn run_replay(analyzer: &mut ParallelAnalyzer, frames: &[Frame]) -> (Vec<ReplayRequest>, usize) {
     analyzer.allow_retry();
     let replay_requests = Mutex::new(Vec::new());
-    let replay_workers = (threads.get() / 6).clamp(2, 4);
+    let replay_workers = 2;
     let _ = analyzer.release_pass1_buffers_if_ready();
     let handled = analyzer.replay_parallel(
         None,
@@ -528,6 +524,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
         ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
             .expect("valid parallel analyzer");
 
+    analyzer.release_flash_on_feed_end();
     analyzer
         .feed(|offer| {
             for (frame, next) in feed_frames.into_iter().zip(timestamps.iter().copied()) {
@@ -538,7 +535,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
     let pass1 = start.elapsed();
 
     let replay_start = Instant::now();
-    let (replay_requests, supplied_frames) = run_replay(&mut analyzer, frames, threads);
+    let (replay_requests, supplied_frames) = run_replay(&mut analyzer, frames);
     let analysis = analyzer
         .finish(None)
         .expect("finish succeeds")

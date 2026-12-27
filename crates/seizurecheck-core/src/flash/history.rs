@@ -56,7 +56,7 @@ impl<T: Copy + Default> History<T> {
     }
 
     /// Maximum number of uniquely owned spare planes retained for reuse.
-    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and 8-frame replay batch lookbacks without
+    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and 6-frame replay batch lookbacks without
     /// starving `History::take_buffer` under single- or multi-rule-set replay.
     const MAX_SPARES: usize = 16;
 
@@ -232,9 +232,9 @@ mod tests {
     #[test]
     fn recycle_caps_spares_at_max_spares() {
         let mut history = History::<u16>::new(4);
-        for _ in 0..(History::<u16>::MAX_SPARES + 8) {
+        for _ in 0..24 {
             history.recycle(std::sync::Arc::new(vec![0_u16; 4]));
         }
-        assert_eq!(history.spares.len(), History::<u16>::MAX_SPARES);
+        assert_eq!(history.spares.len(), 16);
     }
 }

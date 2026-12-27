@@ -15879,7 +15879,7 @@ mod tests {
                 .collect()
         };
 
-        // Batch 1 (`k = 4`, far below `max_in_flight >= 160` -> strictly non-blocking).
+        // Batch 1 (`k = 4`, far below `max_in_flight >= 20` -> strictly non-blocking).
         let batch1 = make_batch(3, 7);
         let plan1 = analyzer.plan_all6_batch(&batch1).expect("plan batch 1");
         let raw1 = analyzer.run_all6_p1(&batch1, plan1);

@@ -1379,7 +1379,6 @@ impl PatternDetector {
         self.replay_scratch.batch_workers = workers;
     }
 
-    /// Releases heavy Pass-1 buffers when no pending measurement awaits `finish()`.
     /// Releases Pass-1 full-frame `MapPixel` buffers (`map`, `roles`, `spare_map`, and
     /// `recent.1.scratch_map`) while keeping `recent` frame history, `probe`, and `last_bound`
     /// intact. Used at Pass-1 bounds startup and once a detector leaves `LastBound::OverMapped`.
@@ -1394,6 +1393,7 @@ impl PatternDetector {
         self.recent.clear_scratch_map();
     }
 
+    /// Releases heavy Pass-1 buffers when no pending measurement awaits `finish()`.
     pub(crate) fn release_pass1_buffers(&mut self) {
         if self.pending.is_some() {
             return;

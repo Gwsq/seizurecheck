@@ -850,7 +850,7 @@ impl ParallelAnalyzer {
             .split_first_mut()
             .ok_or(AnalysisError::NoFrames)?;
         let window = &mut self.window;
-        let release_flash_on_feed_end = self.release_flash_on_feed_end;
+        let release_flash_on_feed_end = core::mem::take(&mut self.release_flash_on_feed_end);
         if others.is_empty() && !first.pass.uses_bounds() {
             return Ok(source(&mut |frame, next| first.offer(&frame, next)));
         }
@@ -957,7 +957,7 @@ impl ParallelAnalyzer {
                                 },
                             )?;
                             captures.end(first, limit, &mut sink);
-                            if release_flash_on_feed_end {
+                            if release_flash_on_feed_end && first.frames > 0 {
                                 first.release_pass1_flash_only();
                             }
                             first.flush_async_pattern_bounds();
@@ -1107,6 +1107,7 @@ impl ParallelAnalyzer {
 
     /// Signals that the next `feed*` call supplies the complete input stream so dead Pass-1
     /// flash and batch buffers can be freed before draining in-flight pattern bounds at EOF.
+    /// Offer no frame after that call: the flash state is gone.
     pub fn release_flash_on_feed_end(&mut self) {
         self.release_flash_on_feed_end = true;
     }
@@ -2926,5 +2927,154 @@ mod tests {
             fp_base,
             fingerprint_frame(par.replay_key, &altered_fmt_frame)
         );
+    }
+
+    #[test]
+    fn release_flash_on_feed_end_clears_after_one_feed_call() {
+        use crate::analysis::Verdict;
+
+        let format = *pictures(false)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let make_frame = |pts: i64, bright: bool| {
+            Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(vec![if bright { 255 } else { 0 }; 128 * 64 * 3]),
+            )
+            .unwrap()
+        };
+        // An empty feed consumes the one-shot flag without tearing down flash state. Feeds 2 and 3
+        // together form one luminance flash sequence across the feed boundary; if the flag stayed
+        // set, Feed 2 would release flash buffers at its end and Feed 3 would fail.
+        let feed2: Vec<Frame> = (0..10).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let feed3: Vec<Frame> = (10..20).map(|p| make_frame(p, p % 2 == 0)).collect();
+        let all: Vec<Frame> = feed2.iter().chain(&feed3).cloned().collect();
+
+        let mut plain = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format).unwrap();
+        for frame in &all {
+            plain.push(frame).unwrap();
+        }
+        let expected = plain.finish().unwrap();
+        assert_eq!(expected.results[0].verdict, Verdict::Fail);
+
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            0,
+        )
+        .unwrap();
+        parallel.release_flash_on_feed_end();
+        parallel.feed(|_| {}).unwrap();
+        assert!(
+            !parallel.release_flash_on_feed_end,
+            "release_flash_on_feed_end must reset after the feed call that consumed it"
+        );
+        source(&mut parallel, &feed2);
+        source(&mut parallel, &feed3);
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &all[usize::try_from(pos).unwrap()]);
+            }
+        }
+        let got = parallel.finish(None).unwrap().expect("resolved");
+        assert_eq!(got.results[0].verdict, Verdict::Fail);
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn release_flash_on_feed_end_matches_single_pass_across_thread_counts() {
+        let format = *pictures(true)[0].format();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        // Combine full-frame luminance flashes and moving vertical stripes right up to the last
+        // frame so both flash state and in-flight pattern bounds are active at EOF.
+        let frames: Vec<Frame> = (0..36_i64)
+            .map(|pts| {
+                let shift = usize::try_from((pts % 4) * 2).unwrap();
+                let flash_hi = pts % 2 == 0;
+                let rgb: Vec<u16> = (0..128 * 64)
+                    .flat_map(|i| {
+                        let x = i % 128;
+                        let y = i / 128;
+                        let v = if y < 32 {
+                            if ((x + shift) / 4).is_multiple_of(2) {
+                                255
+                            } else {
+                                0
+                            }
+                        } else if flash_hi {
+                            255
+                        } else {
+                            0
+                        };
+                        [v; 3]
+                    })
+                    .collect();
+                Frame::new(format, Timestamp { pts, time_base }, Pixels::PackedRgb(rgb)).unwrap()
+            })
+            .collect();
+
+        let rules = &crate::rule_set::RULE_SETS;
+        let mut plain = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+        for frame in &frames {
+            plain.push(frame).unwrap();
+        }
+        let single_pass = plain.finish().unwrap();
+
+        for threads in [4_usize, 8, 12, 24] {
+            let mut positions_without_release = None;
+            for release in [false, true] {
+                let mut parallel = ParallelAnalyzer::new(
+                    rules,
+                    ViewingCondition::Default,
+                    format,
+                    NonZeroUsize::new(threads).unwrap(),
+                    true,
+                    1 << 20,
+                )
+                .unwrap();
+                parallel.keep_recent(1 << 20);
+                if release {
+                    parallel.release_flash_on_feed_end();
+                }
+                let mut positions = std::collections::BTreeSet::new();
+                parallel
+                    .feed_with_pictures(
+                        |offer| {
+                            for (i, frame) in frames.iter().enumerate() {
+                                let next = frames.get(i + 1).map(Frame::timestamp);
+                                assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                            }
+                        },
+                        |pos, _| {
+                            positions.insert(pos);
+                        },
+                    )
+                    .unwrap();
+                parallel.replay_recent(None, |pos, _| {
+                    positions.insert(pos);
+                });
+                for (first, last) in parallel.replay_stretches(None) {
+                    for pos in first..=last {
+                        parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                    }
+                }
+                let analysis = parallel.finish(None).unwrap().expect("resolved");
+                assert_eq!(
+                    analysis, single_pass,
+                    "threads={threads} release={release} must match single-pass analysis"
+                );
+                if let Some(ref expected_pos) = positions_without_release {
+                    assert_eq!(
+                        &positions, expected_pos,
+                        "threads={threads}: release_flash_on_feed_end changed captured positions"
+                    );
+                } else {
+                    positions_without_release = Some(positions);
+                }
+            }
+        }
     }
 }

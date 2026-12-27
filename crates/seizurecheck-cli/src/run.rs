@@ -3526,9 +3526,18 @@ mod tests {
             assert_eq!(run(one_thread, false), (2, None));
         }
         // With 2 replay workers (`8 + 4 = 12` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
-        // 5 decoder threads hold 12 pictures (`96` B/px), while 20 decoder threads hold 20 pictures
-        // (`160` B/px, more than the 145 of the small pass).
+        // 5 decoder threads (what ADR 0603 gives on 24 threads) hold 12 pictures (`96` B/px),
+        // while 20 decoder threads hold 20 pictures (`160` B/px, more than the 145 of the small pass).
         assert_eq!(super::pictures_in_decoding(24, 5), 12);
+        let real_pictures = 96 * 128;
+        let run_real = |memory, parallel| run_on(24, 5, memory, parallel);
+        for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
+            assert_eq!(run_real(one_thread - 1, true), (5, below));
+            assert_eq!(run_real(one_thread, true), (1, from));
+            assert_eq!(run_real(one_thread + real_pictures - 1, true), (1, from));
+            assert_eq!(run_real(one_thread + real_pictures, true), (5, from));
+            assert_eq!(run_real(one_thread, false), (5, None));
+        }
         let pictures = 160 * 128;
         let run = |memory, parallel| run_on(24, 20, memory, parallel);
         assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));

@@ -4901,10 +4901,8 @@ const fn estimated_pipe_frames(
     }
 }
 
-/// Computes the effective parallel replay worker count bounded by available plans.
-/// Keeps `4 × 6t` (with weighted `12 + 4 + 4 + 4` priority when a single stretch dominates,
-/// upgrading smoothly to `2 × 12t -> 1 × 24t` as workers finish) rather than capping to `2 × 12t`,
-/// which wastes ~22% more core-seconds on 12-thread sync overhead and single-threaded decode tails.
+/// The replay workers for `potential_plans` stretches: as many as asked for, but no more than
+/// there are stretches, and at least one.
 const fn replay_worker_count(
     requested_workers: usize,
     potential_plans: usize,
@@ -9983,7 +9981,7 @@ mod tests {
         // 4 distinct striped bursts separated by 120-frame non-repeating empty gaps -> 4 independent
         // stretches replayed concurrently across `workers = 4` (`active = 4 -> 3 -> 2 -> 1`),
         // exercising always-parallel Phase 2 (`phase2_override = None`), always-on Phase 1 / Phase 2
-        // pipelining, `allow_dual_split = active <= 1`, `current_batch_cap = 12..48`, and reused
+        // pipelining, `allow_dual_split = active <= 1`, `current_batch_cap = 4..=6`, and reused
         // witness scratch buffers!
         let bursts = [(10..62_i64), (185..237), (360..412), (535..587)];
         let frames: Vec<Frame> = (0..620_i64)
@@ -13223,7 +13221,7 @@ mod tests {
     fn parallel_replay_worker_count_keeps_multi_worker_allocation() {
         // 4-thread film_speed with 2 independent stretches must allocate 2 workers (never 1).
         assert_eq!(super::replay_worker_count(2, 2, 4), 2);
-        // 24-thread CLI with 4+ stretches must allocate all 4 workers (never collapse to 1 or 2).
+        // Requesting 4 workers with 4+ stretches allocates all 4 workers.
         assert_eq!(super::replay_worker_count(4, 4, 24), 4);
         assert_eq!(super::replay_worker_count(4, 8, 24), 4);
         // Fewer stretches than requested workers bounds cleanly to the stretch count.

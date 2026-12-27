@@ -935,12 +935,12 @@ pub(super) struct PreScanOut {
     pub(super) was_sampled: bool,
 }
 
-/// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
 /// Consecutive frames a pattern worker may run without touching `CompactPlanes` (16.6 MiB at
 /// 1080p) before releasing it, preventing calm video from pinning ~150 MiB across 9 workers
 /// while avoiding reallocation churn during active stripe bursts.
 const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
 
+/// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
 struct WorkerScratch {
     bands: Bands,
     prescan: PreScanScratch,
@@ -1100,6 +1100,8 @@ pub(super) enum ScansSeen {
 pub(super) struct AsyncPatternBounds {
     #[cfg(test)]
     seen: ScansSeen,
+    #[cfg(test)]
+    caller_jobs_run: usize,
     bands: Arc<Bands>,
     shared: Arc<SharedState>,
     rx: mpsc::Receiver<PreScanOut>,
@@ -1165,6 +1167,8 @@ impl AsyncPatternBounds {
         Self {
             #[cfg(test)]
             seen: ScansSeen::default(),
+            #[cfg(test)]
+            caller_jobs_run: 0,
             bands,
             shared: Arc::new(SharedState {
                 width,
@@ -1450,6 +1454,10 @@ impl AsyncPatternBounds {
                     .spawn(move || drain_burst_worker(&shared, &bands, scratch));
             }
             if let Some(job) = queued {
+                #[cfg(test)]
+                {
+                    self.caller_jobs_run += 1;
+                }
                 run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
                 continue;
             }
@@ -2072,11 +2080,63 @@ mod tests {
         assert_eq!(count, 24);
 
         // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
-        // cap in-flight at 24, and drain cleanly without touching `caller_scratch`.
-        let large_bands = Arc::new(
-            Bands::with_threads(width, core::num::NonZeroUsize::new(24).unwrap()).unwrap(),
-        );
-        let mut large_pool = AsyncPatternBounds::new(8, width, large_bands);
+        // cap in-flight at 24, and drain striped jobs cleanly without running caller jobs or
+        // allocating `caller_scratch`.
+        let (lw, lh) = (160_usize, 96_usize);
+        let lband = Band::new(ViewingCondition::Default, 160, 96);
+        let lo = 10 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let hi = 200 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let striped: Vec<u32> = (0..lw * lh)
+            .map(|i| {
+                if ((i % lw) / 4).is_multiple_of(2) {
+                    hi
+                } else {
+                    lo
+                }
+            })
+            .collect();
+        let striped_plane = Arc::new(striped);
+        let lblocks = lw.div_ceil(crate::bands::BAND_ROWS) * lh.div_ceil(crate::bands::BAND_ROWS);
+        let striped_blocks = Arc::new(vec![(lo, hi); lblocks]);
+        let striped_limits: Arc<[AreaLimit]> = Arc::from([AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::MoreThan,
+        }]);
+        let make_striped_job = |number: u32| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 30).unwrap(),
+            },
+            offered_end: None,
+            snapshots: vec![BoundStageSnapshot {
+                photometry: 0,
+                luminance: BoundPlane::Exact(Arc::clone(&striped_plane)),
+                block_ranges: Arc::clone(&striped_blocks),
+                range: (lo, hi),
+                repeated: false,
+                peer_index: None,
+            }],
+            plans: vec![StagePreScanPlan::Single {
+                stage_idx: 0,
+                critical: crit,
+                band: lband,
+                least_pairs: 5,
+                checkerboards_exempt: true,
+                skip: None,
+            }],
+            limits: Arc::clone(&striped_limits),
+            pixels: (lw * lh) as u64,
+            restart: None,
+            needs_empty_proof: false,
+            allow_sampled: true,
+            prefer_direct_compact: true,
+        };
+        let large_bands =
+            Arc::new(Bands::with_threads(lw, core::num::NonZeroUsize::new(24).unwrap()).unwrap());
+        let mut large_pool = AsyncPatternBounds::new(8, lw, large_bands);
         assert_eq!(large_pool.shared.max_burst, 1);
         assert_eq!(large_pool.shared.flush_max_burst, 0);
         assert_eq!(large_pool.max_in_flight, 24);
@@ -2084,13 +2144,127 @@ mod tests {
             while large_pool.is_full() {
                 assert!(large_pool.take_next_blocking().is_some());
             }
-            large_pool.submit(make_job(n));
+            large_pool.submit(make_striped_job(n));
         }
         while large_pool.take_next_blocking().is_some() {}
+        large_pool.wait_workers_idle();
+        assert!(
+            large_pool
+                .shared
+                .work
+                .lock()
+                .unwrap()
+                .idle
+                .iter()
+                .any(|sc| sc.prescan.bound_lines.is_some()),
+            "striped jobs must allocate bound_lines on workers"
+        );
+        assert_eq!(
+            large_pool.caller_jobs_run, 0,
+            "large pool must not run queued pre-scan jobs on the caller thread"
+        );
         assert!(
             large_pool.caller_scratch.prescan.bound_lines.is_none(),
             "large pool must not allocate caller_scratch during flush"
         );
+    }
+
+    #[test]
+    fn run_pre_scan_job_keeps_compact_after_63_calm_frames_and_releases_on_64th() {
+        use super::{BoundStageSnapshot, StagePreScanPlan, WorkerScratch, run_pre_scan_job};
+        use crate::frame::TimeBase;
+        use crate::pattern::{Band, BoundPlane};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::{AreaLimit, CriticalDifference};
+        use crate::viewing_condition::ViewingCondition;
+
+        let (width, height) = (160_usize, 96_usize);
+        let bands = Arc::new(Bands::new(width));
+        let band = Band::new(ViewingCondition::Default, 160, 96);
+        let crit = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let (lo, hi) = (
+            10 * LUMINANCE_UNITS_PER_CD_M2,
+            200 * LUMINANCE_UNITS_PER_CD_M2,
+        );
+        let striped: Vec<u32> = (0..width * height)
+            .map(|i| {
+                if ((i % width) / 4).is_multiple_of(2) {
+                    hi
+                } else {
+                    lo
+                }
+            })
+            .collect();
+        let blocks =
+            width.div_ceil(crate::bands::BAND_ROWS) * height.div_ceil(crate::bands::BAND_ROWS);
+        let striped_plane = Arc::new(striped);
+        let striped_blocks = Arc::new(vec![(lo, hi); blocks]);
+        let calm_plane = Arc::new(vec![0_u32; width * height]);
+        let calm_blocks = Arc::new(vec![(0_u32, 0_u32); blocks]);
+        let limits: Arc<[AreaLimit]> = Arc::from([AreaLimit {
+            region: crate::rule_set::Region::WholeFrame,
+            numerator: 1,
+            denominator: 4,
+            comparison: crate::rule_set::Comparison::MoreThan,
+        }]);
+        let make_job = |number: u32, active: bool| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 30).unwrap(),
+            },
+            offered_end: None,
+            snapshots: vec![BoundStageSnapshot {
+                photometry: 0,
+                luminance: BoundPlane::Exact(Arc::clone(if active {
+                    &striped_plane
+                } else {
+                    &calm_plane
+                })),
+                block_ranges: Arc::clone(if active {
+                    &striped_blocks
+                } else {
+                    &calm_blocks
+                }),
+                range: if active { (lo, hi) } else { (0, 0) },
+                repeated: false,
+                peer_index: None,
+            }],
+            plans: vec![StagePreScanPlan::Single {
+                stage_idx: 0,
+                critical: crit,
+                band,
+                least_pairs: 5,
+                checkerboards_exempt: true,
+                skip: None,
+            }],
+            limits: Arc::clone(&limits),
+            pixels: (width * height) as u64,
+            restart: None,
+            needs_empty_proof: false,
+            allow_sampled: true,
+            prefer_direct_compact: true,
+        };
+
+        let pool = AsyncPatternBounds::new(1, width, bands);
+        let mut scratch = WorkerScratch::new(width);
+        run_pre_scan_job(&pool.shared, make_job(1, true), &mut scratch);
+        assert!(scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 0);
+
+        for n in 2..=64_u32 {
+            run_pre_scan_job(&pool.shared, make_job(n, false), &mut scratch);
+        }
+        assert!(scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 63);
+
+        run_pre_scan_job(&pool.shared, make_job(65, false), &mut scratch);
+        assert!(!scratch.prescan.has_compact());
+        assert_eq!(scratch.compact_idle, 0);
     }
 
     #[test]
