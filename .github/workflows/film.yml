@@ -1,0 +1,18 @@
+# Lints the five speed changes of the film program without its log. Never merged.
+name: Film parts lint
+on:
+  push:
+    branches: ['tmp/900-film-check']
+permissions:
+  contents: read
+jobs:
+  clippy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/run bash -c 'set -e; cargo fmt --all --check; cargo xtask fetch-ffmpeg; cargo clippy --locked -p seizurecheck-core -p seizurecheck-report -p seizurecheck-cli --all-targets -- -D warnings'
