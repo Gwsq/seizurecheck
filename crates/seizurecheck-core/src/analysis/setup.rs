@@ -271,6 +271,8 @@ impl Analyzer {
             #[cfg(test)]
             whole_snapshots_asked_for: 0,
             #[cfg(test)]
+            bounds_read_in_part: [0; 2],
+            #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
             frames_in_batches: 0,
@@ -383,6 +385,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             whole_snapshots_asked_for: 0,
+            #[cfg(test)]
+            bounds_read_in_part: [0; 2],
             #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
