@@ -2276,6 +2276,14 @@ The first version took 7.5% more for all six. What made it cheap:
 
 The two-hour film of the table above was not measured again.
 
+Adding the transitions to the cells later got cheaper in the batch path. It took the two rows of a tile one
+after the other, with two divisions for each block of 64 pixels, and copied the strong transitions into two
+small buffers first. It now adds both rows of a block at once and needs neither. Ten one-minute passages of
+*Dominion* (1080p) with all six rule sets, `--threads 8` and both reports, sampled every millisecond on
+2026-12-27 on 8 reserved processors, one run of each build in turn: the code for flashes that move went from
+26.9 s to 23.1 s of processor time, out of 1,405 s for the whole check. The build after also held three
+changes to other parts, which have no share in these figures.
+
 ### The relaxed tier under all six
 
 Under all six rule sets a batch looks back at how strong each run was before a later frame of the batch
