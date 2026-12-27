@@ -12,12 +12,12 @@ run() { # NAME MEMORY PROGRAM [SETTING...]
   echo "SET $clip $round $n $m exit $e $(tail -1 t | awk '{printf "peak %.0f MiB faults %d wall %.1f user %.1f sys %.1f", $1/1024, $2, $3, $4, $5}') json $(sha256sum <r.json | cut -c1-8) html $(sha256sum <r.html | cut -c1-8)"
 }
 p/plain --version >/dev/null
-for n in $(printf '%s\n' {base,plain,d100,d0,i4M}:{20GB,4.1GB} | shuf); do
+for s in 4M 4G; do MIMALLOC_VERBOSE=1 MIMALLOC_ARENA_PURGE_IMMEDIATE_SIZE=$s p/3.7.2 --version 2>&1 | grep -iE 'purge_(delay|imm|mult)|immediate|purge_mult' | sed "s/^/OPTION $s /"; done
+for n in $(printf '%s\n' {base,plain,d0,i4M,i4G}:{20GB,4.1GB} | shuf); do
   m=${n#*:} n=${n%:*}
   case $n in
     base|plain) run $n $m $n ;;
-    d100) run $n $m 3.7.2 ;;
     d0) run $n $m 3.7.2 MIMALLOC_ARENA_PURGE_MULT=0 ;;
-    i4M) run $n $m 3.7.2 MIMALLOC_ARENA_PURGE_IMMEDIATE_SIZE=4M ;;
+    i*) run $n $m 3.7.2 MIMALLOC_ARENA_PURGE_IMMEDIATE_SIZE=${n#i} ;;
   esac
 done

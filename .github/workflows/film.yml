@@ -5,28 +5,9 @@ on:
     branches: [exp/697-r16]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    name: build ${{ matrix.n }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { n: base, ref: 7ba44d08a6077dec9bc4090ab3c4e3bdd61d773a, change: 'true' }
-          - { n: plain, ref: 8f12c7cddd5dcd255adc90aa62aeb6e852811f10, change: 'true' }
-          - { n: 3.7.2, ref: '', change: gate/variant.sh 3.7.2 }
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
-      - run: ${{ matrix.change }}
-      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: '${{ matrix.n }}', path: dist/*.tar.gz, retention-days: 7 }
   peaks:
-    needs: build
     name: peaks ${{ matrix.clip }} ${{ matrix.round }}
     strategy:
       fail-fast: false
@@ -37,15 +18,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: base, path: dl/base }
+        with: { name: base, path: dl/base, run-id: 52140707217, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: plain, path: dl/plain }
+        with: { name: plain, path: dl/plain, run-id: 52140707217, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: 3.7.2, path: dl/3.7.2 }
+        with: { name: 3.7.2, path: dl/3.7.2, run-id: 52140707217, github-token: '${{ github.token }}' }
       - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time binutils
       - run: ${{ matrix.group && format('gate/estimates.sh {0}', matrix.group) || format('gate/r16.sh {0} {1}', matrix.clip, matrix.round) }}
   estimates:
-    needs: build
     name: estimates ${{ matrix.group }}
     strategy:
       fail-fast: false
