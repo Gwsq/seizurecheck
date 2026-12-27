@@ -3056,6 +3056,25 @@ future work does not repeat dead ends unless the listed assumptions change.
     Compare single functions, or totals of runs with one thread.
   * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
 
+* **Leaving out turns before they are written into the flash counters.**
+  * *Counted, not built:* On ten one-minute passages of a feature film in HD, writing the turns takes 65
+    core-seconds, about 670 on the whole film. On five public clips with all six rule sets it was
+    counted how much of this could be left out. Of the words of 64 pixels that get written, two counters
+    with the same state got the same turns in 0% to 4.1%. In 5% to 41% no turn changed a count. Most of
+    these already take a short way (4.6% to 33.5% of all words), the others are 0.8% to 9.1%.
+  * *Outcome:* The words with the same turns in two counters, and those that change no count and take no
+    short way, are together 0.8% to 13.2% of the words of a clip. If every word costs the same, that is
+    about 5 to 90 core-seconds of the film, before the cost of finding these words.
+  * *Root cause:* A turn that changes no count still has to store its time, because the next turn is
+    judged by it. In counting windows where no frame has a run on more than 25% of the picture, more
+    could be left out: 64% and 79% of the words on two of the clips, 0% to 0.6% on the other three. But
+    which counting windows those are is known only at their end, so the turns of a whole counting window
+    would have to stay in memory. The film leaves little room for it either: the reported transition
+    count is at least 1 on 78% to 80% of its frames for Ofcom, ISO, ITU-R and NHK/JBA, and on 95% for
+    WCAG (see "Pass-2 deferral for luminance flash detectors" above).
+  * *Revisit criteria:* A cheap sign, known before the turns are written, that no frame of a counting
+    window will have a run on more than 25% of the picture.
+
 * **Skipping the cells of moving flashes on frames that cannot need them.**
   * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
     keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
@@ -3104,6 +3123,27 @@ future work does not repeat dead ends unless the listed assumptions change.
     well past the 32 KiB E-core L1I cache.
   * *Revisit criteria:* Keep Tier-1 passes fused and per-block metadata minimal; outline (do not
     duplicate) hot dense filters so `share_pair_with_tables_soa` fits in 32 KiB L1I.
+
+* **Finer steps for the stored red share of a pixel after a red.**
+  * *Counted, not built:* After a red, `min_ratio` holds the lowest red share of a pixel in 5 bits and the
+    colour of that red in 9. A quick test on them settles most pixels, and the others go on to the exact
+    test. On ten one-minute passages of a feature film in HD with all six rule sets, counted on every
+    eighth block of 64 pixels, 23.2% of the tested pixels went on. An exact share would settle 22.6% of
+    these, an exact share and an exact colour 51.7%.
+  * *Outcome:* Only `share_pair_todo_uv_soa` has less to do then, 27.8 core-seconds of the passages. If a
+    pixel that is settled saves as much as an average one costs, these are the bounds for the whole film:
+
+    | What is stored | Core-seconds saved at most |
+    | --- | ---: |
+    | Even steps in 6 bits, before the loss from one bit less for the colour | 42 |
+    | Exact share | 66 |
+    | Exact share and colour in more memory, before the quick test gets slower | 151 |
+
+  * *Root cause:* 43% of the pixels that go on set a new lowest share or were red just before, so no
+    stored value settles them. Of those that could be settled, more than half fail on the colour. The
+    quick test itself takes about 280 core-seconds of the film and runs on every group of pixels. A value
+    wide enough for the last row costs about 2 bytes more for each pixel and makes that test dearer.
+  * *Revisit criteria:* Only with a finer colour in the same 16 bits. BT.709 uses 133 of its 512 values.
 
 * **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
   * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity
@@ -3407,6 +3447,40 @@ future work does not repeat dead ends unless the listed assumptions change.
     surviving/striped windows, and inlining bloats `probe_and_collect_*` past L1I (`14.7 -> 23.3 KiB`).
   * *Revisit criteria:* Keep the compact single-pass inline right-to-left Boyer-Moore prober intact;
     never add eager pre-bucket sweeps or two-pass window helpers.
+
+* **Fewer or earlier reads while looking for the exact place of an edge.**
+  * *Counted and timed, not built:* The search checks whether two neighbouring periods fit, and for that
+    `refine_for_probe_on` reads the picture for one edge after the other, until all four have their exact
+    place or the check fails. Here a step is one such check of two periods, and a lookup is one call for
+    one edge. On ten one-minute passages of a feature film in HD, the lookups take 146 core-seconds, about
+    1,500 on the whole film, two thirds of it in this function. More than half of its samples lie right
+    behind a read. A throwaway program with all six rule sets counted 2,317 million lookups. Beside the
+    search it repeated every 32nd line in other orders. Another one timed the last three rows of the
+    table on seven of the passages, each on a random fifth of the blocks of 64 lines in the same run. The
+    unchanged search ran on two fifths, and its two times were within 0.1% of each other. The early reads
+    were on columns and diagonals only, rows stayed as they are. The first three rows cover the search
+    alone, 63% of all lookups, without the drawing of the map. The last three rows include the drawing.
+
+    | Order | Lookups | Steps | Time of the search along a line |
+    | --- | ---: | ---: | ---: |
+    | Stop once every place that is still possible passes | 93.1% | 100% | not timed |
+    | Try one more step without a read before the first read | 93.8% | 170% | not timed |
+    | Try two more steps without a read | 89.5% | 189% | not timed |
+    | Start the first reads of the four edges early | 100% | 100% | 104.4% |
+    | The first reads of the next two edges as well | 100% | 100% | 108.6% |
+    | The first read of every edge of the line at its start | 100% | 100% | 111.1% |
+
+  * *Outcome:* The first order saves about 100 core-seconds of the film, before the cost of asking the
+    question in 1,467 million steps. That assumes the same share in the drawing and an average cost per
+    lookup. In the next two, by estimate, the added checks cost more than the lookups they save. The two
+    trials also settled on other steps of the line on 0.2% and 1.1% of the lines, so they would first need
+    a fix. The early reads are slower on every passage.
+  * *Root cause:* 76% of the steps that need a lookup pass, and most need their exact places for that. Only
+    0.8% of the lookups ask for an edge again. Of the steps that need a lookup and fail, 82% could do so
+    after one. Today these take 1.4 on average, so starting with the right edge saves about 5% of all
+    lookups. Why the early reads don't help was not measured.
+  * *Revisit criteria:* Lines or frames that need no search at all. 24% of the lookups draw the map
+    with its weaker chains, and 44% are on lines where no run of stripes is found in the end.
 
 * **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
   `full_spx_val` temporal caching.**
