@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: count900, what: program-stripecount, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
-          - {issue: head, what: program-pairstripes, ref: ea4bc9530dcd015daa0b92725642514bd36ee58e}
+          - {issue: head, what: cli-steps, ref: 8b3d42cc54e8f406058f42fc47b3d95b01cd583c}
+          - {issue: head, what: real-steps, ref: 8b3d42cc54e8f406058f42fc47b3d95b01cd583c}
+          - {issue: head, what: scan-counts, ref: 8b3d42cc54e8f406058f42fc47b3d95b01cd583c}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
