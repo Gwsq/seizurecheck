@@ -1,0 +1,97 @@
+---
+status: accepted
+date: 2026-12-27
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# A frame keeps the planes FFmpeg wrote instead of a copy
+
+## Context and Problem Statement
+
+[ADR 0396](0396-native-8-bit-planar-ycbcr-frame-storage.md) stores 8-bit planar Y'CbCr in bytes, and
+the decoder crate copied each picture out of FFmpeg's buffers into planes of the frame. For 1080p H.264
+video the bytes on both sides are the same: FFmpeg writes rows of 1920 and 960 bytes with nothing between
+them. The copy still cost about 0.6 ms of processor time per picture. A film of two hours has more than
+170,000 pictures. Can a frame keep FFmpeg's picture itself, without `unsafe` code in `seizurecheck-core`
+and without a risk that the samples of a frame change later?
+
+## Decision Drivers
+
+* The samples of a frame never change once the decoder has handed it out.
+* `seizurecheck-core` stays free of `unsafe` code.
+* The peak memory does not rise.
+
+## Considered Options
+
+* The frame holds a reference to FFmpeg's buffers where that is proven to be the same
+* FFmpeg decodes into memory that seizurecheck gives it (`get_buffer2`)
+* Every picture is copied
+
+## Decision Outcome
+
+Chosen option: "The frame holds a reference to FFmpeg's buffers where that is proven to be the same",
+because it needs no code that FFmpeg calls back into, and every other picture keeps the way it had.
+
+The planes of `Pixels::PlanarYCbCr8` are of the type `BytePlane`. It holds bytes of its own or bytes
+shared with whoever wrote them, and reads like a slice in both cases. `Picture::whole_plane` in
+`seizurecheck-decode` takes a further reference to FFmpeg's frame and hands out a plane only if all of
+this holds:
+
+* The plane is 8 bits deep, its samples lie side by side, and the picture has no opacity.
+* A row takes exactly as many bytes as the plane is wide, so nothing lies between two rows. A picture
+  that the stream crops on the left or on the right never fits.
+* The stream is H.264, and no slice so far belongs to a parameter set that allows field pictures.
+
+FFmpeg counts the references to a buffer and gives it to a new picture only when nobody holds it. The
+one H.264 picture that its decoder can still write to after it returned it is a field picture whose other
+field comes later (`missing_fields` in `h264_field_start` in `libavcodec/h264_slice.c`). seizurecheck
+refuses a stream with a lone field ([ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md)),
+but the frames before the refusal would already be shared. The condition on the parameter sets shuts the
+case out. Other codecs keep the copy until somebody has looked at their decoders in the same way.
+
+### Consequences
+
+* Good, because decoding a passage of 1080p film and reading every sample takes 7 to 8% less processor
+  time.
+* Good, because a picture that waits for the analysis exists once and not twice while other pictures
+  refer to it.
+* Bad, because the memory of these frames belongs to one decoder. The next decoder of the same file
+  starts with new buffers, where the pool of
+  [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) kept them.
+* Bad, because programs that use the library and build 8-bit frames have to turn their `Vec<u8>` into a
+  `BytePlane`.
+
+### Confirmation
+
+`a_plane_stays_where_ffmpeg_wrote_it_only_when_nothing_can_change_it_or_lie_between_its_rows` in
+`crates/seizurecheck-decode/src/ffi/mod.rs` checks each condition.
+`frames_keep_their_samples_while_and_after_the_decoder_goes_on` in
+`crates/seizurecheck-decode/tests/decode/lossless.rs` holds every frame of a video until the decoder is
+gone and compares it with a copy made at once, with one and with four decoder threads.
+
+## Pros and Cons of the Options
+
+### The frame holds a reference to FFmpeg's buffers where that is proven to be the same
+
+`av_frame_ref` for each plane, dropped with the plane.
+
+* Good, because FFmpeg keeps its own layout and its own pool.
+* Bad, because the `unsafe` part rests on what FFmpeg's decoder does with a returned picture, so an
+  update of FFmpeg has to be read for it.
+
+### FFmpeg decodes into memory that seizurecheck gives it (`get_buffer2`)
+
+A function that FFmpeg calls from its decoder threads for each picture, with planes from the pool.
+
+* Good, because all decoders of a file could share the planes.
+* Bad, because the function has to follow FFmpeg's rules for alignment and padding of each codec.
+* Bad, because it is more `unsafe` code for the same saving.
+
+### Every picture is copied
+
+The way before.
+
+* Good, because a frame depends on nothing outside of it.
+* Bad, because the copy reads and writes 3 MB for each 1080p picture.

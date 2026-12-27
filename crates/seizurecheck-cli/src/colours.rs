@@ -331,9 +331,9 @@ mod tests {
             let row: Vec<u8> = (0..columns).map(|column| luma(pts, column)).collect();
             let pixels = Pixels::PlanarYCbCr8 {
                 subsampling: ChromaSubsampling::Cs420,
-                y: row.repeat(rows),
-                cb: vec![128; columns / 2 * (rows / 2)],
-                cr: vec![128; columns / 2 * (rows / 2)],
+                y: row.repeat(rows).into(),
+                cb: vec![128; columns / 2 * (rows / 2)].into(),
+                cr: vec![128; columns / 2 * (rows / 2)].into(),
             };
             let at = Timestamp { pts, time_base };
             let frame = Frame::new(format, at, pixels).expect("a valid frame");

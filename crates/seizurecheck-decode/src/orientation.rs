@@ -320,9 +320,10 @@ impl Orientation {
                         let (column, row) = stored(x, y);
                         let at = row * width + column;
                         &luma[at..=at]
-                    }),
-                    cb: chroma(cb),
-                    cr: chroma(cr),
+                    })
+                    .into(),
+                    cb: chroma(cb).into(),
+                    cr: chroma(cr).into(),
                 }
             }
         };

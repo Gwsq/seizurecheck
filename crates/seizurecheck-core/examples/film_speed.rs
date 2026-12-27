@@ -218,9 +218,9 @@ fn build_film_frames(count: usize) -> Vec<Frame> {
             timestamp,
             Pixels::PlanarYCbCr8 {
                 subsampling: ChromaSubsampling::Cs420,
-                y,
-                cb,
-                cr,
+                y: y.into(),
+                cb: cb.into(),
+                cr: cr.into(),
             },
         )
         .expect("valid 1080p PlanarYCbCr8 frame");

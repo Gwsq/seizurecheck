@@ -3319,9 +3319,9 @@ mod tests {
                     }
                 }
                 let pixels = Pixels::PlanarYCbCr8 {
-                    y,
-                    cb: vec![120; uv_len],
-                    cr: vec![136; uv_len],
+                    y: y.into(),
+                    cb: vec![120; uv_len].into(),
+                    cr: vec![136; uv_len].into(),
                     subsampling: ChromaSubsampling::Cs420,
                 };
                 Frame::new(format, Timestamp { pts, time_base: tb }, pixels).unwrap()

@@ -3220,9 +3220,9 @@ mod tests {
                 time_base: TimeBase::new(1, fps).expect("valid fps"),
             },
             Pixels::PlanarYCbCr8 {
-                y,
-                cb,
-                cr,
+                y: y.into(),
+                cb: cb.into(),
+                cr: cr.into(),
                 subsampling: ChromaSubsampling::Cs420,
             },
         )
@@ -3433,9 +3433,9 @@ mod tests {
                 time_base: TimeBase::new(1, fps).expect("valid fps"),
             },
             Pixels::PlanarYCbCr8 {
-                y,
-                cb,
-                cr,
+                y: y.into(),
+                cb: cb.into(),
+                cr: cr.into(),
                 subsampling: ChromaSubsampling::Cs420,
             },
         )
@@ -3700,8 +3700,8 @@ mod tests {
                     },
                     Pixels::PlanarYCbCr8 {
                         y,
-                        cb: vec![120_u8; (width / 2) * (height / 2)],
-                        cr: vec![136_u8; (width / 2) * (height / 2)],
+                        cb: vec![120_u8; (width / 2) * (height / 2)].into(),
+                        cr: vec![136_u8; (width / 2) * (height / 2)].into(),
                         subsampling: ChromaSubsampling::Cs420,
                     },
                 )
@@ -4152,9 +4152,9 @@ mod tests {
                         ..still.timestamp()
                     },
                     Pixels::PlanarYCbCr8 {
-                        y,
-                        cb,
-                        cr,
+                        y: y.into(),
+                        cb: cb.into(),
+                        cr: cr.into(),
                         subsampling: ChromaSubsampling::Cs420,
                     },
                 )

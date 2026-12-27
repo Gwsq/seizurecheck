@@ -432,10 +432,22 @@ pub(crate) struct FrameNumbers {
     first_field: Option<Field>,
     /// The first field picture whose frame turned out to have no other field.
     lone_field: Option<LoneField>,
+    /// What the pictures read so far can be.
+    coding: Coding,
     /// What the set of the slice read last says about reference pictures.
     window: Option<Window>,
     #[cfg(test)]
     read: Vec<Option<u32>>,
+}
+
+/// What the parameter sets of the slices read so far allow a picture to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Coding {
+    /// Every slice belongs to a set that allows whole frames only.
+    Frames,
+    /// A slice belongs to a set that also allows single fields, or to a set this reader does not
+    /// know.
+    FramesOrFields,
 }
 
 /// The pictures right after the first picture of a stream that are shown before it, which
@@ -495,6 +507,7 @@ impl Default for FrameNumbers {
             misplaced: None,
             first_field: None,
             lone_field: None,
+            coding: Coding::Frames,
             window: None,
             #[cfg(test)]
             read: Vec::new(),
@@ -801,6 +814,9 @@ impl FrameNumbers {
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
         }
+        if read.is_none_or(|(_, sequence)| sequence.frames_only != Some(true)) {
+            self.coding = Coding::FramesOrFields;
+        }
         self.window = read.map(|(_, sequence)| Window {
             frames: sequence.reference_frames,
             frame_number_bits: sequence.frame_number_bits,
@@ -894,6 +910,11 @@ impl FrameNumbers {
     pub(crate) fn lone_field(&self, at_the_end: bool) -> Option<LoneField> {
         self.lone_field
             .or_else(|| self.first_field.filter(|_| at_the_end).map(LoneField))
+    }
+
+    /// Whether a picture read so far can be one field of a frame.
+    pub(crate) fn allows_fields(&self) -> bool {
+        self.coding == Coding::FramesOrFields
     }
 
     /// Why FFmpeg can drop or misplace a picture read so far, if it can. Why:

@@ -669,7 +669,7 @@ fn video_frames(it_fails: bool) -> Vec<Frame> {
     };
     (0..130)
         .map(|frame| {
-            let luma = (0..WIDTH * 272)
+            let luma: Vec<u8> = (0..WIDTH * 272)
                 .map(|index| {
                     let (column, row) = (index % WIDTH, index / WIDTH);
                     let row_of_object = row.min(HEIGHT - 1);
@@ -691,9 +691,9 @@ fn video_frames(it_fails: bool) -> Vec<Frame> {
                 at(frame),
                 Pixels::PlanarYCbCr8 {
                     subsampling: ChromaSubsampling::Cs420,
-                    y: luma,
-                    cb: chroma(120),
-                    cr: chroma(134),
+                    y: luma.into(),
+                    cb: chroma(120_u8).into(),
+                    cr: chroma(134).into(),
                 },
             )
             .expect("a frame")

@@ -12805,9 +12805,9 @@ mod tests {
             Timestamp { pts, time_base },
             Pixels::PlanarYCbCr8 {
                 subsampling: ChromaSubsampling::Cs420,
-                y,
-                cb,
-                cr,
+                y: y.into(),
+                cb: cb.into(),
+                cr: cr.into(),
             },
         )
         .expect("valid test frame")

@@ -8948,9 +8948,9 @@ mod tests {
             },
             Pixels::PlanarYCbCr8 {
                 subsampling: crate::frame::ChromaSubsampling::Cs420,
-                y,
-                cb: vec![blue_chroma; cw * ch],
-                cr: vec![red_chroma; cw * ch],
+                y: y.into(),
+                cb: vec![blue_chroma; cw * ch].into(),
+                cr: vec![red_chroma; cw * ch].into(),
             },
         )
         .expect("valid yuv8 frame")

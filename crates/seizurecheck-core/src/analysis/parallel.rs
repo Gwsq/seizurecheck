@@ -1756,9 +1756,9 @@ mod tests {
             format_yuv,
             ts_yuv,
             Pixels::PlanarYCbCr8 {
-                y: y_base,
-                cb: vec![128_u8; 32],
-                cr: vec![128_u8; 32],
+                y: y_base.into(),
+                cb: vec![128_u8; 32].into(),
+                cr: vec![128_u8; 32].into(),
                 subsampling: crate::frame::ChromaSubsampling::Cs420,
             },
         )
@@ -1767,9 +1767,9 @@ mod tests {
             format_yuv,
             ts_yuv,
             Pixels::PlanarYCbCr8 {
-                y: y_flipped,
-                cb: vec![128_u8; 32],
-                cr: vec![128_u8; 32],
+                y: y_flipped.into(),
+                cb: vec![128_u8; 32].into(),
+                cr: vec![128_u8; 32].into(),
                 subsampling: crate::frame::ChromaSubsampling::Cs420,
             },
         )
@@ -2903,9 +2903,9 @@ mod tests {
                         },
                         Pixels::PlanarYCbCr8 {
                             subsampling: crate::frame::ChromaSubsampling::Cs420,
-                            y,
-                            cb,
-                            cr,
+                            y: y.into(),
+                            cb: cb.into(),
+                            cr: cr.into(),
                         },
                     )
                     .unwrap()
@@ -2971,9 +2971,9 @@ mod tests {
 
         let pixels = Pixels::PlanarYCbCr8 {
             subsampling: crate::frame::ChromaSubsampling::Cs420,
-            y: vec![64; 64 * 32],
-            cb: vec![128; 32 * 16],
-            cr: vec![128; 32 * 16],
+            y: vec![64; 64 * 32].into(),
+            cb: vec![128; 32 * 16].into(),
+            cr: vec![128; 32 * 16].into(),
         };
         let ts = Timestamp {
             pts: 0,

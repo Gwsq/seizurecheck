@@ -2123,9 +2123,9 @@ mod tests {
                         format,
                         ts,
                         Pixels::PlanarYCbCr8 {
-                            y: y8,
-                            cb: cb8,
-                            cr: cr8,
+                            y: y8.into(),
+                            cb: cb8.into(),
+                            cr: cr8.into(),
                             subsampling,
                         },
                     )
@@ -2143,12 +2143,8 @@ mod tests {
                     assert_eq!(rgb_pixels(&f8, &every), whole);
 
                     // Recycle into the pool and verify reuse returns equal-capacity planes.
-                    if let Pixels::PlanarYCbCr8 { y, .. } = f8.into_pixels() {
-                        let y_cap = y.capacity();
-                        pool.put_u8(y);
-                        let ry = pool.take_u8(w * h);
-                        assert!(ry.capacity() >= y_cap);
-                    }
+                    drop(f8.returning_to(&pool));
+                    assert!(pool.take_u8(w * h).capacity() >= w * h);
                 }
             }
         }
@@ -2228,9 +2224,9 @@ mod tests {
                         format,
                         ts,
                         Pixels::PlanarYCbCr8 {
-                            y: py,
-                            cb: pcb,
-                            cr: pcr,
+                            y: py.into(),
+                            cb: pcb.into(),
+                            cr: pcr.into(),
                             subsampling,
                         },
                     )
@@ -2239,9 +2235,9 @@ mod tests {
                         format,
                         ts,
                         Pixels::PlanarYCbCr8 {
-                            y: ny,
-                            cb: ncb,
-                            cr: ncr,
+                            y: ny.into(),
+                            cb: ncb.into(),
+                            cr: ncr.into(),
                             subsampling,
                         },
                     )
@@ -2431,9 +2427,9 @@ mod tests {
                     },
                     Pixels::PlanarYCbCr8 {
                         subsampling: ChromaSubsampling::Cs420,
-                        y: py,
-                        cb: pcb,
-                        cr: pcr,
+                        y: py.into(),
+                        cb: pcb.into(),
+                        cr: pcr.into(),
                     },
                 )
                 .expect("prev");
@@ -2445,9 +2441,9 @@ mod tests {
                     },
                     Pixels::PlanarYCbCr8 {
                         subsampling: ChromaSubsampling::Cs420,
-                        y: cy,
-                        cb: ccb,
-                        cr: ccr,
+                        y: cy.into(),
+                        cb: ccb.into(),
+                        cr: ccr.into(),
                     },
                 )
                 .expect("cur");

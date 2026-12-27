@@ -165,9 +165,9 @@ pub(crate) fn in_black(frame: &Frame, format: FrameFormat) -> Frame {
         },
         Pixels::PlanarYCbCr8 { y, cb, cr, .. } => Pixels::PlanarYCbCr8 {
             subsampling: ChromaSubsampling::Cs444,
-            y: plane_in_black(y, 1, narrow(level), inner, outer),
-            cb: plane_in_black(cb, 1, narrow(neutral), inner, outer),
-            cr: plane_in_black(cr, 1, narrow(neutral), inner, outer),
+            y: plane_in_black(y, 1, narrow(level), inner, outer).into(),
+            cb: plane_in_black(cb, 1, narrow(neutral), inner, outer).into(),
+            cr: plane_in_black(cr, 1, narrow(neutral), inner, outer).into(),
         },
     };
     let framed = Frame::new(format, frame.timestamp(), pixels)
@@ -338,9 +338,9 @@ mod tests {
             8,
             Pixels::PlanarYCbCr8 {
                 subsampling,
-                y: vec![100, 101],
-                cb: vec![50, 51],
-                cr: vec![60, 61],
+                y: vec![100, 101].into(),
+                cb: vec![50, 51].into(),
+                cr: vec![60, 61].into(),
             },
         );
         let wide = FrameFormat {
@@ -354,9 +354,9 @@ mod tests {
             framed.pixels(),
             &Pixels::PlanarYCbCr8 {
                 subsampling,
-                y: vec![16, 100, 16, 16, 16, 101, 16, 16],
-                cb: vec![128, 50, 128, 128, 128, 51, 128, 128],
-                cr: vec![128, 60, 128, 128, 128, 61, 128, 128],
+                y: vec![16, 100, 16, 16, 16, 101, 16, 16].into(),
+                cb: vec![128, 50, 128, 128, 128, 51, 128, 128].into(),
+                cr: vec![128, 60, 128, 128, 128, 61, 128, 128].into(),
             }
         );
 

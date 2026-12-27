@@ -7936,9 +7936,9 @@ mod tests {
                 ts,
                 Pixels::PlanarYCbCr8 {
                     subsampling,
-                    y,
-                    cb,
-                    cr,
+                    y: y.into(),
+                    cb: cb.into(),
+                    cr: cr.into(),
                 },
             )
             .unwrap(),
