@@ -563,9 +563,10 @@ impl Analyzer {
 
     /// How many frames can wait for their pattern bounds (`0` when inactive).
     pub(super) fn pattern_queue(&self) -> usize {
+        let frame_bytes = self.default_pattern_frame_bytes();
         self.async_pattern
             .as_ref()
-            .map_or(0, AsyncPatternBounds::max_in_flight)
+            .map_or(0, |pool| pool.max_frames_for(frame_bytes))
     }
 
     /// The counts of the scans that served two rule sets at once, until the buffers of the first
@@ -575,6 +576,61 @@ impl Analyzer {
             SharedPatternScans::default,
             AsyncPatternBounds::shared_pattern_scans,
         )
+    }
+
+    fn distinct_pattern_photometries(&self) -> usize {
+        let mut seen = vec![false; self.photometries.len()];
+        for stage in &self.patterns {
+            seen[stage.key.photometry] = true;
+        }
+        seen.into_iter().filter(|&used| used).count().max(1)
+    }
+
+    /// Luminance bytes retained per queued frame when submitting quantized `i16` planes.
+    pub(super) fn quantized_pattern_frame_bytes(&self) -> usize {
+        self.frame
+            .width
+            .saturating_mul(self.frame.height)
+            .saturating_mul(self.distinct_pattern_photometries())
+            .saturating_mul(core::mem::size_of::<i16>())
+    }
+
+    /// Luminance bytes retained per queued frame when submitting exact `u32` planes.
+    pub(super) fn exact_pattern_frame_bytes(&self) -> usize {
+        self.frame
+            .width
+            .saturating_mul(self.frame.height)
+            .saturating_mul(self.distinct_pattern_photometries())
+            .saturating_mul(core::mem::size_of::<u32>())
+    }
+
+    /// Expected luminance bytes per queued frame for reporting [`Self::pattern_queue`].
+    fn default_pattern_frame_bytes(&self) -> usize {
+        let common_sdr = self.limits.is_none()
+            && self.before_sdr_numbers.is_none()
+            && matches!(self.code_values, CodeValueHistory::Eight(_))
+            && self
+                .red_detections
+                .iter()
+                .all(|r| r.test == crate::photometry::RedTest::Own)
+            && self.photometries.iter().all(|p| {
+                p.saturated_red_in_bt709.is_none()
+                    && p.photometer.has_fast_own_8()
+                    && p.photometer.table().iter().all(|&v| v < (255_u32 << 16))
+            });
+        let all6_shape = self.photometries.len() == 2
+            && self.detections.len() == 7
+            && self.tier_red.len() <= 1
+            && !self.rules.iter().any(|rule| rule.other_field);
+        let ofcom_shape = self.photometries.len() == 1
+            && self.patterns.len() == 1
+            && self.detections.len() == 2
+            && self.photometries[0].cutoffs.is_empty();
+        if common_sdr && (all6_shape || (ofcom_shape && self.batch_takes_compact_bits())) {
+            self.quantized_pattern_frame_bytes()
+        } else {
+            self.exact_pattern_frame_bytes()
+        }
     }
 
     /// Enables asynchronous frame-parallel pattern-bound pre-scans up to `workers` concurrent tasks.
@@ -1653,11 +1709,12 @@ impl Analyzer {
                 }
                 self.part_from_pattern_stand_ins();
             }
-            // Enforce bounded in-flight memory before submitting another frame.
+            // Enforce bounded in-flight memory before submitting another exact-plane frame.
+            let frame_bytes = self.exact_pattern_frame_bytes();
             while self
                 .async_pattern
                 .as_ref()
-                .is_some_and(AsyncPatternBounds::is_full)
+                .is_some_and(|pool| pool.is_full_for(frame_bytes))
             {
                 let next = self
                     .async_pattern

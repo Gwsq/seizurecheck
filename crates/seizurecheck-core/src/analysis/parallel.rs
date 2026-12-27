@@ -260,9 +260,10 @@ pub struct ParallelOptions {
     /// `None` for a number that follows from `threads`. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub pattern_workers: Option<usize>,
-    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a number that
-    /// follows from the pattern workers. Each holds buffers. It has no effect where
-    /// [`Self::pattern_bounds`] has none.
+    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a default
+    /// sized from the pattern workers and picture dimensions (at least two All-6 batches plus a
+    /// reserve up to 1080p, scaled down by luminance bytes for larger pictures). Each holds
+    /// buffers. It has no effect where [`Self::pattern_bounds`] has none.
     pub pattern_queue: Option<usize>,
     /// How many frames are analysed together at most, at least 1, or `None` for as many as go
     /// fastest. Fewer hold less memory. It has no effect where [`Self::pattern_bounds`] has none.

@@ -1107,9 +1107,31 @@ pub(super) struct AsyncPatternBounds {
     rx: mpsc::Receiver<PreScanOut>,
     caller_scratch: WorkerScratch,
     max_in_flight: usize,
+    max_in_flight_bytes: Option<usize>,
     in_flight: usize,
+    in_flight_bytes: usize,
+    in_flight_frame_bytes: BTreeMap<u32, usize>,
     next_apply: u32,
     pending: BTreeMap<u32, PreScanOut>,
+}
+
+/// Retained luminance bytes held across distinct photometries in `snapshots` (`OracleOnly` is 0).
+pub(super) fn snapshots_luminance_bytes(snapshots: &[BoundStageSnapshot]) -> usize {
+    let mut total = 0_usize;
+    for (idx, snap) in snapshots.iter().enumerate() {
+        if snapshots[..idx]
+            .iter()
+            .any(|prev| prev.photometry == snap.photometry)
+        {
+            continue;
+        }
+        let bytes = match &snap.luminance {
+            BoundPlane::Exact(plane) => plane.len().saturating_mul(core::mem::size_of::<u32>()),
+            BoundPlane::Quantized { q, .. } => q.len().saturating_mul(core::mem::size_of::<i16>()),
+        };
+        total = total.saturating_add(bytes);
+    }
+    total
 }
 
 impl core::fmt::Debug for AsyncPatternBounds {
@@ -1120,6 +1142,29 @@ impl core::fmt::Debug for AsyncPatternBounds {
             .field("next_apply", &self.next_apply)
             .finish_non_exhaustive()
     }
+}
+
+/// Minimum default in-flight pattern-bound frames up to 1080p: two full All-6 batches plus an
+/// 8-frame reserve (`48`) so batch `N + 1` can be planned and submitted while batch `N` is still
+/// in flight across all thread counts (`4..=24`), matching `v-both` on 4 to 6 workers.
+pub(super) const MIN_DEFAULT_IN_FLIGHT: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES * 2 + 8;
+
+/// Maximum default in-flight pattern-bound frames (`4 * ALL6_MAX_BATCH_FRAMES = 80`), matching
+/// `v-both`'s upper bound for large worker pools.
+pub(super) const MAX_DEFAULT_IN_FLIGHT: usize = super::batch_all6::ALL6_MAX_BATCH_FRAMES * 4;
+
+/// Byte ceiling for queued luminance planes held across in-flight frames: `512 MiB` keeps 1080p
+/// All-6 SDR (`4` bytes/pixel for two quantized `i16` planes) at the full `v-both` target (`64`
+/// frames on 8 workers, `48` on 4 to 6 workers) while scaling larger pictures, exact-`u32`
+/// fallback paths, and mixed queues strictly within the byte budget.
+const MAX_IN_FLIGHT_LUM_BYTES: usize = 512 * 1024 * 1024;
+
+/// Default frame-count cap for `max_concurrent` workers (`48` on 4 to 6 workers, `64` on 8
+/// workers, `80` at most), further bounded at runtime by [`MAX_IN_FLIGHT_LUM_BYTES`].
+fn default_frame_cap(max_concurrent: usize) -> usize {
+    max_concurrent
+        .saturating_mul(8)
+        .clamp(MIN_DEFAULT_IN_FLIGHT, MAX_DEFAULT_IN_FLIGHT)
 }
 
 impl AsyncPatternBounds {
@@ -1138,7 +1183,11 @@ impl AsyncPatternBounds {
     }
 
     /// Schedules up to `max_concurrent` single-threaded frame pre-scan tasks on `bands`.
-    pub(super) fn new(max_concurrent: usize, width: usize, bands: Arc<Bands>) -> Self {
+    pub(super) fn new(
+        max_concurrent: usize,
+        width: usize,
+        bands: Arc<Bands>,
+    ) -> Self {
         let threads = bands.thread_count();
         let max_concurrent = max_concurrent.max(1);
         let max_burst = if threads == 4 && max_concurrent == 2 {
@@ -1153,7 +1202,7 @@ impl AsyncPatternBounds {
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
         // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
-        // workers already drain the <=18-frame tail without spawning extra 100+ MiB scratch sets.
+        // workers already drain the tail without spawning extra 100+ MiB scratch sets.
         let flush_max_burst = if max_concurrent >= 6 {
             0
         } else {
@@ -1162,7 +1211,7 @@ impl AsyncPatternBounds {
                 .min(2)
                 .max(max_burst)
         };
-        let max_in_flight = (max_concurrent * 4).clamp(20, 24);
+        let max_in_flight = default_frame_cap(max_concurrent);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1195,7 +1244,10 @@ impl AsyncPatternBounds {
             rx: done_rx,
             caller_scratch: WorkerScratch::new(width),
             max_in_flight,
+            max_in_flight_bytes: Some(MAX_IN_FLIGHT_LUM_BYTES),
             in_flight: 0,
+            in_flight_bytes: 0,
+            in_flight_frame_bytes: BTreeMap::new(),
             next_apply: 1,
             pending: BTreeMap::new(),
         }
@@ -1220,24 +1272,83 @@ impl AsyncPatternBounds {
         self.seen != ScansSeen::None
     }
 
-    /// Lowers the backpressure cap, so that pattern results trail the committed frames by at
-    /// most `frames` however slowly the workers run.
+    /// Sets an explicit frame-count backpressure cap, disabling the default luminance byte cap.
     pub(super) fn limit_in_flight(&mut self, frames: usize) {
         self.max_in_flight = frames;
+        self.max_in_flight_bytes = None;
     }
 
-    pub(super) fn max_in_flight(&self) -> usize {
-        self.max_in_flight
+    #[cfg(test)]
+    pub(super) fn set_max_in_flight_bytes(&mut self, bytes: usize) {
+        self.max_in_flight_bytes = Some(bytes);
     }
 
-    /// Whether the number of in-flight frames has reached the backpressure cap.
-    pub(super) fn is_full(&self) -> bool {
-        self.in_flight >= self.max_in_flight
+    #[cfg(test)]
+    pub(super) fn in_flight_bytes(&self) -> usize {
+        self.in_flight_bytes
     }
 
-    /// How many additional frames can be submitted before reaching `max_in_flight`.
-    pub(super) fn remaining_capacity(&self) -> usize {
-        self.max_in_flight.saturating_sub(self.in_flight)
+    /// Maximum frames of `bytes_per_frame` retained luminance that fit in an empty queue.
+    pub(super) fn max_frames_for(&self, bytes_per_frame: usize) -> usize {
+        self.max_frames_with_reserved(bytes_per_frame, 0)
+    }
+
+    /// Maximum frames of `bytes_per_frame` retained luminance that can fit alongside
+    /// `reserved_bytes` already held outside the pool (for example, deferred `ready_pattern`
+    /// results awaiting application).
+    pub(super) fn max_frames_with_reserved(
+        &self,
+        bytes_per_frame: usize,
+        reserved_bytes: usize,
+    ) -> usize {
+        match self.max_in_flight_bytes {
+            Some(budget) if bytes_per_frame > 0 => {
+                let by_bytes = budget.saturating_sub(reserved_bytes) / bytes_per_frame;
+                if reserved_bytes == 0 {
+                    by_bytes.clamp(1, self.max_in_flight)
+                } else {
+                    by_bytes.min(self.max_in_flight)
+                }
+            }
+            _ => self.max_in_flight,
+        }
+    }
+
+    /// Whether another frame retaining `bytes_per_frame` of luminance would exceed the frame or
+    /// luminance-byte cap.
+    pub(super) fn is_full_for(&self, bytes_per_frame: usize) -> bool {
+        self.remaining_capacity_for(bytes_per_frame) == 0
+    }
+
+    /// How many additional frames retaining `bytes_per_frame` of luminance fit within both the
+    /// frame cap and the retained luminance-byte budget (always at least `1` when empty).
+    pub(super) fn remaining_capacity_for(&self, bytes_per_frame: usize) -> usize {
+        self.remaining_capacity_with_reserved(bytes_per_frame, 0)
+    }
+
+    /// Like [`Self::remaining_capacity_for`], while also charging `reserved_bytes` of retained
+    /// luminance held outside the pool (such as deferred `ready_pattern` results).
+    pub(super) fn remaining_capacity_with_reserved(
+        &self,
+        bytes_per_frame: usize,
+        reserved_bytes: usize,
+    ) -> usize {
+        let by_frames = self.max_in_flight.saturating_sub(self.in_flight);
+        if by_frames == 0 {
+            return 0;
+        }
+        match self.max_in_flight_bytes {
+            Some(budget) if bytes_per_frame > 0 => {
+                let used = self.in_flight_bytes.saturating_add(reserved_bytes);
+                let by_bytes = budget.saturating_sub(used) / bytes_per_frame;
+                if self.in_flight == 0 && reserved_bytes == 0 {
+                    by_bytes.clamp(1, by_frames)
+                } else {
+                    by_frames.min(by_bytes)
+                }
+            }
+            _ => by_frames,
+        }
     }
 
     pub(super) fn detailed(&self, active: bool) {
@@ -1251,7 +1362,15 @@ impl AsyncPatternBounds {
 
     /// Submits one frame's spatial pre-scan job. Frames with no spatial plans bypass workers.
     pub(super) fn submit(&mut self, job: PreScanJob) {
+        let bytes = snapshots_luminance_bytes(&job.snapshots);
         self.in_flight += 1;
+        self.in_flight_bytes = self.in_flight_bytes.saturating_add(bytes);
+        let prev = self.in_flight_frame_bytes.insert(job.number, bytes);
+        debug_assert!(
+            prev.is_none(),
+            "duplicate in-flight frame number {}",
+            job.number
+        );
         if job.plans.is_empty() || self.shared.cancel.load(Ordering::Relaxed) {
             let cancelled = self.shared.cancel.load(Ordering::Relaxed);
             let prescanned = (0..job.snapshots.len()).map(|_| None).collect();
@@ -1294,7 +1413,15 @@ impl AsyncPatternBounds {
         let cancelled = self.shared.cancel.load(Ordering::Relaxed);
         let mut queued = Vec::with_capacity(jobs.len());
         for job in jobs {
+            let bytes = snapshots_luminance_bytes(&job.snapshots);
             self.in_flight += 1;
+            self.in_flight_bytes = self.in_flight_bytes.saturating_add(bytes);
+            let prev = self.in_flight_frame_bytes.insert(job.number, bytes);
+            debug_assert!(
+                prev.is_none(),
+                "duplicate in-flight frame number {}",
+                job.number
+            );
             if job.plans.is_empty() || cancelled {
                 let prescanned = (0..job.snapshots.len()).map(|_| None).collect();
                 let clean_groups = (0..job.snapshots.len()).map(|_| None).collect();
@@ -1384,6 +1511,9 @@ impl AsyncPatternBounds {
         if let Some(ready) = self.pending.remove(&self.next_apply) {
             self.next_apply += 1;
             self.in_flight -= 1;
+            if let Some(bytes) = self.in_flight_frame_bytes.remove(&ready.number) {
+                self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
+            }
             return Some(ready);
         }
         None
@@ -1402,6 +1532,9 @@ impl AsyncPatternBounds {
             if let Some(ready) = self.pending.remove(&self.next_apply) {
                 self.next_apply += 1;
                 self.in_flight -= 1;
+                if let Some(bytes) = self.in_flight_frame_bytes.remove(&ready.number) {
+                    self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
+                }
                 if self.in_flight == 0 {
                     self.caller_scratch.prescan.trim_cold();
                 }
@@ -1463,6 +1596,8 @@ impl AsyncPatternBounds {
             }
             let Ok(done) = self.rx.recv() else {
                 self.in_flight = 0;
+                self.in_flight_bytes = 0;
+                self.in_flight_frame_bytes.clear();
                 return None;
             };
             self.pending.insert(done.number, done);
@@ -1973,7 +2108,7 @@ mod tests {
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((20..=24).contains(&pool.max_in_flight));
+        assert_eq!(pool.max_in_flight, super::MIN_DEFAULT_IN_FLIGHT);
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);
@@ -2054,7 +2189,7 @@ mod tests {
         let total = 64_u32;
         let mut received = Vec::with_capacity(total as usize);
         for n in 1..=total {
-            while pool.is_full() {
+            while pool.is_full_for(width * height * 4) {
                 if let Some(out) = pool.take_next_blocking() {
                     received.push(out.number);
                 }
@@ -2080,8 +2215,8 @@ mod tests {
         assert_eq!(count, 24);
 
         // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
-        // cap in-flight at 24, and drain striped jobs cleanly without running caller jobs or
-        // allocating `caller_scratch`.
+        // keep two-batch + reserve in-flight cap, and drain striped jobs cleanly without running
+        // caller jobs or allocating `caller_scratch`.
         let (lw, lh) = (160_usize, 96_usize);
         let lband = Band::new(ViewingCondition::Default, 160, 96);
         let lo = 10 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
@@ -2139,9 +2274,9 @@ mod tests {
         let mut large_pool = AsyncPatternBounds::new(8, lw, large_bands);
         assert_eq!(large_pool.shared.max_burst, 1);
         assert_eq!(large_pool.shared.flush_max_burst, 0);
-        assert_eq!(large_pool.max_in_flight, 24);
+        assert_eq!(large_pool.max_in_flight, 64);
         for n in 1..=20 {
-            while large_pool.is_full() {
+            while large_pool.is_full_for(lw * lh * 4) {
                 assert!(large_pool.take_next_blocking().is_some());
             }
             large_pool.submit(make_striped_job(n));
@@ -2485,5 +2620,211 @@ mod tests {
             got.push(out.number);
         }
         assert_eq!(got, (1..=16_u32).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn default_queue_fits_full_batch_while_previous_in_flight_across_thread_counts() {
+        use super::super::Analyzer;
+        use super::super::batch_all6::ALL6_MAX_BATCH_FRAMES;
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, FieldOrder, FrameFormat};
+        use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS};
+        use crate::viewing_condition::ViewingCondition;
+        use core::num::NonZeroUsize;
+
+        let hd_quant_bytes = 1920 * 1080 * 4;
+        for (threads, workers, expected_cap) in [
+            (4, 2, 48),
+            (8, 4, 48),
+            (12, 6, 48),
+            (16, 5, 48),
+            (16, 8, 64),
+            (24, 8, 64),
+        ] {
+            let bands =
+                Arc::new(Bands::with_threads(1920, NonZeroUsize::new(threads).unwrap()).unwrap());
+            let mut pool = AsyncPatternBounds::new(workers, 1920, bands);
+            assert_eq!(
+                pool.max_frames_for(hd_quant_bytes),
+                expected_cap,
+                "1080p queue must match v-both target for threads={threads}, workers={workers}"
+            );
+            assert!(
+                pool.max_frames_for(hd_quant_bytes) >= ALL6_MAX_BATCH_FRAMES * 2 + 4,
+                "1080p queue must hold two full batches plus reserve for threads={threads}, workers={workers}"
+            );
+            pool.in_flight = ALL6_MAX_BATCH_FRAMES;
+            pool.in_flight_bytes = ALL6_MAX_BATCH_FRAMES * hd_quant_bytes;
+            assert!(
+                pool.remaining_capacity_for(hd_quant_bytes) >= ALL6_MAX_BATCH_FRAMES,
+                "a full All-6 batch must fit while the previous batch is still in flight (threads={threads}, workers={workers})"
+            );
+        }
+
+        // Larger pictures scale down strictly within the 512 MiB luminance ceiling (minimum 1).
+        let bands_8 = Arc::new(Bands::with_threads(1920, NonZeroUsize::new(24).unwrap()).unwrap());
+        let pool_8 = AsyncPatternBounds::new(8, 1920, bands_8, Vec::new());
+        let uhd_4k = pool_8.max_frames_for(3840 * 2160 * 4);
+        assert_eq!(uhd_4k, 16);
+        assert!(uhd_4k * 3840 * 2160 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let uhd_8k = pool_8.max_frames_for(7680 * 4320 * 4);
+        assert_eq!(uhd_8k, 4);
+        assert!(uhd_8k * 7680 * 4320 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        assert_eq!(pool_8.max_frames_for(15360 * 8640 * 4), 1);
+
+        // Production analyzers report caps matching actual plane representation and photometries:
+        // All-6 SDR (4 B/px), Ofcom SDR with width % 64 == 0 (2 B/px), Ofcom SDR with non-compact
+        // width (4 B/px exact), and ITU-R + Ofcom SDR (8 B/px exact).
+        let analyzer_queue = |rules: &[crate::rule_set::RuleSet], width, height| {
+            let format = FrameFormat {
+                width,
+                height,
+                bit_depth: BitDepth::new(8).unwrap(),
+                colour: ColourDescription {
+                    primaries: Primaries::Bt709,
+                    transfer: Transfer::SdrVideo,
+                    matrix: Matrix::Bt709,
+                    range: Range::Narrow,
+                },
+                field_order: FieldOrder::Progressive,
+            };
+            let mut a = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+            a.enable_async_pattern_bounds(8);
+            a.enable_pattern_replay(rules, ViewingCondition::Default);
+            a.pattern_queue()
+        };
+        assert_eq!(analyzer_queue(&RULE_SETS, 1920, 1080), 64);
+        assert_eq!(analyzer_queue(&RULE_SETS, 3840, 2160), 16);
+        let itur_ofcom_cap = analyzer_queue(&[ITU_R_BT1702_3, OFCOM_ANNEX_1], 3840, 2160);
+        assert_eq!(itur_ofcom_cap, 8);
+        assert!(itur_ofcom_cap * 3840 * 2160 * 8 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let ofcom_compact_cap = analyzer_queue(&[OFCOM_ANNEX_1], 3840, 2160);
+        assert_eq!(ofcom_compact_cap, 32);
+        assert!(ofcom_compact_cap * 3840 * 2160 * 2 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        let ofcom_exact_cap = analyzer_queue(&[OFCOM_ANNEX_1], 3800, 2160);
+        assert_eq!(ofcom_exact_cap, 16);
+        assert!(ofcom_exact_cap * 3800 * 2160 * 4 <= super::MAX_IN_FLIGHT_LUM_BYTES);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercises 4K mixed exact and quantized queue submissions and ordered draining under the 512 MiB cap"
+    )]
+    fn mixed_exact_and_quantized_queue_enforces_luminance_byte_cap() {
+        use super::BoundStageSnapshot;
+        use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels};
+        use crate::pattern::BoundPlane;
+        use crate::photometry::{Photometer, PhotometricModel};
+        use core::num::NonZeroUsize;
+
+        let (width, height) = (3840_usize, 2160_usize);
+        let pixels = width * height;
+        let exact_bytes = pixels * 2 * core::mem::size_of::<u32>();
+        let quant_bytes = pixels * 2 * core::mem::size_of::<i16>();
+        let bands = Arc::new(Bands::with_threads(64, NonZeroUsize::new(4).unwrap()).unwrap());
+        let mut pool = AsyncPatternBounds::new(8, 64, bands, Vec::new());
+
+        // Share two small backing allocations sized to 4K plane lengths to verify exact 4K byte
+        // accounting across mixed exact (`u32`) and quantized (`i16`) submissions.
+        let exact_plane = Arc::new(vec![0_u32; pixels]);
+        let quant_plane = Arc::new(vec![0_i16; pixels]);
+        let tiny_format = FrameFormat {
+            width: 1,
+            height: 1,
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let tiny_frame = Arc::new(
+            Frame::new(
+                tiny_format,
+                Timestamp {
+                    pts: 0,
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                Pixels::PackedRgb(vec![0_u16; 3]),
+            )
+            .unwrap(),
+        );
+        let photometer = Arc::new(Photometer::new(
+            PhotometricModel::OfcomTable,
+            tiny_format.bit_depth,
+            tiny_format.colour.range,
+            tiny_format.colour.primaries,
+        ));
+        let empty_blocks = Arc::new(Vec::new());
+        let make_job = |number: u32, exact: bool| {
+            let snap = |photometry, peer_index| BoundStageSnapshot {
+                photometry,
+                luminance: if exact {
+                    BoundPlane::Exact(Arc::clone(&exact_plane))
+                } else {
+                    BoundPlane::Quantized {
+                        q: Arc::clone(&quant_plane),
+                        frame: Arc::clone(&tiny_frame),
+                        photometer: Arc::clone(&photometer),
+                        width,
+                        height,
+                    }
+                },
+                block_ranges: Arc::clone(&empty_blocks),
+                range: (0, 0),
+                repeated: false,
+                peer_index,
+            };
+            PreScanJob {
+                number,
+                timestamp: Timestamp {
+                    pts: i64::from(number),
+                    time_base: TimeBase::new(1, 25).unwrap(),
+                },
+                offered_end: None,
+                // Duplicate photometry 0 must not be double-charged.
+                snapshots: vec![snap(0, None), snap(1, None), snap(0, Some(0))],
+                plans: Vec::new(),
+                limits: Arc::from([]),
+                pixels: pixels as u64,
+                restart: None,
+                needs_empty_proof: false,
+                allow_sampled: false,
+                prefer_direct_compact: false,
+            }
+        };
+
+        // 8 exact 4K All-6 frames consume 506.25 MiB, leaving room for 0 exact AND 0 quantized.
+        for n in 1..=8_u32 {
+            assert!(!pool.is_full_for(exact_bytes));
+            pool.submit(make_job(n, true));
+        }
+        assert_eq!(pool.in_flight_bytes, 8 * exact_bytes);
+        assert!(pool.is_full_for(exact_bytes));
+        assert_eq!(pool.remaining_capacity_for(quant_bytes), 0);
+
+        // Drain 4 exact frames -> 253.125 MiB remains -> room for 8 quantized frames (506.25 MiB).
+        for _ in 0..4 {
+            assert!(pool.try_take_ready().is_some());
+        }
+        assert_eq!(pool.in_flight_bytes, 4 * exact_bytes);
+        assert_eq!(pool.remaining_capacity_for(exact_bytes), 4);
+        assert_eq!(pool.remaining_capacity_for(quant_bytes), 8);
+
+        let quant_batch: Vec<_> = (9..=16_u32).map(|n| make_job(n, false)).collect();
+        pool.submit_batch(quant_batch);
+        assert_eq!(pool.in_flight_bytes, 4 * exact_bytes + 8 * quant_bytes);
+        assert!(pool.in_flight_bytes <= super::MAX_IN_FLIGHT_LUM_BYTES);
+        assert!(pool.is_full_for(quant_bytes));
+        assert!(pool.is_full_for(exact_bytes));
+
+        while pool.take_next_blocking().is_some() {}
+        assert_eq!(pool.in_flight, 0);
+        assert_eq!(pool.in_flight_bytes, 0);
+        assert!(pool.in_flight_frame_bytes.is_empty());
     }
 }
