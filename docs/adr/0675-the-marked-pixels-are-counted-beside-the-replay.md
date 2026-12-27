@@ -40,8 +40,11 @@ are mostly known by then, and the start of the replay leaves threads idle.
   of a failure. Only when they are the same, in the same order, their pixels are used. Two things can still
   change them: the last frames, which wait for later ones, and the areas of saturated red that the first pass
   left for the replay to work out exactly. Then the pixels are counted as before.
-* The pixels are also counted as before when the early count lacks those of any failure. It can meet an error
-  that a count at the end does not, such as too few free file handles beside the readers of the replay.
+* For some failures the second count does not come out the same as the analysis, and the report marks no pixels
+  for them ([ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)). That is a
+  result, and another count would give the same, so the early count is used.
+* The pixels are also counted as before when an error ended the early count. It can meet an error that a count at
+  the end does not, such as too few free file handles beside the readers of the replay.
 * It starts only when the video is read the same way both times: not with a second reading for other colours,
   picture sizes or displays, nor for interlaced frames.
 * It starts only beside the replay of the full parallel pass. The memory estimate of the small one
@@ -58,7 +61,8 @@ are mostly known by then, and the start of the replay leaves threads idle.
 * Bad, because the replay is slower while the count takes a part of the threads.
 * Bad, because the count holds about 0.5 GiB beside the replay in 1080p. In the measured film it is over before the
   replay holds the most, and the first pass holds more than both.
-* Bad, because a video with a failure whose second count disagrees with the first is counted twice.
+* Bad, because the whole count runs twice when one failure changes after the first pass. That is accepted, because
+  no failure to mark changed in the three passages of a feature film with a replay that were looked at.
 * Bad, because the order of the failures is worked out in two places, `Analyzer::flash_failures_so_far` and the
   end of the analysis. When they differ, the count runs twice and the report stays right.
 
@@ -67,8 +71,9 @@ are mostly known by then, and the start of the replay leaves threads idle.
 * `pixels_counted_beside_the_replay_give_the_same_report` in `crates/seizurecheck-cli/tests/library.rs` compares
   the reports of a count beside the replay, of one after the small parallel pass and of one on a single thread,
   and sees when the frames are counted.
-* `a_count_ahead_is_used_only_for_the_failures_it_is_of` and `a_count_ahead_that_failed_gives_nothing` in
-  `crates/seizurecheck-cli/src/marks.rs`.
+* In `crates/seizurecheck-cli/src/marks.rs`: `a_count_ahead_is_used_only_for_the_failures_it_is_of`,
+  `a_count_ahead_that_failed_gives_nothing`, `a_count_ahead_that_differs_is_not_repeated` and
+  `a_count_that_an_error_ends_is_not_one_that_differs`.
 * `crates/seizurecheck-core/tests/agreement` compares the failures known before the replay with the result on
   random clips, and `crates/seizurecheck-core/tests/flash/marking.rs` on clips for each case that orders them.
 
