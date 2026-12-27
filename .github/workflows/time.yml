@@ -13,18 +13,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        clip: [tears-of-steel-bridge-daylight.mov, tears-of-steel-dark-interior.mov, tears-of-steel-street-pan.mov, sintel-cave-dark.mkv, big-buck-bunny-fast-cuts-1080p30.mp4, big-buck-bunny-meadow-1080p60.mp4]
-    name: ${{ matrix.clip }}
+        include:
+          - { name: bridge, src: tears-of-steel-bridge-daylight.mov, pre: '', post: '', rules: 'all' }
+          - { name: interior-3x, src: tears-of-steel-dark-interior.mov, pre: '-stream_loop 2', post: '-c copy', rules: 'all' }
+          - { name: pan-3x, src: tears-of-steel-street-pan.mov, pre: '-stream_loop 2', post: '-c copy', rules: 'all' }
+          - { name: cuts-3x, src: big-buck-bunny-fast-cuts-1080p30.mp4, pre: '-stream_loop 2', post: '-c copy', rules: 'all' }
+          - { name: cave, src: sintel-cave-dark.mkv, pre: '', post: '', rules: 'all' }
+          - { name: warm, src: tears-of-steel-street-pan.mov, pre: '', post: '-vf colortemperature=temperature=2500,noise=alls=10:allf=t,format=yuv420p -c:v libx264 -preset veryfast -qp 16 -an', rules: 'all' }
+          - { name: warm-two, src: tears-of-steel-street-pan.mov, pre: '', post: '-vf colortemperature=temperature=2500,noise=alls=10:allf=t,format=yuv420p -c:v libx264 -preset veryfast -qp 16 -an', rules: 'wcag-2-3-1,ofcom' }
+          - { name: sparse, src: tears-of-steel-street-pan.mov, pre: '', post: '-vf loop=loop=120:size=1:start=5,trim=start_frame=5:end_frame=120,setpts=PTS-STARTPTS,geq=lum=''if(lt(random(1),0.03),min(235,lum(X,Y)+50),lum(X,Y))'':cb=''cb(X,Y)'':cr=''cr(X,Y)'',format=yuv420p -c:v libx264 -preset veryfast -qp 10 -an', rules: 'all' }
+          - { name: sparse-two, src: tears-of-steel-street-pan.mov, pre: '', post: '-vf loop=loop=120:size=1:start=5,trim=start_frame=5:end_frame=120,setpts=PTS-STARTPTS,geq=lum=''if(lt(random(1),0.03),min(235,lum(X,Y)+50),lum(X,Y))'':cb=''cb(X,Y)'':cr=''cr(X,Y)'',format=yuv420p -c:v libx264 -preset veryfast -qp 10 -an', rules: 'wcag-2-3-1,ofcom' }
+    name: ${{ matrix.name }}
     env:
       GH_TOKEN: ${{ github.token }}
-      CLIP: ${{ matrix.clip }}
+      SRC: ${{ matrix.src }}
+      PRE: ${{ matrix.pre }}
+      POST: ${{ matrix.post }}
+      RULES: ${{ matrix.rules }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: |
           R="$GITHUB_REPOSITORY"
-          gh run download 52049371074 -R $R -n base -D a; gh run download 52049371074 -R $R -n new -D b; gh run download 52049282870 -R $R -n new -D c
-          mkdir p; mv a/base p/base; mv b/new p/rc1; mv c/new p/rc3; chmod +x p/*
-          curl -fsSL -o "$CLIP" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/HEAD/clips/$CLIP"
-          python3 .github/time.py "$CLIP"
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
+          get() { gh run download $1 -R $R -n $2 -D d/$3; mv d/$3/$2 p/$3; }
+          mkdir -p p d; get 52049371074 base base; get 52049371074 new rc1; get 52057167250 new rc1b; get 52058200860 near near; chmod +x p/*
+          curl -fsSL -o "src-$SRC" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/HEAD/clips/$SRC"
+          if [ -n "$POST" ]; then ffmpeg -v error $PRE -i "src-$SRC" $POST clip.mkv; else mv "src-$SRC" clip.mkv; fi
+          ffprobe -v error -count_packets -show_entries stream=codec_type,nb_read_packets,width,height -of csv clip.mkv
+          python3 .github/time.py clip.mkv

@@ -1,8 +1,9 @@
 """Reports of three programs byte for byte, then their processor seconds in turn, forwards and back."""
 import hashlib, os, statistics as st, subprocess, sys
-CLIP, P, bad = sys.argv[1], ["base", "rc1", "rc3"], False
+CLIP, P, bad = sys.argv[1], ["base", "rc1", "rc1b", "near"], False
+RULES = [] if os.environ["RULES"] == "all" else ["--rule-set", os.environ["RULES"]]
 def run(p, threads):
-    q = subprocess.Popen([f"p/{p}", "--threads", str(threads), "--memory", "8GB", "--html", "r.html", "--json", "r.json", CLIP], stdout=open("out", "wb"), stderr=subprocess.DEVNULL)
+    q = subprocess.Popen([f"p/{p}", "--threads", str(threads), "--memory", "8GB", "--html", "r.html", "--json", "r.json", *RULES, CLIP], stdout=open("out", "wb"), stderr=subprocess.DEVNULL)
     _, status, ru = os.wait4(q.pid, 0)
     code = os.waitstatus_to_exitcode(status)
     assert code in (0, 1), (p, threads, code)
@@ -16,7 +17,7 @@ for threads in (1, 4, 24):
         bad |= not same
         print("same" if same else "DIFFERENT", p, CLIP, "threads", threads, "exit", want[0], flush=True)
 got = {p: [] for p in P}
-for _ in range(6):
+for _ in range(5):
     for p in P + P[::-1]:
         got[p].append(run(p, 24)[0])
 for p in P:
