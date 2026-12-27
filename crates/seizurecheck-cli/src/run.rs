@@ -1732,7 +1732,7 @@ fn held_in_decoding(
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
 /// 2 below 18 threads and 3 from there on. Each worker has at least 4 threads. A third one saves
 /// time in the replay, and a fourth costs more memory than its time is worth. After the small
-/// parallel pass there are always 2, so that the replay stays within the memory that pass runs in.
+/// parallel pass there are always 2, to keep the replay near the memory that pass runs in.
 /// Why:
 /// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
 fn replay_worker_count(threads: usize, small_pass: bool) -> Option<usize> {
@@ -1749,7 +1749,8 @@ fn replay_workers(analyzer: &ParallelAnalyzer, threads: usize) -> Option<usize> 
 /// The most pictures that decoders with several threads hold at once in a check on `threads`
 /// threads whose main pass decodes on `decode_threads`, one picture for each decoder thread: in
 /// the main pass, in the readers of the parallel replay, or in the readers of the missing stills.
-/// These come one after the other.
+/// These come one after the other. The replay is counted as after the full pass: after the small
+/// one it can have one reader fewer.
 fn pictures_in_decoding(threads: usize, decode_threads: usize) -> usize {
     if decode_threads <= 1 {
         return 0;
@@ -4351,7 +4352,8 @@ mod tests {
         let small = expect.qcap == super::SMALL_PASS_FRAMES;
         assert_eq!(analyzer.batch_frames(), small.then_some(4), "{label}");
         assert_eq!(analyzer.pattern_queue() == 8, small, "{label}");
-        // On 24 threads the replay has three workers, and two after the small pass.
+        // On 24 threads the replay has three workers, and two after the small pass. A plain pass
+        // gets the number of the full one, but has no stretches to replay.
         if threads == 24 {
             let workers = if small { 2 } else { 3 };
             assert_eq!(

@@ -118,7 +118,8 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
      per frame.
 2. **Pass-1 pattern workers, queues and HD replay window (`seizurecheck-core`, `seizurecheck-cli`):**
    - `AsyncPatternBounds` keeps `(threads / 3).clamp(4, 8)` steady workers (`8` on 24 threads; 6
-     workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage),
+     workers saved only `38` MiB while costing `+28.4 s` user time on stripe-heavy footage, measured
+     under the tighter limits given up below),
      restores `max_burst` to `threads.saturating_sub(max_concurrent + 2).min((threads / 3).max(2))`
      (`1` on 4 threads / 2 workers), `flush_max_burst` to
      `threads.saturating_sub(max_concurrent + 1).min(4).max(max_burst)`, and caller-thread draining
@@ -200,8 +201,8 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
 * Bad, because with 3 workers the replay sets the peak on that passage, about 0.6 GiB above that of
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
   `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
-* Good, because the replay stays within the memory of the small parallel pass. With
-  `--memory 4.1GB` the 580-second passage peaked at 4.83 GB with 3 workers and at 3.61 GB with 2,
+* Good, because on the one passage measured the replay stays within the memory of the small parallel
+  pass. With `--memory 4.1GB` the 580-second passage peaked at 4.83 GB with 3 workers and at 3.61 GB with 2,
   all six rule sets, 24 threads, both reports, the same JSON report. The first is a musl program with
   mimalloc and other speed changes, the second a glibc program, and each ran once.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
@@ -253,7 +254,7 @@ worker counts to save memory.
   `flush_max_burst = 0` still cost `+18.9%` first-pass elapsed time (solved instead by the
   `48..=80`-frame / `512` MiB queue and restored burst workers paired with early `lum_q` return
   and `MAX_LUM_Q_SPARES = 20`), and lowering steady pattern workers from `8` to `6` saved only
-  `38` MiB while costing `+28.4 s` user time on stripe-heavy footage.
+  `38` MiB under those limits while costing `+28.4 s` user time on stripe-heavy footage.
 
 ### Run post-Pass-1 pattern replay sequentially on a single worker
 

@@ -430,8 +430,8 @@ show the loss.
 
 ##### Workers and batches of the replay
 
-The replay after the first pass runs on 3 workers from 18 threads on, and each measures batches of 4
-frames. Seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
+After the full parallel pass the replay runs on 3 workers from 18 threads on, after the small one always
+on 2, and each measures batches of 4 frames. Seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
 16 reserved processors, both reports, `--memory 20GB`, two rounds in opposite order. Measured
 2026-12-27 with a trial build (musl, mimalloc 3.7.2) that also holds other speed changes planned for
 1.0.0. Only the two numbers differ between the programs. All 14 checks ended with exit code `1` and
