@@ -19,8 +19,8 @@ W=$1; case $W in
  core-rest) $T --lib -- --skip analysis:: --skip pattern::; res core-rest $?;;
  flash) $T --test flash; res flash $?;;
  scans) $T --lib -- analysis:: pattern::detector pattern::scan > /tmp/s.txt 2>&1; r=$?; grep -E 'FAILED|panicked|^test result|random_patterns|every_line_at_once|error' /tmp/s.txt | head -40; res scans $r;;
- fault-scans) $T --lib -- whichever random_patterns lines_that_a_scan stripes_that_stay > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head; [ $r != 0 ]; res "fault found" $?;;
- fault-job) $T --lib -- a_job_reads_as > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head; [ $r != 0 ]; res "fault found" $?;;
+ fault-scans) $T --lib -- whichever random_patterns lines_that_a_scan stripes_that_stay > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head -20; [ $r != 0 ]; res "fault found" $?;;
+ fault-job) $T --lib -- a_job_reads_as > /tmp/s.txt 2>&1; r=$?; grep -E '^test |^test result|^error' /tmp/s.txt | head -20; [ $r != 0 ]; res "fault found" $?;;
  narrow) $T --lib -- whichever random_patterns lines_that_a_scan stripes_that_stay a_job_reads every_line_at_once now_and_then; res narrow $?;;
  real-steps) cargo xtask fetch-ffmpeg && cargo xtask real-footage --shared-pattern-scan; res real-steps $?;;
  scan-counts) $T --lib -- the_shared_pattern_scan; res scan-counts $?;;
