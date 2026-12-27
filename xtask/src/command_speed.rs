@@ -7,7 +7,8 @@
 //!
 //! - the time,
 //! - the processor time of all threads together, which shows added work in any thread,
-//! - the processor time of the busiest thread, which shows work that the other threads wait for.
+//! - the processor time of the busiest thread, or of the three busiest under all six rule sets,
+//!   which shows work that the other threads wait for.
 //!   It grows even where the work of all threads together does not.
 //!
 //! The kernel counts processor time in `/proc`, so the comparison runs on Linux alone.
@@ -26,8 +27,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use crate::benchmark::{
-    self, CONFIRM_BLOCKS, Comparison, INITIAL_BLOCKS, format_percent, is_too_slow, limit_percent,
-    median_block,
+    self, Comparison, INITIAL_BLOCKS, format_percent, is_too_slow, limit_percent, median_block,
 };
 use crate::{dist, ffmpeg};
 
@@ -48,6 +48,11 @@ const THREADS: &str = "24";
 /// clip fills a small part of it.
 const MEMORY_GB: u32 = 20;
 
+/// The blocks that confirm a cost over its limit. `benchmark.rs` runs two. Here the busiest thread
+/// is the highest of about forty that share their work by chance, so the median of five blocks can
+/// lie over the limit where the head costs no more. Of nine it doesn't.
+const CONFIRM_BLOCKS: usize = 6;
+
 /// How often the threads of a run are read. The busiest thread can use this much more before the
 /// run ends.
 const SAMPLED_EVERY: Duration = Duration::from_millis(5);
@@ -56,12 +61,19 @@ const SAMPLED_EVERY: Duration = Duration::from_millis(5);
 /// the same on every architecture Rust's standard library runs on.
 const TICKS_PER_SECOND: u64 = 100;
 
+/// The name of a thread as Linux keeps it, at most 15 bytes and zeros after them. A thread that the
+/// program doesn't name has the name of the one that started it, mostly the program's own.
+type ThreadName = [u8; 16];
+
 /// What a run cost, in microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Cost {
     time: u64,
     processor: u64,
     busiest_thread: u64,
+    three_busiest_threads: u64,
+    /// The name of the busiest thread.
+    busiest: ThreadName,
 }
 
 impl Cost {
@@ -70,36 +82,51 @@ impl Cost {
             time: self.time + other.time,
             processor: self.processor + other.processor,
             busiest_thread: self.busiest_thread + other.busiest_thread,
+            three_busiest_threads: self.three_busiest_threads + other.three_busiest_threads,
+            busiest: if other.busiest_thread > self.busiest_thread {
+                other.busiest
+            } else {
+                self.busiest
+            },
         }
     }
 }
 
-/// A cost that has a limit.
+/// A cost that is compared. One without a limit is only shown.
 struct Quantity {
     name: &'static str,
     of: fn(Cost) -> u64,
-    limit: (u64, u64),
+    limit: Option<(u64, u64)>,
 }
 
-/// The limits for the head, against the base. Other work on the machine changes the time most, so
-/// its limit is the widest.
-const QUANTITIES: [Quantity; 3] = [
-    Quantity {
-        name: "time",
-        of: |cost| cost.time,
-        limit: (115, 100),
-    },
-    Quantity {
-        name: "processor time",
-        of: |cost| cost.processor,
-        limit: (105, 100),
-    },
-    Quantity {
-        name: "processor time of the busiest thread",
-        of: |cost| cost.busiest_thread,
-        limit: (110, 100),
-    },
-];
+const TIME: Quantity = Quantity {
+    name: "time",
+    of: |cost| cost.time,
+    limit: Some((115, 100)),
+};
+
+const PROCESSOR: Quantity = Quantity {
+    name: "processor time",
+    of: |cost| cost.processor,
+    limit: Some((105, 100)),
+};
+
+const BUSIEST_THREAD: Quantity = Quantity {
+    name: "processor time of the busiest thread",
+    of: |cost| cost.busiest_thread,
+    limit: Some((110, 100)),
+};
+
+const BUSIEST_THREAD_SHOWN: Quantity = Quantity {
+    limit: None,
+    ..BUSIEST_THREAD
+};
+
+const THREE_BUSIEST_THREADS: Quantity = Quantity {
+    name: "processor time of the three busiest threads",
+    of: |cost| cost.three_busiest_threads,
+    limit: Some((110, 100)),
+};
 
 /// The rule sets that are measured: all six, and Ofcom alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -115,6 +142,19 @@ impl RuleSets {
         match self {
             Self::AllSix => "all six",
             Self::Ofcom => "Ofcom",
+        }
+    }
+
+    /// The costs of the head that are compared with the base's. Other work on the machine changes
+    /// the time most, so its limit is the widest.
+    ///
+    /// Under all six rule sets no thread stands out, and by the kind of processor the busiest one of
+    /// an unchanged program takes from 1% to 12% longer than the baseline's. The three busiest
+    /// together differ less, so they have the limit there and the busiest one is only shown.
+    fn quantities(self) -> &'static [Quantity] {
+        match self {
+            Self::AllSix => &[TIME, PROCESSOR, THREE_BUSIEST_THREADS, BUSIEST_THREAD_SHOWN],
+            Self::Ofcom => &[TIME, PROCESSOR, BUSIEST_THREAD],
         }
     }
 }
@@ -220,7 +260,8 @@ pub fn compare(base: &Path, head: &Path, clip: &Path) -> Result<Comparison, Stri
 }
 
 /// Runs balanced ABBA blocks of `run` for each choice of rule sets, as `benchmark.rs` does for its
-/// examples: a cost over its limit after the first blocks is confirmed with more before it counts.
+/// examples: a cost over its limit after the first blocks is confirmed with [`CONFIRM_BLOCKS`] more
+/// before it counts.
 fn compare_runs(
     mut run: impl FnMut(Side, RuleSets) -> Result<Cost, String>,
 ) -> Result<Comparison, String> {
@@ -242,7 +283,11 @@ fn compare_runs(
         }
     }
     for (&rule_sets, history) in &mut histories {
-        if QUANTITIES.iter().any(|quantity| breaks(quantity, history)) {
+        if rule_sets
+            .quantities()
+            .iter()
+            .any(|quantity| breaks(quantity, history))
+        {
             eprintln!(
                 "confirming {} with {CONFIRM_BLOCKS} extra ABBA blocks",
                 rule_sets.name()
@@ -266,7 +311,9 @@ fn median(quantity: &Quantity, history: &[(Cost, Cost)]) -> (u64, u64) {
 
 fn breaks(quantity: &Quantity, history: &[(Cost, Cost)]) -> bool {
     let (base, head) = median(quantity, history);
-    is_too_slow(base, head, quantity.limit)
+    quantity
+        .limit
+        .is_some_and(|limit| is_too_slow(base, head, limit))
 }
 
 fn judged(histories: &BTreeMap<RuleSets, Vec<(Cost, Cost)>>) -> Comparison {
@@ -277,25 +324,33 @@ fn judged(histories: &BTreeMap<RuleSets, Vec<(Cost, Cost)>>) -> Comparison {
     );
     let mut too_slow = Vec::new();
     for (rule_sets, history) in histories {
-        for quantity in &QUANTITIES {
+        for quantity in rule_sets.quantities() {
             let (base, head) = median(quantity, history);
-            let slower = is_too_slow(base, head, quantity.limit);
-            let ratio = format_percent(head, base, quantity.limit, slower);
+            let slower = breaks(quantity, history);
+            let ratio = percent(quantity, base, head, slower);
             let [lowest, highest] = spread(quantity, history);
-            let limit = limit_percent(quantity.limit);
+            let limit = quantity.limit.map(limit_percent);
             writeln!(
                 table,
-                "| {}, {THREADS} threads | {} | {} | {} | {} | {ratio}{} | {lowest} to {highest} \
-                 | <= {limit} |",
+                "| {}, {THREADS} threads | {}{} | {} | {} | {} | {ratio}{} | {lowest} to {highest} \
+                 | {} |",
                 rule_sets.name(),
                 quantity.name,
+                if quantity.limit.is_none() {
+                    format!(" (`{}`), for information", busiest_name(history))
+                } else {
+                    String::new()
+                },
                 history.len(),
                 seconds(base / 2),
                 seconds(head / 2),
                 if slower { ", too slow" } else { "" },
+                limit
+                    .as_ref()
+                    .map_or_else(|| "none".to_owned(), |limit| format!("<= {limit}")),
             )
             .expect("writing to a String cannot fail");
-            if slower {
+            if let (true, Some(limit)) = (slower, limit) {
                 too_slow.push(format!(
                     "{} under {} ({ratio}, limit {limit})",
                     quantity.name,
@@ -313,6 +368,25 @@ fn judged(histories: &BTreeMap<RuleSets, Vec<(Cost, Cost)>>) -> Comparison {
     Comparison { table, too_slow }
 }
 
+/// The name of the thread of the head that was the busiest in the most blocks.
+fn busiest_name(history: &[(Cost, Cost)]) -> String {
+    let mut blocks: BTreeMap<ThreadName, usize> = BTreeMap::new();
+    for (_, head) in history {
+        *blocks.entry(head.busiest).or_default() += 1;
+    }
+    let name = blocks
+        .into_iter()
+        .max_by_key(|&(_, count)| count)
+        .map_or(ThreadName::default(), |(name, _)| name);
+    let end = name.iter().position(|&byte| byte == 0);
+    String::from_utf8_lossy(&name[..end.unwrap_or(name.len())]).into_owned()
+}
+
+/// The head as a percentage of the base.
+fn percent(quantity: &Quantity, base: u64, head: u64, slower: bool) -> String {
+    format_percent(head, base, quantity.limit.unwrap_or((1, 1)), slower)
+}
+
 /// The lowest and the highest ratio of the head to the base over the blocks.
 fn spread(quantity: &Quantity, history: &[(Cost, Cost)]) -> [String; 2] {
     let mut ratios: Vec<_> = history
@@ -321,7 +395,7 @@ fn spread(quantity: &Quantity, history: &[(Cost, Cost)]) -> [String; 2] {
             let (base, head) = ((quantity.of)(base), (quantity.of)(head));
             (
                 u128::from(head) * 1000 / u128::from(base.max(1)),
-                format_percent(head, base, quantity.limit, false),
+                percent(quantity, base, head, false),
             )
         })
         .collect();
@@ -357,17 +431,25 @@ fn cost_of(mut command: Command) -> Result<Cost, String> {
         ));
     }
     let processor = ticks_of_ended_children()? - ended_before;
-    let busiest = threads.values().copied().max().unwrap_or(0);
+    let mut busiest: Vec<(u64, ThreadName)> = threads.into_values().collect();
+    busiest.sort_unstable_by(|a, b| b.cmp(a));
     Ok(Cost {
         time: u64::try_from(time.as_micros()).unwrap_or(u64::MAX),
         processor: microseconds(processor),
-        busiest_thread: busiest / 1_000,
+        busiest_thread: busiest.first().map_or(0, |&(ran, _)| ran) / 1_000,
+        three_busiest_threads: busiest.iter().take(3).map(|&(ran, _)| ran).sum::<u64>() / 1_000,
+        busiest: busiest
+            .first()
+            .map_or(ThreadName::default(), |&(_, name)| name),
     })
 }
 
 /// Waits for `child` and keeps the newest processor time of each of its threads in `threads`, in
-/// nanoseconds.
-fn ended(child: &mut Child, threads: &mut BTreeMap<u64, u64>) -> std::io::Result<ExitStatus> {
+/// nanoseconds, with the thread's name.
+fn ended(
+    child: &mut Child,
+    threads: &mut BTreeMap<u64, (u64, ThreadName)>,
+) -> std::io::Result<ExitStatus> {
     let tasks = PathBuf::from(format!("/proc/{}/task", child.id()));
     loop {
         if let Some(status) = child.try_wait()? {
@@ -380,8 +462,13 @@ fn ended(child: &mut Child, threads: &mut BTreeMap<u64, u64>) -> std::io::Result
             let ran = fs::read_to_string(task.path().join("schedstat"))
                 .ok()
                 .and_then(|stat| stat.split_whitespace().next()?.parse().ok());
-            if let (Some(id), Some(ran)) = (id, ran) {
-                threads.insert(id, ran);
+            let read = fs::read(task.path().join("comm"));
+            if let (Some(id), Some(ran), Ok(read)) = (id, ran, read) {
+                let mut name = ThreadName::default();
+                for (to, from) in name.iter_mut().zip(read.trim_ascii_end()) {
+                    *to = *from;
+                }
+                threads.insert(id, (ran, name));
             }
         }
         thread::sleep(SAMPLED_EVERY);
@@ -419,11 +506,14 @@ mod tests {
 
     const SECOND: u64 = 1_000_000;
 
-    fn cost(time: u64, processor: u64, busiest_thread: u64) -> Cost {
+    /// A cost where the second and third busiest threads take as long as `next_threads` together.
+    fn cost(time: u64, processor: u64, busiest_thread: u64, next_threads: u64) -> Cost {
         Cost {
             time,
             processor,
             busiest_thread,
+            three_busiest_threads: busiest_thread + next_threads,
+            busiest: *b"window-replay\0\0\0",
         }
     }
 
@@ -462,8 +552,8 @@ mod tests {
     /// The loss of version 0.7.0: the threads together take little longer, and one of them a third.
     #[test]
     fn more_work_of_the_busiest_thread_alone_is_too_slow() {
-        let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND);
-        let head = cost(11 * SECOND, 105 * SECOND, 10 * SECOND);
+        let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND, 12 * SECOND);
+        let head = cost(11 * SECOND, 105 * SECOND, 11 * SECOND, 12 * SECOND);
         let mut runs = 0;
         let comparison = compare_runs(|side, _| {
             runs += 1;
@@ -475,14 +565,39 @@ mod tests {
         let reason = comparison.too_slow.expect("too slow");
         assert_eq!(
             reason,
-            "the head's command costs more than its limit: processor time of the busiest thread \
-             under all six (125.0%, limit 110%); processor time of the busiest thread under Ofcom \
-             (125.0%, limit 110%)"
+            "the head's command costs more than its limit: processor time of the three busiest \
+             threads under all six (115.0%, limit 110%); processor time of the busiest thread \
+             under Ofcom (137.5%, limit 110%)"
         );
         assert!(
             comparison.table.contains(
-                "| Ofcom, 24 threads | processor time | 5 | 100.00 | 105.00 | 105.0% \
+                "| Ofcom, 24 threads | processor time | 9 | 100.00 | 105.00 | 105.0% \
                  | 105.0% to 105.0% | <= 105% |\n"
+            ),
+            "{}",
+            comparison.table
+        );
+    }
+
+    /// On one kind of processor the busiest thread of an unchanged program takes up to 12% longer
+    /// than the baseline's under all six rule sets.
+    #[test]
+    fn a_busier_thread_that_the_next_two_make_up_for_passes_under_all_six_alone() {
+        let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND, 12 * SECOND);
+        let head = cost(10 * SECOND, 100 * SECOND, 9 * SECOND, 12 * SECOND);
+        let comparison = compare_runs(|side, _| Ok(if side == Side::Base { base } else { head }))
+            .expect("runs without errors");
+        assert_eq!(
+            comparison.too_slow.as_deref(),
+            Some(
+                "the head's command costs more than its limit: processor time of the busiest \
+                 thread under Ofcom (112.5%, limit 110%)"
+            )
+        );
+        assert!(
+            comparison.table.contains(
+                "| all six, 24 threads | processor time of the busiest thread (`window-replay`), \
+                 for information | 3 | 8.00 | 9.00 | 112.5% | 112.5% to 112.5% | none |\n"
             ),
             "{}",
             comparison.table
@@ -491,7 +606,7 @@ mod tests {
 
     #[test]
     fn a_single_slow_block_is_confirmed_and_passes() {
-        let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND);
+        let base = cost(10 * SECOND, 100 * SECOND, 8 * SECOND, 12 * SECOND);
         let mut runs = 0;
         let comparison = compare_runs(|_, _| {
             runs += 1;
@@ -504,10 +619,12 @@ mod tests {
         let mut heads = 0;
         let comparison = compare_runs(|side, _| {
             heads += usize::from(side == Side::Head);
-            // Two of the first three blocks of a choice of rule sets are disturbed.
-            let disturbed = side == Side::Head && heads > 1 && heads <= 9;
+            // Of each choice of rule sets, two of the first three blocks and the first two that
+            // confirm them are disturbed. That is most of five blocks, but not of nine.
+            let block = heads.checked_sub(2).map(|run| run / 2);
+            let disturbed = side == Side::Head && matches!(block, Some(0..=3 | 6 | 7 | 12 | 13));
             Ok(if disturbed {
-                cost(20 * SECOND, 130 * SECOND, 12 * SECOND)
+                cost(20 * SECOND, 130 * SECOND, 12 * SECOND, 12 * SECOND)
             } else {
                 base
             })
@@ -541,6 +658,11 @@ mod tests {
         assert!(busy.time > 0, "{busy:?}");
         assert!(busy.processor > 0, "{busy:?}");
         assert!(busy.busiest_thread > 0, "{busy:?}");
+        assert!(
+            busy.three_busiest_threads >= busy.busiest_thread,
+            "{busy:?}"
+        );
+        assert!(busy.busiest.starts_with(b"sh\0"), "{busy:?}");
         let error = shell("exit 1").expect_err("a failure costs the report more work");
         assert!(error.contains("/bin/sh"), "{error}");
     }

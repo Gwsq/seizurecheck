@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-25
+date: 2026-12-27
 decision-makers: [implementing coding agent]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
@@ -35,7 +35,7 @@ How does a change that costs a film time fail a check before it is merged?
 
 ## Considered Options
 
-* The time and processor time of the whole command on a public film, with the busiest thread apart
+* The time and processor time of the whole command on a public film, with the busiest threads apart
 * More drawn pictures in `film_speed`
 * Counted instructions under Valgrind
 * A full film on a machine of our own
@@ -43,14 +43,14 @@ How does a change that costs a film time fail a check before it is merged?
 ## Decision Outcome
 
 Chosen option: "The time and processor time of the whole command on a public film, with the busiest
-thread apart", because it is the only one that shows this loss on a hosted runner.
+threads apart", because it is the only one that shows this loss on a hosted runner.
 
 `cargo xtask benchmark --suite command` builds the release archive's musl program in the checkout
 of each side, with that side's own `cargo xtask dist`. It checks
 `tears-of-steel-robots-bridge-1080p.mov` from the [footage list](../reference-set/real-footage.md),
 eight seconds of a 1080p film at 24 pictures a second, with both reports, under all six rule sets and
-under Ofcom alone. The order of the runs, the
-blocks and the confirmation are those of ADR 0405.
+under Ofcom alone. The order of the runs and
+the three blocks are those of ADR 0405.
 
 In the clip fine detail moves for eight seconds. Under Ofcom, 167 of its 192 pictures get the warning
 for a large flash within the area limit, and those are the pictures that end a group. A calm scene of
@@ -64,25 +64,46 @@ the first three failures of each rule set the HTML report counts frames once mor
 for a film, but in nine seconds with rifle fire it was a third of the processor time. The comparison
 ends with an error when a program finds a failure in the clip.
 
-Three costs have a limit, each against the baseline:
+Each cost has a limit against the baseline:
 
 | Cost | Limit | What it shows |
 | --- | ---: | --- |
 | Time | at most 115% | Everything, but also other work on the runner |
 | Processor time of all threads | at most 105% | Added work in any thread |
-| Processor time of the busiest thread | at most 110% | Work that the other threads wait for |
+| Under Ofcom, processor time of the busiest thread | at most 110% | Work that the other threads wait for |
+| Under all six rule sets, processor time of the three busiest threads together | at most 110% | The same |
 
-The limits come from two hosted comparisons of a program with itself, on a fast and on a slow runner,
-and from the comparison of 0.7.0 with the baseline. Each cell gives the lowest and the highest block:
+A cost over its limit after three blocks is confirmed with six more, where ADR 0405 takes two. The
+table also shows the busiest thread under all six rule sets with its name, without a limit.
 
-| Cost | A program with itself | 0.7.0, all six rule sets | 0.7.0, Ofcom alone |
-| --- | ---: | ---: | ---: |
-| Time | 94.9% to 103.0% | 143.1% to 152.1% | 112.5% to 114.9% |
-| Processor time of all threads | 99.0% to 100.8% | 137.3% to 143.6% | 108.7% to 112.4% |
-| Processor time of the busiest thread | 96.6% to 102.5% | 193.5% to 201.3% | 176.0% to 195.7% |
+#### Why the three busiest threads under all six rule sets
 
-So each limit lies well above what chance gives. 0.7.0 breaks all three under all six rule sets, and
-both limits of processor time under Ofcom alone.
+At first the busiest thread had the limit under all six rule sets too. On 2026-12-27 ten runs in a row
+of the unchanged code of 1.0.0 passed, and then
+[a run on an AMD EPYC 9V45 failed](https://github.com/martinfrancois/seizurecheck/actions/runs/52151193686)
+with 112.5%. Hosted runners come with several kinds of processor. Eight runs of 15 blocks
+([five on any runner](https://github.com/martinfrancois/seizurecheck/actions/runs/52153549022),
+[three on the 9V45](https://github.com/martinfrancois/seizurecheck/actions/runs/52157593817)) showed why:
+
+| Under all six rule sets, median of the blocks | 9V45, three runs | Four other kinds, five runs |
+| --- | ---: | ---: |
+| Busiest thread | 109% to 112% | 101% to 105% |
+| Three busiest threads together | 106% to 108% | 102% to 106% |
+
+No thread stands out there: about forty share the work, and the busiest is the one that got the most of
+it. More blocks can't help on the 9V45, because its level lies at the limit. With the fault of 0.7.0
+the three busiest threads together took 140% to 144%, so they show it just as clearly.
+
+The number three was chosen from these runs, after the first form had failed. The limits stayed. So
+the proof has to come from other runs, and the rule for them was set before they started: at least
+twelve runs of the unchanged code pass, three of them on the 9V45, and at least four with the fault of
+0.7.0 fail, one of them on the 9V45.
+
+@@PROOF@@
+
+**What the check no longer catches:** under all six rule sets, a single thread that takes 10% to 25%
+longer, depending on the processor, while the time and the processor time stay within their limits.
+The row without a limit still shows it to whoever reads the table.
 
 The kernel counts processor time per thread in `/proc`. The comparison reads it every 5 ms, so it
 runs on Linux alone. Each run gets `--threads 24` and 20 GB on every machine, because the command
@@ -95,12 +116,17 @@ A hosted runner has four processors. It can't show that 24 threads keep fewer pr
 before. [Releasing](../releasing.md#cut-a-release) therefore has a step that checks a whole film on a
 machine with 24 threads.
 
+The limits count from the baseline and not from the change before. Under Ofcom the unchanged code
+takes 83% to 89% of the baseline's processor time. A loss spread evenly over all threads therefore
+shows only from about 18% to 26% on.
+
 ### Consequences
 
 * Good, because a loss in the decoder, the queues, the reports or the allocator now fails a check too.
 * Good, because the busiest thread shows a loss that the work of all threads together hides.
-* Bad, because two release programs are built for each comparison, so a run takes much longer than
-  the check of ADR 0405.
+* Bad, because the job takes 14 to 22 minutes, of which the clip's runs are about two. The rest builds
+  the container and both release programs. It runs beside `benchmark.yml`, which takes 17 to 26.
+* Bad, because a gain made earlier can hide a new loss that all threads share.
 * Bad, because only Linux is measured.
 * Bad, because one clip stands for all films. A loss that only other footage has, such as footage in
   ProRes or at 30 pictures a second, still needs a measurement by hand.
@@ -108,12 +134,18 @@ machine with 24 threads.
 ### Confirmation
 
 `the_whole_command_is_measured_for_every_change_that_can_cost_a_film_time` in `xtask/src/main.rs`, the
-tests in `xtask/src/command_speed.rs`, and two hosted runs: one that fails on the code of 0.7.0 and
-one that passes with the repair of [issue 1015](https://github.com/martinfrancois/seizurecheck/issues/1015).
+tests in `xtask/src/command_speed.rs`, and hosted runs of 2026-12-27:
+
+* [0.7.0 fails](https://github.com/martinfrancois/seizurecheck/actions/runs/52141698203);
+* the unchanged code
+  [passes](https://github.com/martinfrancois/seizurecheck/actions/runs/52145398229);
+* the same code with the fault of 0.7.0
+  [fails](https://github.com/martinfrancois/seizurecheck/actions/runs/52145473643), while
+  [the check of ADR 0405 passes it](https://github.com/martinfrancois/seizurecheck/actions/runs/52145479528).
 
 ## Pros and Cons of the Options
 
-### The time and processor time of the whole command on a public film, with the busiest thread apart
+### The time and processor time of the whole command on a public film, with the busiest threads apart
 
 Both release programs check the same public clip in turn, and the three costs of each run are compared.
 
