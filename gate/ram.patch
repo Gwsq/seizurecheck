@@ -1,0 +1,2312 @@
+diff --git a/crates/seizurecheck-cli/src/memory.rs b/crates/seizurecheck-cli/src/memory.rs
+index 1bc51a36a..5a4c8830e 100644
+--- a/crates/seizurecheck-cli/src/memory.rs
++++ b/crates/seizurecheck-cli/src/memory.rs
+@@ -38,7 +38,7 @@ pub fn configure_allocator() {
+         CONFIGURED.call_once(|| {
+             const M_TRIM_THRESHOLD: std::ffi::c_int = -1;
+             const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+-            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 1024 * 1024;
++            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 256 * 1024;
+             const TRIM_THRESHOLD_BYTES: std::ffi::c_int = 128 * 1024;
+             #[expect(
+                 unsafe_code,
+diff --git a/crates/seizurecheck-cli/src/run.rs b/crates/seizurecheck-cli/src/run.rs
+index 13b57a5f9..82954880c 100644
+--- a/crates/seizurecheck-cli/src/run.rs
++++ b/crates/seizurecheck-cli/src/run.rs
+@@ -334,9 +334,9 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
+ /// The bytes per pixel the small parallel pass may hold above one pass.
+ const SMALL_PASS_PER_PIXEL: u64 = 145;
+ 
+-/// Lookahead frame buffer for parallel replay stretch readers when 3+ readers run concurrently
+-/// (stays a full batch ahead of the 8..16-frame multi-worker batch cap while trimming replay RSS).
+-const REPLAY_FRAMES_AHEAD: usize = 16;
++/// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
++/// concurrently (stays ahead of the 6-frame replay batch cap while keeping replay RSS bounded).
++const REPLAY_FRAMES_AHEAD: usize = 8;
+ 
+ /// How the decoder reads the file, the same in both passes.
+ fn decoder_options() -> Options {
+@@ -1109,8 +1109,8 @@ fn check_using(
+                     return;
+                 };
+                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
+-                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 2 {
+-                    24
++                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
++                    16
+                 } else {
+                     REPLAY_FRAMES_AHEAD
+                 };
+@@ -1206,6 +1206,7 @@ fn check_using(
+             progress,
+         );
+     };
++    options.plane_pool.clear();
+     memory::reclaim_heap();
+     // Every later reading of a video whose colours, picture sizes or crop change says so, and so never seeks past
+     // the headers of a part. The replay above may do so: it compares each frame with the one analysed before.
+@@ -1727,8 +1728,10 @@ fn held_in_decoding(
+ }
+ 
+ /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
++/// Capped at 2 so each worker receives up to half the thread pool (12 threads on a 24-core
++/// machine) while halving concurrent replay-analyzer and double-buffered batch memory.
+ fn replay_worker_count(threads: usize) -> Option<usize> {
+-    (threads >= 8).then(|| (threads / 6).clamp(2, 4))
++    (threads >= 8).then_some(2)
+ }
+ 
+ /// The most pictures that decoders with several threads hold at once in a check on `threads`
+@@ -1883,10 +1886,15 @@ fn plan_parallel_schedule(
+             spare = spare.saturating_sub(per_worker.saturating_mul(extra as u64));
+         }
+     }
++    let recent_cap = if pixels > 500_000 {
++        pixels.saturating_mul(96)
++    } else {
++        pixels.saturating_mul(6 * 256)
++    };
+     let recent_budget = if parallel && has_patterns && rule_sets_len >= 6 && threads >= 12 {
+-        usize::try_from(pixels.saturating_mul(6 * 256)).ok()
++        usize::try_from(recent_cap).ok()
+     } else if parallel && has_patterns && threads >= 8 && spare > 0 {
+-        let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 256));
++        let half_spare = (spare / 2).min(recent_cap);
+         spare = spare.saturating_sub(half_spare);
+         usize::try_from(half_spare).ok()
+     } else {
+@@ -2922,6 +2930,7 @@ fn decode(
+                 presentation = state;
+                 frame
+             }));
++        analyzer.release_flash_on_feed_end();
+         let offered = analyzer
+             .feed_with_arc_pictures(
+                 |worker| offer(frames, worker, map_frame_at, listener),
+@@ -3310,8 +3319,8 @@ mod tests {
+         assert_eq!(super::pictures_in_decoding(4, 2), 4);
+         // Two replay readers with 4 threads, of which the last one left can open again with 8.
+         assert_eq!(super::pictures_in_decoding(8, 2), 12);
+-        // Four of them: 3 times 4 and 8.
+-        assert_eq!(super::pictures_in_decoding(24, 5), 20);
++        // Two of them: 4 and 8.
++        assert_eq!(super::pictures_in_decoding(24, 5), 12);
+         // After the analysis the replay readers are gone: 6 readers of stills with 2 threads.
+         assert_eq!(super::pictures_in_decoding_for_stills(24, 1), 0);
+         assert_eq!(super::pictures_in_decoding_for_stills(8, 2), 4);
+@@ -3516,13 +3525,16 @@ mod tests {
+             // A pass that is not parallel has nothing to lose.
+             assert_eq!(run(one_thread, false), (2, None));
+         }
+-        // From 24 threads on 20 pictures take 160 bytes per pixel, more than the 145 of the small pass.
++        // With 2 replay workers (`8 + 4 = 12` pictures) and 6 still-seeking workers (`6 * 2 = 12`),
++        // 5 decoder threads hold 12 pictures (`96` B/px), while 20 decoder threads hold 20 pictures
++        // (`160` B/px, more than the 145 of the small pass).
++        assert_eq!(super::pictures_in_decoding(24, 5), 12);
+         let pictures = 160 * 128;
+-        let run = |memory, parallel| run_on(24, 5, memory, parallel);
++        let run = |memory, parallel| run_on(24, 20, memory, parallel);
+         assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));
+         assert_eq!(run(small + pictures - 1, true), (1, Some(4)));
+-        assert_eq!(run(small + pictures, true), (5, Some(4)));
+-        assert_eq!(run(160_065_280 + pictures, false), (5, None));
++        assert_eq!(run(small + pictures, true), (20, Some(4)));
++        assert_eq!(run(160_065_280 + pictures, false), (20, None));
+     }
+ 
+     /// How many frames can wait in a parallel pass, 4 in the small one and at least 16 in the full
+@@ -4395,7 +4407,7 @@ mod tests {
+     #[test]
+     fn cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p() {
+         let (format, info) = fixture_1080p25_info();
+-        let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
++        let window = usize::try_from(1920_u64 * 1080 * 96).expect("window fits");
+         let cases = [
+             // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB).
+             ScheduleExpect {
+@@ -4474,7 +4486,7 @@ mod tests {
+         for expect in &cases {
+             assert_cli_schedule(format, &info, expect);
+         }
+-        assert_eq!(super::replay_worker_count(24), Some(4));
++        assert_eq!(super::replay_worker_count(24), Some(2));
+         assert_eq!(super::replay_worker_count(12), Some(2));
+         assert_eq!(super::replay_worker_count(4), None);
+     }
+diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
+index 235ca97a6..422966f59 100644
+--- a/crates/seizurecheck-core/src/analysis.rs
++++ b/crates/seizurecheck-core/src/analysis.rs
+@@ -579,6 +579,9 @@ impl Analyzer {
+         if self.patterns.is_empty() {
+             return;
+         }
++        // Pass-1 bound application runs sequentially on the analyzer thread, so pooling 2
++        // full-frame maps suffices without retaining 8 x 16.6 MiB idle maps through Pass 1.
++        self.map_pool = Arc::new(MapBufferPool::with_cap(2));
+         for stage in &mut self.patterns {
+             if let Some(det) = stage.detector.as_mut() {
+                 det.set_bound_map_pool(Arc::clone(&self.map_pool));
+@@ -1015,6 +1018,10 @@ struct ExactDroppedReq<'a> {
+ /// Evaluates `exact_dropped_for_stage` over `reqs`, deduplicating identical `(plane, stage params)`
+ /// keys, reusing pooled `PreScanScratch` instances, and running distinct keys in parallel across
+ /// `bands`.
++#[expect(
++    clippy::too_many_lines,
++    reason = "deduplicates exact dropped requests and evaluates them across a bounded scratch pool"
++)]
+ fn eval_exact_dropped_batch(
+     reqs: &[ExactDroppedReq<'_>],
+     width: usize,
+@@ -1023,6 +1030,8 @@ fn eval_exact_dropped_batch(
+     scratch_pool: &mut Vec<crate::pattern::PreScanScratch>,
+     exceeds: &(impl Fn(u64) -> bool + Sync),
+ ) -> Vec<crate::pattern::Dropped> {
++    const MAX_BOUND_SCRATCHES: usize = 2;
++    const MAX_EXACT_CONCURRENT: usize = 4;
+     if reqs.is_empty() {
+         return Vec::new();
+     }
+@@ -1049,44 +1058,57 @@ fn eval_exact_dropped_batch(
+         }
+         impl Drop for ScratchGuard<'_> {
+             fn drop(&mut self) {
+-                if let Some(sc) = self.scratch.take() {
+-                    self.pool
++                if let Some(mut sc) = self.scratch.take() {
++                    sc.trim_cold();
++                    let mut guard = self
++                        .pool
+                         .lock()
+-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                        .push(sc);
++                        .unwrap_or_else(std::sync::PoisonError::into_inner);
++                    if guard.len() < MAX_EXACT_CONCURRENT {
++                        guard.push(sc);
++                    }
+                 }
+             }
+         }
+         let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
+-        let out = par_bands.run(unique_indices, |i| {
+-            let req = &reqs[i];
+-            let checked_out = pool_mtx
+-                .lock()
+-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                .pop()
+-                .unwrap_or_default();
+-            let mut guard = ScratchGuard {
+-                pool: &pool_mtx,
+-                scratch: Some(checked_out),
+-            };
+-            let per_item_bands = Bands::new(width);
+-            crate::pattern::exact_dropped_for_stage(
+-                req.luminance,
+-                width,
+-                req.key.critical,
+-                &req.key.band,
+-                req.key.least_pairs,
+-                req.key.checkerboards_exempt,
+-                req.block_ranges,
+-                req.range,
+-                &per_item_bands,
+-                guard.scratch.as_mut().expect("checked out"),
+-                exceeds,
+-            )
+-        });
+-        *scratch_pool = pool_mtx
++        let mut out = Vec::with_capacity(unique_indices.len());
++        for chunk in unique_indices.chunks(MAX_EXACT_CONCURRENT) {
++            let chunk_out = par_bands.run(chunk.to_vec(), |i| {
++                let req = &reqs[i];
++                let checked_out = pool_mtx
++                    .lock()
++                    .unwrap_or_else(std::sync::PoisonError::into_inner)
++                    .pop()
++                    .unwrap_or_default();
++                let mut guard = ScratchGuard {
++                    pool: &pool_mtx,
++                    scratch: Some(checked_out),
++                };
++                let per_item_bands = Bands::new(width);
++                crate::pattern::exact_dropped_for_stage(
++                    req.luminance,
++                    width,
++                    req.key.critical,
++                    &req.key.band,
++                    req.key.least_pairs,
++                    req.key.checkerboards_exempt,
++                    req.block_ranges,
++                    req.range,
++                    &per_item_bands,
++                    guard.scratch.as_mut().expect("checked out"),
++                    exceeds,
++                )
++            });
++            out.extend(chunk_out);
++        }
++        let mut returned = pool_mtx
+             .into_inner()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
++        returned.truncate(MAX_BOUND_SCRATCHES);
++        for sc in &mut returned {
++            sc.trim_for_idle_ledger();
++        }
++        *scratch_pool = returned;
+         out
+     } else {
+         let mut scratch = scratch_pool.pop().unwrap_or_default();
+@@ -1109,7 +1131,10 @@ fn eval_exact_dropped_batch(
+                 )
+             })
+             .collect();
+-        scratch_pool.push(scratch);
++        scratch.trim_for_idle_ledger();
++        if scratch_pool.len() < MAX_BOUND_SCRATCHES {
++            scratch_pool.push(scratch);
++        }
+         out
+     };
+     req_to_unique
+@@ -1839,6 +1864,13 @@ impl Analyzer {
+     /// Chooses which stages this worker measures.
+     fn measure_part(&mut self, pass: MeasurementPass) {
+         self.pass = pass;
++        if pass.uses_bounds() {
++            for stage in &mut self.patterns {
++                if let Some(det) = stage.detector.as_mut() {
++                    det.release_bound_maps();
++                }
++            }
++        }
+     }
+ 
+     /// Drops the states that measure HDR content with the numbers for SDR
+@@ -2510,8 +2542,8 @@ impl Analyzer {
+         })
+     }
+ 
+-    /// Target frame count per parallel replay batch, sized to saturate worker cores while
+-    /// keeping returned batch luminance buffers bounded at 1080p.
++    /// Target frame count per in-window parallel replay batch, bounded to keep Pass-1
++    /// concurrent `AsyncWindowReplay` memory overhead low at 1080p.
+     fn batch_replay_chunk_size(&self) -> usize {
+         let mut num_photos = 0_usize;
+         for pi in 0..self.photometries.len() {
+@@ -2520,14 +2552,13 @@ impl Analyzer {
+             }
+         }
+         let threads = self.bands.thread_count();
+-        (threads / num_photos.max(1)).clamp(2, 16)
++        (threads / num_photos.max(1)).clamp(2, 4)
+     }
+ 
+-    /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
+-    /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
+-    /// and `timeline` intact for in-window pattern replay.
+-    pub(super) fn release_pass1_flash_buffers(&mut self) {
+-        self.flush_async_pattern_bounds();
++    /// Releases dead Pass-1 flash, detection, counting, tier, and batch buffers before
++    /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
++    /// does not peak on top of dead Pass-1 flash state.
++    pub(super) fn release_pass1_flash_only(&mut self) {
+         for history in &mut self.tier_red {
+             history.release();
+         }
+@@ -2544,12 +2575,7 @@ impl Analyzer {
+             }
+         }
+         let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
+-        self.async_pattern = None;
+         self.code_values.clear();
+-        for photo in &mut self.photometries {
+-            photo.lum_q_spares = Vec::new();
+-        }
+-        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+         self.all6_static = None;
+         self.last_batch_frame = None;
+         self.packed_u64_pool = Vec::new();
+@@ -2559,6 +2585,13 @@ impl Analyzer {
+                 stage.release_pass1_buffers();
+             }
+         }
++        for rule in &mut self.rules {
++            if !keep_counting[rule.kinds[0].counting]
++                && let Some(tier) = rule.tier.as_mut()
++            {
++                tier.release_pass1_buffers();
++            }
++        }
+         for det in &mut self.detections {
+             det.release_pass1_buffers(clear_transitions);
+         }
+@@ -2571,6 +2604,35 @@ impl Analyzer {
+         crate::flash::admission::drain_sync_scratch_pool();
+     }
+ 
++    /// Releases dead Pass-1 flash, detection, counting, photometry, pattern-bound, and batch
++    /// buffers before `use_window` (`replay_recent_arc`), while keeping `patterns[*].band`/`key`/
++    /// `stand_in`, `photometries[*].photometer`/`levels`/`cutoffs`, `ledger`, and `timeline`
++    /// intact for in-window pattern replay.
++    ///
++    /// Flash, counting, detection, tier, and batch pools are freed *before*
++    /// `flush_async_pattern_bounds` so end-of-stream pattern draining does not peak on top of
++    /// dead Pass-1 flash state.
++    pub(super) fn release_pass1_flash_buffers(&mut self) {
++        self.release_pass1_flash_only();
++        self.flush_async_pattern_bounds();
++        self.async_window = None;
++        if let Some(ledger) = self.ledger.as_deref_mut() {
++            ledger.bound_scratches = Vec::new();
++            let _ = ledger.flush_sampled_pending();
++        }
++        self.async_pattern = None;
++        for photo in &mut self.photometries {
++            photo.release_pass1_buffers();
++        }
++        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
++        self.pattern_staging = Staging::default();
++        for stage in &mut self.patterns {
++            if let Some(det) = stage.detector.as_mut() {
++                det.release_pass1_buffers();
++            }
++        }
++    }
++
+     /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
+     /// every field read by replay setup and [`Self::finish`] (`levels`, `rules`, `has_merged`,
+     /// `against_black`, `red_cohorts[*].merged`/`count`/`area`, `patterns[*].band`/`key`,
+@@ -2605,6 +2667,13 @@ impl Analyzer {
+             .as_deref()
+             .is_some_and(lazy_red_share::LazyRedShare::is_settled);
+ 
++        for rule in &mut self.rules {
++            if !keep_counting[rule.kinds[0].counting]
++                && let Some(tier) = rule.tier.as_mut()
++            {
++                tier.release_pass1_buffers();
++            }
++        }
+         if self.bands.thread_count() >= 4 {
+             enum ReleaseTask<'a> {
+                 AsyncPattern(Box<AsyncPatternBounds>),
+@@ -2621,7 +2690,7 @@ impl Analyzer {
+                 Detection(&'a mut DetectionStage),
+                 RedDetection(&'a mut RedDetectionStage),
+                 RedCohort(&'a mut red_cohorts::Cohorts),
+-                LazyRed(Box<lazy_red_share::LazyRedShare>),
++                LazyRed(&'a mut lazy_red_share::LazyRedShare),
+                 Pattern(&'a mut PatternDetector),
+             }
+ 
+@@ -2678,10 +2747,10 @@ impl Analyzer {
+             for cohort in &mut self.red_cohorts {
+                 tasks.push(ReleaseTask::RedCohort(cohort));
+             }
+-            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.take() {
++            if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
+                 tasks.push(ReleaseTask::LazyRed(lazy));
+             }
+-            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.take() {
++            if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
+                 tasks.push(ReleaseTask::LazyRed(lazy));
+             }
+             for stage in &mut self.patterns {
+@@ -2704,7 +2773,7 @@ impl Analyzer {
+                 ReleaseTask::Detection(v) => v.release_pass1_buffers(clear_transitions),
+                 ReleaseTask::RedDetection(v) => v.release_pass1_buffers(clear_transitions),
+                 ReleaseTask::RedCohort(v) => v.release_pass1_buffers(),
+-                ReleaseTask::LazyRed(v) => drop(v),
++                ReleaseTask::LazyRed(v) => v.release_pass1_buffers(),
+                 ReleaseTask::Pattern(v) => v.release_pass1_buffers(),
+             });
+             crate::flash::admission::drain_sync_scratch_pool();
+@@ -2737,11 +2806,11 @@ impl Analyzer {
+         for cohort in &mut self.red_cohorts {
+             cohort.release_pass1_buffers();
+         }
+-        if drop_lazy_primary {
+-            self.lazy_red_share = None;
++        if drop_lazy_primary && let Some(lazy) = self.lazy_red_share.as_deref_mut() {
++            lazy.release_pass1_buffers();
+         }
+-        if drop_lazy_extra {
+-            self.lazy_red_share_extra = None;
++        if drop_lazy_extra && let Some(lazy) = self.lazy_red_share_extra.as_deref_mut() {
++            lazy.release_pass1_buffers();
+         }
+         for stage in &mut self.patterns {
+             if let Some(det) = stage.detector.as_mut() {
+@@ -3167,6 +3236,8 @@ impl Analyzer {
+                                 }
+                                 if prev.capacity() > worker.lum_q.capacity() {
+                                     worker.lum_q = prev;
++                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
++                                    worker.witness_lum_q_b = prev;
+                                 }
+                                 groups_a
+                             },
+@@ -3211,6 +3282,8 @@ impl Analyzer {
+                                 }
+                                 if prev.capacity() > worker.lum_q.capacity() {
+                                     worker.lum_q = prev;
++                                } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
++                                    worker.witness_lum_q_b = prev;
+                                 }
+                                 groups_b
+                             },
+@@ -4028,7 +4101,7 @@ impl Analyzer {
+             Some((pool, cap)) => (pool, cap),
+             None => (
+                 local_worker_pool.as_ref().expect("initialized above"),
+-                self.bands.thread_count().max(1),
++                self.bands.thread_count().clamp(1, 2),
+             ),
+         };
+         let pre =
+@@ -5252,7 +5325,7 @@ mod tests {
+             Analyzer::new_patterns_only(&RULE_SETS, ViewingCondition::Default, format, par_bands)
+                 .expect("par analyzer");
+         assert!(par.can_batch_pattern_replay());
+-        assert_eq!(par.batch_replay_chunk_size(), 8);
++        assert_eq!(par.batch_replay_chunk_size(), 4);
+ 
+         let mut seq_kept = Vec::new();
+         for (i, frame) in frames.iter().enumerate() {
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index b60dae29f..8f6ccb670 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -8139,7 +8139,7 @@ fn fill_coarse_level_from_fused(
+ static P1B_INTEGRAL_POOL: std::sync::Mutex<Vec<crate::flash::window::Integral>> =
+     std::sync::Mutex::new(Vec::new());
+ 
+-const P1B_INTEGRAL_POOL_CAP: usize = 12;
++const P1B_INTEGRAL_POOL_CAP: usize = 6;
+ 
+ fn drain_p1b_integral_pool_inner() {
+     let mut guard = P1B_INTEGRAL_POOL
+@@ -11081,7 +11081,7 @@ fn run_all6_p1b_parts(
+ impl Analyzer {
+     #[inline]
+     fn packed_u64_cap(&self) -> usize {
+-        (12288 / self.packed_u64_pool.len().max(1)).clamp(32, 160)
++        (5440 / self.packed_u64_pool.len().max(1)).clamp(64, 80)
+     }
+ 
+     #[inline]
+diff --git a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+index c85cd09b3..7ed9bd7b2 100644
+--- a/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
++++ b/crates/seizurecheck-core/src/analysis/lazy_red_share.rs
+@@ -4275,6 +4275,22 @@ impl LazyRedShare {
+         matches!(self.phase, LazyPhase::Settled)
+     }
+ 
++    /// Releases every Pass-1 heap buffer held by a settled `LazyRedShare` while keeping its
++    /// lightweight status and diagnostic counters intact.
++    pub(super) fn release_pass1_buffers(&mut self) {
++        self.release_ring_buffers();
++        self.in_memory_l2 = None;
++        self.cohorts = Vec::new();
++        self.affected_rules = Vec::new();
++        self.red_popcount = Vec::new();
++        self.window_red_union_ub = Vec::new();
++        self.window_red_union_exact = Vec::new();
++        self.window_from = Vec::new();
++        self.timestamps = Vec::new();
++        self.cum_red = Vec::new();
++        self.local_exact_results = Vec::new();
++    }
++
+     /// Whether lazy resolution failed (missing/corrupted replay frame).
+     pub(super) fn has_failed(&self) -> bool {
+         matches!(self.phase, LazyPhase::Failed)
+diff --git a/crates/seizurecheck-core/src/analysis/parallel.rs b/crates/seizurecheck-core/src/analysis/parallel.rs
+index 8855acb89..ada5f5d6d 100644
+--- a/crates/seizurecheck-core/src/analysis/parallel.rs
++++ b/crates/seizurecheck-core/src/analysis/parallel.rs
+@@ -305,6 +305,9 @@ pub struct ParallelAnalyzer {
+     replay_key: [u64; 2],
+     fingerprints: Vec<u64>,
+     queue_capacity: usize,
++    /// When set by a single-stream caller, releases dead Pass-1 flash and batch buffers right
++    /// before draining `flush_async_pattern_bounds` at the end of [`Self::feed_using`].
++    release_flash_on_feed_end: bool,
+ }
+ 
+ type PictureSink<'a> = dyn FnMut(u64, Arc<Frame>) + Send + 'a;
+@@ -588,6 +591,7 @@ impl ParallelAnalyzer {
+             replay_key: new_replay_key(),
+             fingerprints: Vec::new(),
+             queue_capacity: QUEUE,
++            release_flash_on_feed_end: false,
+         };
+         analysis.set_queue_capacity(queue_capacity);
+         if let Some(workers) = pattern_workers {
+@@ -846,6 +850,7 @@ impl ParallelAnalyzer {
+             .split_first_mut()
+             .ok_or(AnalysisError::NoFrames)?;
+         let window = &mut self.window;
++        let release_flash_on_feed_end = self.release_flash_on_feed_end;
+         if others.is_empty() && !first.pass.uses_bounds() {
+             return Ok(source(&mut |frame, next| first.offer(&frame, next)));
+         }
+@@ -951,8 +956,11 @@ impl ParallelAnalyzer {
+                                     }
+                                 },
+                             )?;
+-                            first.flush_async_pattern_bounds();
+                             captures.end(first, limit, &mut sink);
++                            if release_flash_on_feed_end {
++                                first.release_pass1_flash_only();
++                            }
++                            first.flush_async_pattern_bounds();
+                             if !first.pattern_bounds_resolved() {
+                                 incomplete.store(true, Ordering::Relaxed);
+                             }
+@@ -1097,6 +1105,12 @@ impl ParallelAnalyzer {
+             .collect()
+     }
+ 
++    /// Signals that the next `feed*` call supplies the complete input stream so dead Pass-1
++    /// flash and batch buffers can be freed before draining in-flight pattern bounds at EOF.
++    pub fn release_flash_on_feed_end(&mut self) {
++        self.release_flash_on_feed_end = true;
++    }
++
+     /// Releases dead Pass-1 flash and batch buffers once all frames have been offered, before
+     /// [`Self::replay_recent`] / [`Self::replay_recent_arc`] allocates a detailed replay analyzer
+     /// for frames still in the retained window. Returns `true` when buffers were released.
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index aa770373f..d222d7bf9 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -936,10 +936,27 @@ pub(super) struct PreScanOut {
+ }
+ 
+ /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
++/// Consecutive frames a pattern worker may run without touching `CompactPlanes` (16.6 MiB at
++/// 1080p) before releasing it, preventing calm video from pinning ~150 MiB across 9 workers
++/// while avoiding reallocation churn during active stripe bursts.
++const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
++
+ struct WorkerScratch {
+     bands: Bands,
+     prescan: PreScanScratch,
+     skip_scratch: GroupSkipMasks,
++    compact_idle: u32,
++}
++
++impl WorkerScratch {
++    fn new(width: usize) -> Self {
++        Self {
++            bands: Bands::new(width),
++            prescan: PreScanScratch::default(),
++            skip_scratch: empty_skip_masks(),
++            compact_idle: 0,
++        }
++    }
+ }
+ 
+ /// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
+@@ -1005,11 +1022,7 @@ impl SharedState {
+                 Some(sc)
+             } else if work.burst_created < self.max_burst {
+                 work.burst_created += 1;
+-                Some(WorkerScratch {
+-                    bands: Bands::new(self.width),
+-                    prescan: PreScanScratch::default(),
+-                    skip_scratch: empty_skip_masks(),
+-                })
++                Some(WorkerScratch::new(self.width))
+             } else {
+                 None
+             };
+@@ -1051,11 +1064,7 @@ impl SharedState {
+                     Some(sc)
+                 } else if work.burst_created < self.max_burst {
+                     work.burst_created += 1;
+-                    Some(WorkerScratch {
+-                        bands: Bands::new(self.width),
+-                        prescan: PreScanScratch::default(),
+-                        skip_scratch: empty_skip_masks(),
+-                    })
++                    Some(WorkerScratch::new(self.width))
+                 } else {
+                     None
+                 };
+@@ -1132,20 +1141,26 @@ impl AsyncPatternBounds {
+         let max_concurrent = max_concurrent.max(1);
+         let max_burst = if threads == 4 && max_concurrent == 2 {
+             1
++        } else if max_concurrent >= 6 {
++            threads.saturating_sub(max_concurrent + 2).min(1)
+         } else {
+             threads
+                 .saturating_sub(max_concurrent + 2)
+-                .min((threads / 3).max(2))
++                .min((threads / 6).clamp(1, 2))
+         };
+         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
+-        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
+-        // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without
+-        // exceeding L3-friendly burst limits on large machines.
+-        let flush_max_burst = threads
+-            .saturating_sub(max_concurrent + 1)
+-            .min(4)
+-            .max(max_burst);
+-        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
++        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` on small pools
++        // (e.g. 4 threads: 1 steady + 2 burst + 1 caller). When `max_concurrent >= 6`, the steady
++        // workers already drain the <=18-frame tail without spawning extra 100+ MiB scratch sets.
++        let flush_max_burst = if max_concurrent >= 6 {
++            0
++        } else {
++            threads
++                .saturating_sub(max_concurrent + 1)
++                .min(2)
++                .max(max_burst)
++        };
++        let max_in_flight = (max_concurrent * 4).clamp(20, 24);
+         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
+         Self {
+             #[cfg(test)]
+@@ -1160,11 +1175,7 @@ impl AsyncPatternBounds {
+                 work: Mutex::new(Work {
+                     jobs: VecDeque::with_capacity(max_in_flight),
+                     idle: (0..max_concurrent)
+-                        .map(|_| WorkerScratch {
+-                            bands: Bands::new(width),
+-                            prescan: PreScanScratch::default(),
+-                            skip_scratch: empty_skip_masks(),
+-                        })
++                        .map(|_| WorkerScratch::new(width))
+                         .collect(),
+                     burst_idle: Vec::with_capacity(flush_max_burst),
+                     burst_created: 0,
+@@ -1178,11 +1189,7 @@ impl AsyncPatternBounds {
+                 tx: done_tx,
+             }),
+             rx: done_rx,
+-            caller_scratch: WorkerScratch {
+-                bands: Bands::new(width),
+-                prescan: PreScanScratch::default(),
+-                skip_scratch: empty_skip_masks(),
+-            },
++            caller_scratch: WorkerScratch::new(width),
+             max_in_flight,
+             in_flight: 0,
+             next_apply: 1,
+@@ -1391,8 +1398,19 @@ impl AsyncPatternBounds {
+             if let Some(ready) = self.pending.remove(&self.next_apply) {
+                 self.next_apply += 1;
+                 self.in_flight -= 1;
++                if self.in_flight == 0 {
++                    self.caller_scratch.prescan.trim_cold();
++                }
+                 return Some(ready);
+             }
++            if self.shared.max_concurrent >= 6 {
++                let Ok(done) = self.rx.recv() else {
++                    self.in_flight = 0;
++                    return None;
++                };
++                self.pending.insert(done.number, done);
++                continue;
++            }
+             let (queued, burst_scratches) = {
+                 let mut work = self
+                     .shared
+@@ -1413,11 +1431,7 @@ impl AsyncPatternBounds {
+                         scratches.push(sc);
+                     } else if work.burst_created < burst_cap {
+                         work.burst_created += 1;
+-                        scratches.push(WorkerScratch {
+-                            bands: Bands::new(self.shared.width),
+-                            prescan: PreScanScratch::default(),
+-                            skip_scratch: empty_skip_masks(),
+-                        });
++                        scratches.push(WorkerScratch::new(self.shared.width));
+                     } else {
+                         break;
+                     }
+@@ -1436,7 +1450,7 @@ impl AsyncPatternBounds {
+                     .spawn(move || drain_burst_worker(&shared, &bands, scratch));
+             }
+             if let Some(job) = queued {
+-                pre_scan_job(&self.shared, job, &mut self.caller_scratch);
++                run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
+                 continue;
+             }
+             let Ok(done) = self.rx.recv() else {
+@@ -1467,7 +1481,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
+         };
+         job
+     };
+-    pre_scan_job(shared, job, &mut scratch);
++    run_pre_scan_job(shared, job, &mut scratch);
+     let more = {
+         let mut work = shared
+             .work
+@@ -1499,7 +1513,8 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            scratch.prescan.trim_cold();
++            scratch.prescan.trim_for_idle_ledger();
++            scratch.compact_idle = 0;
+             if work.burst_idle.len() < MAX_BURST_IDLE {
+                 work.burst_idle.push(scratch);
+             } else {
+@@ -1510,14 +1525,15 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+         };
+         job
+     };
+-    pre_scan_job(shared, job, &mut scratch);
++    run_pre_scan_job(shared, job, &mut scratch);
+     let more = {
+         let mut work = shared
+             .work
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            scratch.prescan.trim_cold();
++            scratch.prescan.trim_for_idle_ledger();
++            scratch.compact_idle = 0;
+             if work.burst_idle.len() < MAX_BURST_IDLE {
+                 work.burst_idle.push(scratch);
+             } else {
+@@ -1535,6 +1551,20 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+     }
+ }
+ 
++fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
++    let uses_before = scratch.prescan.compact_uses();
++    pre_scan_job(shared, job, scratch);
++    if scratch.prescan.compact_uses() != uses_before {
++        scratch.compact_idle = 0;
++    } else if scratch.prescan.has_compact() {
++        scratch.compact_idle = scratch.compact_idle.saturating_add(1);
++        if scratch.compact_idle >= COMPACT_IDLE_TRIM_FRAMES {
++            scratch.prescan.trim_compact();
++            scratch.compact_idle = 0;
++        }
++    }
++}
++
+ #[expect(
+     clippy::too_many_lines,
+     reason = "the single and paired scans share one scratch area and send one result"
+@@ -1545,6 +1575,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+         bands: local_bands,
+         prescan: scratch,
+         skip_scratch,
++        compact_idle: _,
+     } = scratch;
+     let stage_count = job.snapshots.len();
+     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
+@@ -1934,7 +1965,7 @@ mod tests {
+         let bands =
+             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
+         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
+-        assert!((48..=80).contains(&pool.max_in_flight));
++        assert!((20..=24).contains(&pool.max_in_flight));
+ 
+         let plane = Arc::new(vec![0_u32; width * height]);
+         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);
+@@ -2039,6 +2070,27 @@ mod tests {
+             count += 1;
+         }
+         assert_eq!(count, 24);
++
++        // Large-pool (`max_concurrent >= 6`) bounds: cap burst at 1, disable flush burst,
++        // cap in-flight at 24, and drain cleanly without touching `caller_scratch`.
++        let large_bands = Arc::new(
++            Bands::with_threads(width, core::num::NonZeroUsize::new(24).unwrap()).unwrap(),
++        );
++        let mut large_pool = AsyncPatternBounds::new(8, width, large_bands);
++        assert_eq!(large_pool.shared.max_burst, 1);
++        assert_eq!(large_pool.shared.flush_max_burst, 0);
++        assert_eq!(large_pool.max_in_flight, 24);
++        for n in 1..=20 {
++            while large_pool.is_full() {
++                assert!(large_pool.take_next_blocking().is_some());
++            }
++            large_pool.submit(make_job(n));
++        }
++        while large_pool.take_next_blocking().is_some() {}
++        assert!(
++            large_pool.caller_scratch.prescan.bound_lines.is_none(),
++            "large pool must not allocate caller_scratch during flush"
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/seizurecheck-core/src/analysis/replay.rs b/crates/seizurecheck-core/src/analysis/replay.rs
+index d3f25e028..9b65cec6a 100644
+--- a/crates/seizurecheck-core/src/analysis/replay.rs
++++ b/crates/seizurecheck-core/src/analysis/replay.rs
+@@ -1278,6 +1278,9 @@ impl Analyzer {
+         end: WindowEnd,
+         capture: &mut dyn FnMut(u64, &Frame),
+     ) {
++        if matches!(end, WindowEnd::Reading { .. }) && frame_pixels(self.frame) > 500_000 {
++            return;
++        }
+         let mut last_captured: Option<u64> = None;
+         let mut emit = |frame_idx: u64, frame: &Frame| {
+             if last_captured != Some(frame_idx) {
+@@ -1331,6 +1334,9 @@ impl Analyzer {
+                     self.gate,
+                     &self.bands,
+                 );
++                if lazy.is_settled() {
++                    lazy.release_pass1_buffers();
++                }
+                 self.lazy_red_share = Some(lazy);
+             }
+             if let Some(mut extra) = self.lazy_red_share_extra.take() {
+@@ -1342,6 +1348,9 @@ impl Analyzer {
+                     self.gate,
+                     &self.bands,
+                 );
++                if extra.is_settled() {
++                    extra.release_pass1_buffers();
++                }
+                 self.lazy_red_share_extra = Some(extra);
+             }
+         }
+@@ -3613,6 +3622,15 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
+         });
+     }
+ 
++    if let Some(run) = job.run.as_mut() {
++        run.analyzer.trim_replay_spares(2);
++        run.analyzer.pattern_staging.trim_cold();
++        run.analyzer.map_pool.trim(2);
++    }
++    if let Some(phase) = job.phase.as_mut() {
++        phase.scratch.trim_cold();
++    }
++
+     WindowOut {
+         phase: job.phase,
+         run: job.run,
+@@ -3744,7 +3762,11 @@ impl Analyzer {
+         reason = "poll, eviction guard, and snapshot dispatch share window range computations"
+     )]
+     pub(super) fn step_async_window(&mut self, window: Option<&super::parallel::ReplayWindow>) {
+-        if !self.use_async_window() || self.ledger.is_none() || !self.pattern_bounds_resolved() {
++        if !self.use_async_window()
++            || self.ledger.is_none()
++            || !self.pattern_bounds_resolved()
++            || frame_pixels(self.frame) > 500_000
++        {
+             return;
+         }
+         let active_window = window.filter(|w| w.budget > 0 && !w.pictures.is_empty());
+@@ -3925,7 +3947,26 @@ impl Analyzer {
+             return;
+         }
+ 
+-        let mut eviction_guard_oldest = oldest.saturating_add((buffered * 7 / 8).max(64));
++        let (slice_oldest, slice_last) = if !needs_roll && let Some(s) = &stretch0 {
++            let first = s.from.saturating_sub(1).max(1);
++            let start = ledger.run.as_ref().map_or(first, |r| r.expected);
++            let lo = first.min(start).saturating_sub(16).max(oldest);
++            let hi = s.snap_last.min(frames).max(lo);
++            (lo, hi)
++        } else {
++            (oldest, frames)
++        };
++        let slice_start = (slice_oldest - oldest) as usize;
++        let slice_end = ((slice_last - oldest) as usize + 1).min(w.pictures.len());
++        let snap_pictures: Vec<Arc<Frame>> = w
++            .pictures
++            .iter()
++            .skip(slice_start)
++            .take(slice_end.saturating_sub(slice_start))
++            .map(Arc::clone)
++            .collect();
++
++        let mut eviction_guard_oldest = slice_oldest.saturating_add(64);
+         if let Some(s) = &stretch0
+             && !s.was_closed
+         {
+@@ -3973,8 +4014,8 @@ impl Analyzer {
+                 .iter()
+                 .map(|p| Arc::clone(&p.photometer))
+                 .collect(),
+-            pictures: w.pictures.iter().map(Arc::clone).collect(),
+-            snap_oldest: oldest,
++            pictures: snap_pictures,
++            snap_oldest: slice_oldest,
+             near_eviction: needs_roll,
+             roll_from,
+             roll_trial_cap,
+@@ -5826,12 +5867,16 @@ impl Analyzer {
+                     self.gate,
+                     &self.bands,
+                 );
+-                self.lazy_red_share = Some(lazy);
+                 if !ok {
++                    self.lazy_red_share = Some(lazy);
+                     self.unresolved = true;
+                     self.ledger = Some(ledger);
+                     return true;
+                 }
++                if lazy.is_settled() {
++                    lazy.release_pass1_buffers();
++                }
++                self.lazy_red_share = Some(lazy);
+             }
+             if let Some(mut extra) = self.lazy_red_share_extra.take() {
+                 let ok = extra.resolve_with_reader(
+@@ -5843,12 +5888,16 @@ impl Analyzer {
+                     self.gate,
+                     &self.bands,
+                 );
+-                self.lazy_red_share_extra = Some(extra);
+                 if !ok {
++                    self.lazy_red_share_extra = Some(extra);
+                     self.unresolved = true;
+                     self.ledger = Some(ledger);
+                     return true;
+                 }
++                if extra.is_settled() {
++                    extra.release_pass1_buffers();
++                }
++                self.lazy_red_share_extra = Some(extra);
+             }
+         }
+         if ledger.stretches.is_empty() {
+@@ -5865,7 +5914,7 @@ impl Analyzer {
+         let format = self.format;
+         let shared_bands = Arc::clone(&self.bands);
+         let total_threads = shared_bands.thread_count().max(1);
+-        let max_worker_pool = total_threads;
++        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
+         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
+             Mutex::new(Vec::with_capacity(max_worker_pool));
+         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
+@@ -6145,7 +6194,7 @@ impl Analyzer {
+                 .and_then(|offset| backlog.get(usize::try_from(offset).ok()?))
+                 .is_some_and(|entry| entry.number == number && entry.bounds.is_none())
+         };
+-        let pretrial_cap: usize = if frame_px <= 2_100_000 { 128 } else { 32 };
++        let pretrial_cap: usize = if frame_px <= 2_100_000 { 32 } else { 16 };
+         let record_presence = |local_presence: &mut BTreeMap<u32, u16>,
+                                results: Vec<(u32, usize, bool)>| {
+             for (k, i, found) in results {
+@@ -6912,6 +6961,11 @@ impl Analyzer {
+                     }
+                     fresh.pattern_staging = pattern_staging;
+                     fresh.map_pool = map_pool;
++                    for stage in &mut fresh.patterns {
++                        if let Some(det) = stage.detector.as_mut() {
++                            det.set_bound_map_pool(Arc::clone(&fresh.map_pool));
++                        }
++                    }
+                 }
+                 if trial.is_some()
+                     && first > plan.from
+@@ -6993,17 +7047,7 @@ impl Analyzer {
+                     }
+                     let (step_bands, _) = worker_bands.select();
+                     let threads = step_bands.thread_count().max(1);
+-                    if frame_px <= 2_100_000 {
+-                        if worker_count > 1 {
+-                            threads.clamp(4, 12)
+-                        } else if threads >= 16 {
+-                            16
+-                        } else {
+-                            threads.clamp(4, 12)
+-                        }
+-                    } else {
+-                        threads.clamp(4, 8)
+-                    }
++                    threads.clamp(4, 6)
+                 };
+                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
+                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
+@@ -8151,8 +8195,9 @@ impl Analyzer {
+                             .map(crate::pattern::PatternDetector::take_replay_scratch)
+                     })
+                     .collect();
+-                let pattern_staging = core::mem::take(&mut fresh.pattern_staging);
+-                let map_pool = core::mem::take(&mut fresh.map_pool);
++                let mut pattern_staging = core::mem::take(&mut fresh.pattern_staging);
++                pattern_staging.trim_cold();
++                let map_pool = Arc::clone(&fresh.map_pool);
+                 drop(fresh);
+                 reuse.recycled = Some(RecycledReplayScratch {
+                     scratches,
+diff --git a/crates/seizurecheck-core/src/analysis/stages.rs b/crates/seizurecheck-core/src/analysis/stages.rs
+index 4351739af..cf97270bb 100644
+--- a/crates/seizurecheck-core/src/analysis/stages.rs
++++ b/crates/seizurecheck-core/src/analysis/stages.rs
+@@ -423,9 +423,14 @@ impl PhotometryStage {
+             .unwrap_or_else(|| vec![0_i16; pixels])
+     }
+ 
++    /// Maximum number of quantized `i16` luminance planes retained per photometry stage
++    /// (aligned with `AsyncPatternBounds::max_in_flight == 24` and `ALL6_MAX_BATCH_FRAMES == 20`
++    /// to avoid drop/re-fault churn across overlapped batches).
++    const MAX_LUM_Q_SPARES: usize = 24;
++
+     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
+     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
+-        if self.lum_q_spares.len() < 64
++        if self.lum_q_spares.len() < Self::MAX_LUM_Q_SPARES
+             && let Ok(buffer) = Arc::try_unwrap(plane)
+             && buffer.len() == self.luminance.pixels()
+         {
+diff --git a/crates/seizurecheck-core/src/analysis/tier.rs b/crates/seizurecheck-core/src/analysis/tier.rs
+index add2c301b..0f8401af3 100644
+--- a/crates/seizurecheck-core/src/analysis/tier.rs
++++ b/crates/seizurecheck-core/src/analysis/tier.rs
+@@ -359,6 +359,11 @@ impl TierState {
+         self.tier.transition_limit()
+     }
+ 
++    /// Releases per-pixel run-strength buffers once Pass 1 has finished counting all frames.
++    pub(super) fn release_pass1_buffers(&mut self) {
++        self.strengths.release_pass1_buffers();
++    }
++
+     /// The failures of each limit of the tier.
+     pub(super) fn failures(&self) -> [&Spans; 4] {
+         [
+diff --git a/crates/seizurecheck-core/src/flash/admission.rs b/crates/seizurecheck-core/src/flash/admission.rs
+index ae1cee54d..803650691 100644
+--- a/crates/seizurecheck-core/src/flash/admission.rs
++++ b/crates/seizurecheck-core/src/flash/admission.rs
+@@ -46,7 +46,7 @@ pub(crate) struct Scratch {
+ 
+ static P1B_SYNC_SCRATCH_POOL: std::sync::Mutex<Vec<Scratch>> = std::sync::Mutex::new(Vec::new());
+ 
+-const P1B_SYNC_SCRATCH_POOL_CAP: usize = 8;
++const P1B_SYNC_SCRATCH_POOL_CAP: usize = 6;
+ 
+ /// Drains cached `SynchronyGate` worker [`Scratch`] buffers so Replay does not inherit
+ /// dead Pass-1 RSS.
+diff --git a/crates/seizurecheck-core/src/flash/counting.rs b/crates/seizurecheck-core/src/flash/counting.rs
+index 588f937c1..05f3ef948 100644
+--- a/crates/seizurecheck-core/src/flash/counting.rs
++++ b/crates/seizurecheck-core/src/flash/counting.rs
+@@ -1903,12 +1903,12 @@ impl Counter {
+             }
+         }
+         self.forget_decoded();
+-        self.spill.clear();
+-        self.spill_active.clear();
++        self.spill = Vec::new();
++        self.spill_active = Vec::new();
+         self.spill_valid = false;
+         self.hist_valid = false;
+         self.direct = 0;
+-        self.bs.clear();
++        self.bs = Vec::new();
+         self.bs_mode = false;
+         self.bs_track_tile_hist = false;
+     }
+@@ -2396,6 +2396,154 @@ impl Counter {
+         self.direct != 0
+     }
+ 
++    /// Evaluates [`Self::paced_pixels`] directly from bit-sliced [`BitSlicedBand`] storage
++    /// without unpacking `self.bs` into dense per-pixel `heads`/`places`/`edges` planes.
++    #[expect(
++        clippy::too_many_lines,
++        clippy::cast_possible_truncation,
++        reason = "direct bit-sliced paced-pixel count mirrors unpack_to_dense and count_paced in one band pass"
++    )]
++    fn paced_pixels_from_bs(
++        &self,
++        window_from: FrameNumber,
++        closest: &[FrameNumber],
++        bands: &Bands,
++    ) -> PacedPixels {
++        let last = PACED_RUNS - 2;
++        if self.asked.get(last).is_none_or(|a| a.newest < window_from) {
++            return PacedPixels::default();
++        }
++        let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
++        let can_see_eighth = self.ring >= PACED_RUNS || self.edges.is_some();
++        let jobs: Vec<usize> = (0..self.bs.len())
++            .filter(|&b| {
++                self.band_newest[b][last] >= window_from && self.bs[b].last_now >= window_from
++            })
++            .collect();
++        if jobs.is_empty() {
++            return PacedPixels::default();
++        }
++        let this = self;
++        bands
++            .run(jobs, |b| {
++                let bs = &this.bs[b];
++                let b_now = bs.last_now;
++                let use_cnt_filter = window_from >= bs.cur_wf;
++                let mut kept = PacedPixels::default();
++                for blk in 0..bs.num_blocks {
++                    let core = &bs.core[blk];
++                    let blk_len = RING_BLOCK.min(bs.pixels - blk * RING_BLOCK);
++                    let mask_valid = if blk_len == 64 {
++                        !0_u64
++                    } else {
++                        (1_u64 << blk_len) - 1
++                    };
++                    let mut cand = if use_cnt_filter {
++                        super::counting_bs::cnt_ge_mask(&core.cnt, PACED_RUNS - 1)
++                    } else {
++                        core.has_dir
++                    };
++                    cand &= mask_valid;
++                    if cand == 0 {
++                        continue;
++                    }
++                    let paused_mask = bs.paused_in_win_mask(blk, b_now, window_from) & cand;
++                    let mut pause_frame_of = [0_u32; 64];
++                    if paused_mask != 0 && !bs.pause_blocks.is_empty() && bs.band_epoch != 0 {
++                        let pb = &bs.pause_blocks[blk];
++                        let mut pm = paused_mask;
++                        while pm != 0 {
++                            let bit = pm.trailing_zeros() as usize;
++                            pm &= pm - 1;
++                            let off = super::counting_bs::extract_u6(pb, bit);
++                            if off != 0 {
++                                pause_frame_of[bit] = bs.band_epoch + off - 1;
++                            }
++                        }
++                    }
++                    let mut runs_buf = [[0_u32; 8]; 64];
++                    let mut runs_len = [0_u8; 64];
++                    let mut runs_total = [0_u8; 64];
++                    let mut prev_dir_f = [[0_u32; 2]; 64];
++                    let mut newest_close_f = [[0_u32; 2]; 64];
++                    for t in (window_from..=b_now).rev() {
++                        let mut s = bs.starts_at(t, blk) & cand;
++                        while s != 0 {
++                            let bit = s.trailing_zeros() as usize;
++                            s &= s - 1;
++                            let n = usize::from(runs_len[bit]);
++                            if n < 8 {
++                                runs_buf[bit][n] = t;
++                                runs_len[bit] = (n + 1) as u8;
++                            }
++                            if let Some(ef) = edge_frames {
++                                let total = usize::from(runs_total[bit]);
++                                let parity = total & 1;
++                                let newer_f = prev_dir_f[bit][parity];
++                                if newer_f != 0
++                                    && newest_close_f[bit][parity] == 0
++                                    && newer_f - t < ef
++                                {
++                                    newest_close_f[bit][parity] = t;
++                                }
++                                prev_dir_f[bit][parity] = t;
++                                runs_total[bit] = runs_total[bit].wrapping_add(1);
++                            }
++                        }
++                    }
++                    let mut iter = cand;
++                    while iter != 0 {
++                        let bit = iter.trailing_zeros() as usize;
++                        iter &= iter - 1;
++                        let n = usize::from(runs_len[bit]);
++                        if n < PACED_RUNS - 1 {
++                            continue;
++                        }
++                        let seventh_f = runs_buf[bit][6];
++                        let p_frame = pause_frame_of[bit];
++                        let without_pause = p_frame == 0 || seventh_f != p_frame;
++                        let close = |older_f: u32, newer_f: u32| {
++                            older_f >= closest[(newer_f - window_from) as usize]
++                        };
++                        let second_f = runs_buf[bit][1];
++                        let fourth_f = runs_buf[bit][3];
++                        let sixth_f = runs_buf[bit][5];
++                        let has_eighth = can_see_eighth && n >= 8;
++                        let eighth_f = if has_eighth { runs_buf[bit][7] } else { 0 };
++                        let newer_close = close(fourth_f, second_f) || close(sixth_f, fourth_f);
++                        let time = newer_close || has_eighth;
++                        let time_without_pause = without_pause
++                            && (newer_close
++                                || (has_eighth && (p_frame == 0 || eighth_f != p_frame)));
++                        let by_time = [true, without_pause, time, time_without_pause];
++                        for (under, over) in kept.by_time.iter_mut().zip(by_time) {
++                            *under += u64::from(over);
++                        }
++                        if edge_frames.is_some() {
++                            let [f0, f1] = newest_close_f[bit];
++                            let [r0, r1] = [f0 >= window_from, f1 >= window_from];
++                            let [c0, c1] = [
++                                r0 && (p_frame == 0 || f0 != p_frame),
++                                r1 && (p_frame == 0 || f1 != p_frame),
++                            ];
++                            let by_frames = [
++                                r0 || r1,
++                                without_pause && (c0 || c1),
++                                time && r0 && r1,
++                                time_without_pause && c0 && c1,
++                            ];
++                            for (under, over) in kept.by_frames.iter_mut().zip(by_frames) {
++                                *under += u64::from(over);
++                            }
++                        }
++                    }
++                }
++                kept
++            })
++            .into_iter()
++            .fold(PacedPixels::default(), PacedPixels::join)
++    }
++
+     /// How many of the pixels with 7 runs or more from `window_from` on stay
+     /// over the limit under the lenient readings of [`EdgeAllowance`].
+     /// `closest` holds, for each frame from `window_from` on, the oldest
+@@ -2406,7 +2554,20 @@ impl Counter {
+         closest: &[FrameNumber],
+         bands: &Bands,
+     ) -> PacedPixels {
+-        self.materialize_from_bs_in(Some(bands));
++        if !self.bs.is_empty() {
++            let can_bs = self.bs.iter().all(|bs| {
++                bs.last_now < window_from
++                    || (usize::try_from(bs.last_now - window_from).unwrap_or(usize::MAX)
++                        < super::counting_bs::BS_RING_W
++                        && (bs.band_newest_pause < window_from
++                            || (bs.band_epoch != 0
++                                && bs.last_now.saturating_sub(bs.band_epoch) < 62)))
++            });
++            if can_bs {
++                return self.paced_pixels_from_bs(window_from, closest, bands);
++            }
++            self.materialize_from_bs_in(Some(bands));
++        }
+         self.settle_the_last_place(bands);
+         let last = PACED_RUNS - 2;
+         if self.heads.is_empty() || self.asked[last].newest < window_from {
+@@ -15730,6 +15891,10 @@ mod tests {
+                             bit_sliced_rings += 1;
+                             let got = slices.paced_pixels(from, &closest, &bands);
+                             assert_eq!(got, expected, "bit slices at {now}");
++                            assert!(
++                                slices.is_bitsliced(),
++                                "paced_pixels must preserve bit-sliced storage at {now}"
++                            );
+                         }
+                     }
+                 }
+diff --git a/crates/seizurecheck-core/src/flash/history.rs b/crates/seizurecheck-core/src/flash/history.rs
+index 9464476cb..e0659fe60 100644
+--- a/crates/seizurecheck-core/src/flash/history.rs
++++ b/crates/seizurecheck-core/src/flash/history.rs
+@@ -55,9 +55,14 @@ impl<T: Copy + Default> History<T> {
+         }
+     }
+ 
++    /// Maximum number of uniquely owned spare planes retained for reuse.
++    /// Covers both `batch.rs` (`MAX_BATCH_FRAMES = 7`) and 8-frame replay batch lookbacks without
++    /// starving `History::take_buffer` under single- or multi-rule-set replay.
++    const MAX_SPARES: usize = 16;
++
+     /// Recycles the plane when no other stage holds a reference.
+     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
+-        if self.spares.len() < 16
++        if self.spares.len() < Self::MAX_SPARES
+             && let Ok(buffer) = Arc::try_unwrap(plane)
+             && buffer.len() == self.pixels
+         {
+@@ -223,4 +228,13 @@ mod tests {
+         history.start_frame(4, 2);
+         assert_eq!(history.now().as_ptr(), evicted_ptr);
+     }
++
++    #[test]
++    fn recycle_caps_spares_at_max_spares() {
++        let mut history = History::<u16>::new(4);
++        for _ in 0..(History::<u16>::MAX_SPARES + 8) {
++            history.recycle(std::sync::Arc::new(vec![0_u16; 4]));
++        }
++        assert_eq!(history.spares.len(), History::<u16>::MAX_SPARES);
++    }
+ }
+diff --git a/crates/seizurecheck-core/src/flash/tier.rs b/crates/seizurecheck-core/src/flash/tier.rs
+index 9401e0ed2..d039a914d 100644
+--- a/crates/seizurecheck-core/src/flash/tier.rs
++++ b/crates/seizurecheck-core/src/flash/tier.rs
+@@ -561,6 +561,15 @@ impl RunStrengths {
+         self.bs_active
+     }
+ 
++    /// Releases per-pixel run-strength planes once Pass 1 has finished counting all frames.
++    pub(crate) fn release_pass1_buffers(&mut self) {
++        self.strong = Vec::new();
++        self.before = Vec::new();
++        self.run_strong = Vec::new();
++        self.bs_bands = Vec::new();
++        self.bs_active = false;
++    }
++
+     /// Unpacks `bs_bands` back into dense `strong` + `run_strong` when falling back to single-frame
+     /// or non-spill paths.
+     pub(crate) fn ensure_dense_synced(&mut self) {
+@@ -2874,4 +2883,24 @@ mod tests {
+             }
+         }
+     }
++
++    #[test]
++    fn run_strengths_release_pass1_buffers_frees_vectors() {
++        let limit = StrengthLimit {
++            change_cd_m2: 40,
++            comparison: crate::rule_set::Comparison::MoreThan,
++            bright_state_share: None,
++        };
++        let mut strengths = super::RunStrengths::new(256, limit);
++        assert_eq!(strengths.strong.len(), 256);
++        assert_eq!(strengths.before.len(), 256);
++        assert_ne!(strengths.run_strong.len(), 0);
++
++        strengths.release_pass1_buffers();
++        assert_eq!(strengths.strong.capacity(), 0);
++        assert_eq!(strengths.before.capacity(), 0);
++        assert_eq!(strengths.run_strong.capacity(), 0);
++        assert_eq!(strengths.bs_bands.capacity(), 0);
++        assert!(!strengths.bs_active);
++    }
+ }
+diff --git a/crates/seizurecheck-core/src/frame.rs b/crates/seizurecheck-core/src/frame.rs
+index b5643ee41..62a7d1a15 100644
+--- a/crates/seizurecheck-core/src/frame.rs
++++ b/crates/seizurecheck-core/src/frame.rs
+@@ -480,6 +480,23 @@ impl PlanePool {
+         Self::default()
+     }
+ 
++    /// Drops all cached plane buffers so idle Pass-1 frames do not stay resident across replay.
++    pub fn clear(&self) {
++        let mut guard = self
++            .buffers
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        guard.clear();
++        guard.shrink_to_fit();
++        drop(guard);
++        let mut guard_u8 = self
++            .buffers_u8
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        guard_u8.clear();
++        guard_u8.shrink_to_fit();
++    }
++
+     /// Returns a cleared buffer with capacity at least `len`, reusing a pooled one when available.
+     #[must_use]
+     pub fn take(&self, len: usize) -> Vec<u16> {
+@@ -798,4 +815,25 @@ mod tests {
+             frame_from(&pool, 8)
+         );
+     }
++
++    #[test]
++    fn plane_pool_clear_drops_cached_buffers() {
++        let pool = PlanePool::new();
++        let u16_buf = vec![0_u16; 64];
++        let u16_ptr = u16_buf.as_ptr();
++        let u8_buf = vec![0_u8; 64];
++        let u8_ptr = u8_buf.as_ptr();
++        pool.put(u16_buf);
++        pool.put_u8(u8_buf);
++
++        let reused_u16 = pool.take(64);
++        assert_eq!(reused_u16.as_ptr(), u16_ptr);
++        pool.put(reused_u16);
++        let reused_u8 = pool.take_u8(64);
++        assert_eq!(reused_u8.as_ptr(), u8_ptr);
++        pool.put_u8(reused_u8);
++
++        pool.clear();
++        assert_eq!(waiting(&pool), [0, 0]);
++    }
+ }
+diff --git a/crates/seizurecheck-core/src/pattern/detector.rs b/crates/seizurecheck-core/src/pattern/detector.rs
+index 4ae77edc0..f6c6ffba4 100644
+--- a/crates/seizurecheck-core/src/pattern/detector.rs
++++ b/crates/seizurecheck-core/src/pattern/detector.rs
+@@ -184,15 +184,30 @@ impl ReplayBatchWorkerScratch {
+ /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
+ /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
+ /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.
+-#[derive(Debug, Default)]
++#[derive(Debug)]
+ pub(crate) struct MapBufferPool {
+     full: std::sync::Mutex<Vec<(Vec<MapPixel>, [u64; 2])>>,
+     compact: std::sync::Mutex<Vec<Vec<MapPixel>>>,
++    max_pooled: usize,
++}
++
++impl Default for MapBufferPool {
++    fn default() -> Self {
++        Self::with_cap(Self::MAX_POOLED)
++    }
+ }
+ 
+ impl MapBufferPool {
+     const MAX_POOLED: usize = 8;
+ 
++    pub(crate) fn with_cap(max_pooled: usize) -> Self {
++        Self {
++            full: std::sync::Mutex::new(Vec::new()),
++            compact: std::sync::Mutex::new(Vec::new()),
++            max_pooled: max_pooled.min(Self::MAX_POOLED),
++        }
++    }
++
+     pub(crate) fn take_full(&self, len: usize) -> (Vec<MapPixel>, [u64; 2]) {
+         let maybe = self
+             .full
+@@ -215,7 +230,7 @@ impl MapBufferPool {
+             .full
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        if guard.len() < Self::MAX_POOLED {
++        if guard.len() < self.max_pooled {
+             guard.push((buf, dirty));
+         }
+     }
+@@ -236,7 +251,7 @@ impl MapBufferPool {
+             .compact
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        if guard.len() < Self::MAX_POOLED {
++        if guard.len() < self.max_pooled {
+             guard.push(buf);
+         }
+     }
+@@ -1215,6 +1230,7 @@ pub(crate) struct PatternDetector {
+     /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
+     pub(crate) pairs: Vec<u8>,
+     width: usize,
++    pixels: usize,
+     band: Band,
+     tiles: Tiles,
+     map: Arc<Vec<MapPixel>>,
+@@ -1293,6 +1309,7 @@ impl PatternDetector {
+             key,
+             pairs: vec![key.least_pairs],
+             width,
++            pixels,
+             band,
+             tiles,
+             map: Arc::new(vec![MapPixel::default(); pixels]),
+@@ -1363,6 +1380,20 @@ impl PatternDetector {
+     }
+ 
+     /// Releases heavy Pass-1 buffers when no pending measurement awaits `finish()`.
++    /// Releases Pass-1 full-frame `MapPixel` buffers (`map`, `roles`, `spare_map`, and
++    /// `recent.1.scratch_map`) while keeping `recent` frame history, `probe`, and `last_bound`
++    /// intact. Used at Pass-1 bounds startup and once a detector leaves `LastBound::OverMapped`.
++    pub(crate) fn release_bound_maps(&mut self) {
++        if !self.map.is_empty() {
++            self.map = Arc::new(Vec::new());
++        }
++        if !self.roles.is_empty() {
++            self.roles = Vec::new();
++        }
++        self.spare_map = None;
++        self.recent.clear_scratch_map();
++    }
++
+     pub(crate) fn release_pass1_buffers(&mut self) {
+         if self.pending.is_some() {
+             return;
+@@ -3654,7 +3685,7 @@ impl PatternDetector {
+     /// buffer of `expected_len` elements for in-place writing, returning the dirty-band mask of
+     /// the recycled buffer (or `[0; 2]` if freshly zero-allocated).
+     fn rotate_map_for_write(&mut self, has_before: bool) -> [u64; 2] {
+-        let expected_len = self.map.len();
++        let expected_len = self.pixels;
+         if has_before {
+             let old_before = core::mem::replace(&mut self.before, Arc::clone(&self.map));
+             let old_before_dirty = core::mem::replace(&mut self.band_has_before, self.band_has_map);
+diff --git a/crates/seizurecheck-core/src/pattern/detector/bounds.rs b/crates/seizurecheck-core/src/pattern/detector/bounds.rs
+index 5ac256ffc..f6c9c82e5 100644
+--- a/crates/seizurecheck-core/src/pattern/detector/bounds.rs
++++ b/crates/seizurecheck-core/src/pattern/detector/bounds.rs
+@@ -89,6 +89,12 @@ impl Clone for RecentScratch {
+ pub(super) struct RecentPlanes(VecDeque<RecentPlane>, RecentScratch);
+ 
+ impl RecentPlanes {
++    pub(super) fn clear_scratch_map(&mut self) {
++        if self.1.scratch_map.capacity() > 0 {
++            self.1.scratch_map = Vec::new();
++        }
++    }
++
+     fn push(&mut self, number: u32, data: RecentData, recycled: &mut Vec<BoundPlane>) {
+         if self.0.len() == RETAINED_PLANES
+             && let Some(evicted) = self.0.pop_front()
+@@ -209,6 +215,29 @@ impl PreScanScratch {
+         self.raster = Vec::new();
+         self.touched = Vec::new();
+     }
++
++    /// Releases cold fallback buffers *and* full-frame `CompactPlanes` (16.6 MiB at 1080p) when
++    /// returning a scratch buffer to the infrequently used `Ledger::bound_scratches` pool.
++    pub(crate) fn trim_for_idle_ledger(&mut self) {
++        self.trim_cold();
++        self.compact = scan::CompactPlanes::default();
++    }
++
++    /// Monotonic count of compact-plane scans executed with this scratch buffer.
++    pub(crate) const fn compact_uses(&self) -> u64 {
++        self.compact.uses()
++    }
++
++    /// Whether `compact` currently holds a heap allocation.
++    pub(crate) fn has_compact(&self) -> bool {
++        self.compact.is_allocated()
++    }
++
++    /// Releases `CompactPlanes` (16.6 MiB at 1080p) after a worker finishes a calm run of frames
++    /// without compact scans.
++    pub(crate) fn trim_compact(&mut self) {
++        self.compact = scan::CompactPlanes::default();
++    }
+ }
+ 
+ /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
+@@ -1754,6 +1783,7 @@ impl PatternDetector {
+     ) -> Option<(Dropped, u64)> {
+         match prescanned {
+             PreScanned::Empty => {
++                self.release_bound_maps();
+                 self.recent.push(number, RecentData::Empty, recycled);
+                 self.last_bound = LastBound::Empty;
+                 Some((Dropped::default(), 0))
+@@ -1761,6 +1791,7 @@ impl PatternDetector {
+             PreScanned::UnderCovered {
+                 present: mapped, ..
+             } => {
++                self.release_bound_maps();
+                 if mapped == Some(false) {
+                     self.recent.push(number, RecentData::Empty, recycled);
+                 } else {
+@@ -1775,11 +1806,13 @@ impl PatternDetector {
+                 Some((Dropped::default(), 0))
+             }
+             PreScanned::MappedZero(dropped) => {
++                self.release_bound_maps();
+                 self.recent.push(number, RecentData::Empty, recycled);
+                 self.last_bound = LastBound::UnderMapped(dropped);
+                 Some((dropped, 0))
+             }
+             PreScanned::UnderMapped { dropped, presence } => {
++                self.release_bound_maps();
+                 self.recent
+                     .push(number, RecentData::Presence(presence), recycled);
+                 self.last_bound = LastBound::UnderMapped(dropped);
+@@ -1885,6 +1918,7 @@ impl PatternDetector {
+                 Some((dropped, mapped - mature))
+             }
+             PreScanned::Unresolved(mapped) => {
++                self.release_bound_maps();
+                 if mapped == Some(false) {
+                     self.recent.push(number, RecentData::Empty, recycled);
+                 } else if mapped.is_some() {
+@@ -2429,8 +2463,8 @@ impl PatternDetector {
+         scratch_map: &mut Vec<MapPixel>,
+     ) -> Arc<Vec<u32>> {
+         // Preserve the current map for repeated frames while scanning an older picture.
+-        if scratch_map.len() != self.map.len() {
+-            scratch_map.resize(self.map.len(), MapPixel::default());
++        if scratch_map.len() != self.pixels {
++            scratch_map.resize(self.pixels, MapPixel::default());
+         }
+         let mut scratch_arc = Arc::new(core::mem::take(scratch_map));
+         core::mem::swap(&mut self.map, &mut scratch_arc);
+@@ -2564,7 +2598,7 @@ impl PatternDetector {
+             .saturating_sub(1)
+             .max(1);
+         let width = self.width;
+-        let height = self.map.len() / width;
++        let height = self.pixels / width;
+         let band = self.band;
+         let critical = self.key.critical_difference;
+         let least_pairs = self.key.least_pairs;
+@@ -2583,6 +2617,7 @@ impl PatternDetector {
+              recent: &mut RecentPlanes,
+              scratch_pool: &mut Vec<PreScanScratch>,
+              recycled: &mut Vec<BoundPlane>| {
++                const MAX_BOUND_SCRATCHES: usize = 2;
+                 if range.is_empty() {
+                     return;
+                 }
+@@ -2669,27 +2704,44 @@ impl PatternDetector {
+                     }
+                     impl Drop for ScratchGuard<'_> {
+                         fn drop(&mut self) {
+-                            if let Some(sc) = self.scratch.take() {
+-                                self.pool
++                            if let Some(mut sc) = self.scratch.take() {
++                                sc.trim_for_idle_ledger();
++                                let mut guard = self
++                                    .pool
+                                     .lock()
+-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                                    .push(sc);
++                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
++                                if guard.len() < MAX_BOUND_SCRATCHES {
++                                    guard.push(sc);
++                                }
+                             }
+                         }
+                     }
++                    let n_chunks = to_scan.len().min(MAX_BOUND_SCRATCHES);
++                    let mut chunks: Vec<Vec<_>> = (0..n_chunks).map(|_| Vec::new()).collect();
++                    for (idx, item) in to_scan.into_iter().enumerate() {
++                        chunks[idx % n_chunks].push(item);
++                    }
+                     let pool_mtx = std::sync::Mutex::new(core::mem::take(scratch_pool));
+-                    let out = par_bands.run(to_scan, |item| {
+-                        let checked_out = pool_mtx
+-                            .lock()
+-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                            .pop()
+-                            .unwrap_or_default();
+-                        let mut guard = ScratchGuard {
+-                            pool: &pool_mtx,
+-                            scratch: Some(checked_out),
+-                        };
+-                        scan_one(guard.scratch.as_mut().expect("checked out"), item)
+-                    });
++                    let out: Vec<ScannedPresence> = par_bands
++                        .run(chunks, |chunk| {
++                            let checked_out = pool_mtx
++                                .lock()
++                                .unwrap_or_else(std::sync::PoisonError::into_inner)
++                                .pop()
++                                .unwrap_or_default();
++                            let mut guard = ScratchGuard {
++                                pool: &pool_mtx,
++                                scratch: Some(checked_out),
++                            };
++                            let scratch = guard.scratch.as_mut().expect("checked out");
++                            chunk
++                                .into_iter()
++                                .map(|item| scan_one(scratch, item))
++                                .collect::<Vec<_>>()
++                        })
++                        .into_iter()
++                        .flatten()
++                        .collect();
+                     *scratch_pool = pool_mtx
+                         .into_inner()
+                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+@@ -2700,9 +2752,16 @@ impl PatternDetector {
+                         .into_iter()
+                         .map(|item| scan_one(&mut scratch, item))
+                         .collect();
+-                    scratch_pool.push(scratch);
++                    scratch.trim_for_idle_ledger();
++                    if scratch_pool.len() < MAX_BOUND_SCRATCHES {
++                        scratch_pool.push(scratch);
++                    }
+                     out
+                 };
++                scratch_pool.truncate(MAX_BOUND_SCRATCHES);
++                for sc in &mut *scratch_pool {
++                    sc.trim_for_idle_ledger();
++                }
+                 for past in range {
+                     let frame = &mut recent.0[(past - start) as usize];
+                     if let RecentData::Luminance(plane, _) = &frame.data {
+@@ -2800,7 +2859,7 @@ impl PatternDetector {
+         if let Some(mature) = result
+             && trial
+             && exceeds(mature)
+-            && mature <= self.map.len() as u64 * 2 / 5
++            && mature <= self.pixels as u64 * 2 / 5
+         {
+             if prescanned {
+                 let Some(last_hist) = self.probe.history.back() else {
+@@ -4920,4 +4979,264 @@ mod tests {
+         scratch.trim_cold();
+         assert_eq!(scratch.dot_rows, [42]);
+     }
++
++    #[test]
++    fn mature_pixels_caps_bound_scratch_pool_and_trims_cold_buffers() {
++        use crate::pattern::detector::DetectorKey;
++        use crate::pattern::still::GreyCodes;
++        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
++        use crate::rule_set::CriticalDifference;
++        use crate::viewing_condition::ViewingCondition;
++        use core::num::NonZeroUsize;
++
++        let width: usize = 320;
++        let height: usize = 180;
++        let band = crate::pattern::Band::new(
++            ViewingCondition::Default,
++            u32::try_from(width).unwrap(),
++            u32::try_from(height).unwrap(),
++        );
++        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
++        let lo = cd(10);
++        let hi = cd(120);
++        let critical = CriticalDifference {
++            least_change_cd_m2: 20,
++            darker_state_below_cd_m2: Some(160),
++            bright_state_contrast: None,
++        };
++        let key = DetectorKey {
++            photometry: 0,
++            critical_difference: critical,
++            least_pairs: 5,
++            checkerboards_exempt: true,
++            time_on_screen: Interval::fraction(1, 2),
++        };
++        let bands = Bands::with_threads(width, NonZeroUsize::new(8).unwrap()).unwrap();
++        let mut timeline = Timeline::new(TimeBase::new(1, 25).unwrap());
++        let grey = GreyCodes::new((0_u32..256).map(cd).collect());
++        let mut det = PatternDetector::new(key, band, width, width * height, grey);
++        let mut staging = Staging::default();
++        // Pre-seed with 6 dirty scratches to verify the pool caps at 2 and trims every entry.
++        let mut scratch_pool: Vec<PreScanScratch> = (0..6)
++            .map(|_| PreScanScratch {
++                exact_u32: vec![1; 1024],
++                raster: vec![[1, 2, 3, 4]; 64],
++                ..Default::default()
++            })
++            .collect();
++        let mut recycled = Vec::new();
++        let half_p = usize::try_from(band.finest.div_ceil(2 * crate::pattern::band::PERIOD_UNITS))
++            .unwrap()
++            .max(4);
++        let mut stripe_plane = vec![lo; width * height];
++        for y in 0..height {
++            for x in 0..width {
++                if (x / half_p) % 2 == 0 {
++                    stripe_plane[y * width + x] = hi;
++                }
++            }
++        }
++        // Push 20 unique luminance frames so compact_recent_range fans out across all 8 threads.
++        for i in 0..20_u32 {
++            timeline.push(i64::from(i));
++            let mut frame = stripe_plane.clone();
++            frame[usize::try_from(i).unwrap()] = cd(20 + i);
++            det.recent.push(
++                i + 1,
++                RecentData::Luminance(BoundPlane::Exact(Arc::new(frame)), None),
++                &mut recycled,
++            );
++        }
++        let end = timeline.end_of_newest();
++        let _ = det.scan_map(
++            &stripe_plane,
++            false,
++            &bands,
++            &mut staging.chains,
++            &mut staging.samples,
++            &mut staging.dot_rows,
++        );
++        let mature = det.mature_pixels(
++            20,
++            &timeline,
++            end,
++            &bands,
++            None,
++            &mut staging,
++            &mut scratch_pool,
++            &mut recycled,
++            &|_| false,
++        );
++        assert!(mature.unwrap_or(0) > 0);
++        assert!(
++            scratch_pool.len() <= 2,
++            "compact_recent_range must cap bound_scratches at 2, got {}",
++            scratch_pool.len()
++        );
++        for sc in &scratch_pool {
++            assert_eq!(sc.exact_u32.capacity(), 0);
++            assert_eq!(sc.raster.capacity(), 0);
++            assert!(
++                sc.compact.iter().all(|p| p.capacity() == 0),
++                "idle bound_scratches must release CompactPlanes"
++            );
++        }
++    }
++
++    #[test]
++    fn release_bound_maps_drops_idle_maps_and_recovers_on_scan() {
++        use crate::pattern::still::GreyCodes;
++        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
++        use crate::rule_set::CriticalDifference;
++        use crate::viewing_condition::ViewingCondition;
++
++        let width: usize = 64;
++        let height: usize = 64;
++        let band = crate::pattern::Band::new(
++            ViewingCondition::Default,
++            u32::try_from(width).unwrap(),
++            u32::try_from(height).unwrap(),
++        );
++        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
++        let critical = CriticalDifference {
++            least_change_cd_m2: 20,
++            darker_state_below_cd_m2: Some(160),
++            bright_state_contrast: None,
++        };
++        let key = crate::pattern::DetectorKey {
++            photometry: 0,
++            critical_difference: critical,
++            least_pairs: 5,
++            checkerboards_exempt: false,
++            time_on_screen: Interval::fraction(1, 25),
++        };
++        let grey = GreyCodes::new((0_u32..256).map(cd).collect());
++        let mut det = PatternDetector::new(key, band, width, width * height, grey);
++        assert_eq!(det.map.len(), width * height);
++        det.release_bound_maps();
++        assert_eq!(det.map.len(), 0);
++        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
++
++        let mut timeline = Timeline::new(TimeBase::new(1, 25).unwrap());
++        timeline.push(0);
++        timeline.push(1);
++        let bands = Bands::new(width);
++        let mut staging = Staging::default();
++        let mut scratch_pool = Vec::new();
++        let mut recycled = Vec::new();
++        let bp = BoundPlane::Exact(Arc::new(vec![cd(50); width * height]));
++        let blocks = Arc::new(Vec::new());
++        let om = PreScanned::OverMapped {
++            dropped: Dropped::default(),
++            mapped: 1000,
++            map: vec![MapPixel::default(); width * height],
++            roles: vec![TileRole::default(); det.tiles.count()],
++            active_rows: vec![0; height.div_ceil(64)],
++            active_cols: vec![0; width.div_ceil(64)],
++            needs_cross_check: false,
++        };
++        let _ = det.apply_prescanned_bound(
++            1,
++            &timeline,
++            Some(2),
++            &bp,
++            &blocks,
++            om,
++            None,
++            &bands,
++            None,
++            &mut staging,
++            &mut scratch_pool,
++            &mut recycled,
++            &|_| false,
++        );
++        assert_eq!(det.map.len(), width * height);
++
++        let _ = det.apply_prescanned_bound(
++            2,
++            &timeline,
++            Some(3),
++            &bp,
++            &blocks,
++            PreScanned::Empty,
++            None,
++            &bands,
++            None,
++            &mut staging,
++            &mut scratch_pool,
++            &mut recycled,
++            &|_| false,
++        );
++        assert_eq!(det.map.len(), 0);
++        assert_eq!(det.roles.capacity(), 0);
++        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
++
++        // `scan_map` must still re-allocate cleanly from `self.pixels` after release.
++        let plane = vec![cd(50); width * height];
++        let _ = det.scan_map(
++            &plane,
++            false,
++            &bands,
++            &mut staging.chains,
++            &mut staging.samples,
++            &mut staging.dot_rows,
++        );
++        assert_eq!(det.map.len(), width * height);
++    }
++
++    #[test]
++    fn prescan_scratch_compact_uses_and_trim_compact() {
++        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
++        use crate::rule_set::CriticalDifference;
++        use crate::viewing_condition::ViewingCondition;
++
++        let width: usize = 160;
++        let height: usize = 96;
++        let band = crate::pattern::Band::new(
++            ViewingCondition::Default,
++            u32::try_from(width).unwrap(),
++            u32::try_from(height).unwrap(),
++        );
++        let cd = |v: u32| v * LUMINANCE_UNITS_PER_CD_M2;
++        let critical = CriticalDifference {
++            least_change_cd_m2: 20,
++            darker_state_below_cd_m2: Some(160),
++            bright_state_contrast: None,
++        };
++        let mut sc = PreScanScratch::default();
++        assert!(!sc.has_compact());
++        assert_eq!(sc.compact_uses(), 0);
++
++        let half_p = usize::try_from(band.finest.div_ceil(2 * crate::pattern::band::PERIOD_UNITS))
++            .unwrap()
++            .max(4);
++        let mut plane = vec![cd(10); width * height];
++        for y in 0..height {
++            for x in 0..width {
++                if (x / half_p) % 2 == 0 {
++                    plane[y * width + x] = cd(200);
++                }
++            }
++        }
++        let mut lines = scan::BoundLines::new(width, height);
++        let mut cache = scan::EdgeCache::default();
++        cache.reset(&lines);
++        let _ = scan::compact_planes_presence_view(
++            &mut sc.compact,
++            width,
++            PlaneView::exact(&plane),
++            critical,
++            &band,
++            &cache,
++            &mut lines,
++            5,
++            false,
++            None,
++            Some(&mut sc.fine_mask),
++        );
++        assert!(sc.has_compact());
++        assert_eq!(sc.compact_uses(), 1);
++        sc.trim_compact();
++        assert!(!sc.has_compact());
++    }
+ }
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index b9112e029..1ef64224e 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -3026,6 +3026,19 @@ pub(crate) struct CompactPlanes {
+     planes: [Vec<u16>; 4],
+     dirty_bands: [Vec<u64>; 4],
+     valid_dims: (usize, usize),
++    uses: u64,
++}
++
++impl CompactPlanes {
++    /// Whether any compact plane currently holds a heap allocation.
++    pub(crate) fn is_allocated(&self) -> bool {
++        self.planes.iter().any(|p| p.capacity() > 0)
++    }
++
++    /// Monotonic counter incremented each time a compact plane scan runs.
++    pub(crate) const fn uses(&self) -> u64 {
++        self.uses
++    }
+ }
+ 
+ impl PartialEq for CompactPlanes {
+@@ -3329,7 +3342,9 @@ fn compact_planes_impl(
+         planes: output,
+         dirty_bands,
+         valid_dims,
++        uses,
+     } = compact_out;
++    *uses = uses.wrapping_add(1);
+     let mut updated = Vec::new();
+     let (earlier, dirty) = match peer {
+         Some((cache, tiles)) => (Some(cache), tiles),
+@@ -12652,6 +12667,19 @@ pub(crate) struct Staging {
+     pub(super) witness_scratch: Option<Box<super::detector::PreScanScratch>>,
+ }
+ 
++impl Staging {
++    /// Releases large cold fallback buffers (`chains`, `samples`, large `dot_rows`,
++    /// `witness_scratch`) while keeping hot `bound_lines` and `tracks` warm for replay.
++    pub(crate) fn trim_cold(&mut self) {
++        self.chains = None;
++        self.samples = Vec::new();
++        if self.dot_rows.capacity() > 65_536 {
++            self.dot_rows = Vec::new();
++        }
++        self.witness_scratch = None;
++    }
++}
++
+ /// The lines of one direction, in the order of [`lines`], and where each one's samples lie when
+ /// they lie end to end.
+ #[derive(Debug)]
+@@ -18430,4 +18458,19 @@ pub(crate) mod tests {
+             }
+         }
+     }
++
++    #[test]
++    fn staging_trim_cold_releases_fallback_buffers() {
++        let mut staging = super::Staging {
++            samples: vec![super::ChainSample::default(); 256],
++            dot_rows: vec![0_u32; 100_000],
++            ..Default::default()
++        };
++
++        staging.trim_cold();
++        assert_eq!(staging.samples.capacity(), 0);
++        assert_eq!(staging.dot_rows.capacity(), 0);
++        assert!(staging.chains.is_none());
++        assert!(staging.witness_scratch.is_none());
++    }
+ }
+diff --git a/crates/seizurecheck-core/src/pattern/still.rs b/crates/seizurecheck-core/src/pattern/still.rs
+index 1b0d577e4..5bb865611 100644
+--- a/crates/seizurecheck-core/src/pattern/still.rs
++++ b/crates/seizurecheck-core/src/pattern/still.rs
+@@ -93,7 +93,7 @@ const HELD: u8 = 1;
+ const LIGHT: u8 = 2;
+ 
+ /// Maximum number of recycled grey-code planes kept per [`GreyCodePool`].
+-const GREY_CODE_POOL_MAX: usize = 24;
++const GREY_CODE_POOL_MAX: usize = 12;
+ 
+ /// Thread-safe reusable buffer pool for precomputed [`GreyCodePlane`]s across replay batches.
+ #[derive(Debug, Default)]
+@@ -1053,6 +1053,7 @@ pub(crate) struct FusedHoldOutcome {
+ pub(crate) struct Stillness {
+     tiles: Tiles,
+     width: usize,
++    pixels: usize,
+     grey: GreyCodes,
+     /// Per pixel, [`HELD`] while it is a pattern pixel or was one a gap ago, with [`LIGHT`] when
+     /// its stripe was light at its last showing.
+@@ -1182,35 +1183,36 @@ impl Stillness {
+ 
+     /// The stage for frames of `pixels` pixels in rows of `width`, with the tiles `tiles` and
+     /// the grey codes of the detector's photometric model.
++    ///
++    /// Heavy per-pixel and per-tile scratch planes stay unallocated until the first detailed
++    /// observation, so Pass-1 bounds-only detectors and motion-synced peer detectors hold no
++    /// unused stillness buffers.
+     pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize, grey: GreyCodes) -> Self {
+-        let height = pixels / width;
+-        let num_bands = height.div_ceil(BAND_ROWS);
+-        let col_words = tiles.columns.div_ceil(64);
+         let chunk_width = width.div_ceil(64).max(1);
+         let num_chunks = width.div_ceil(chunk_width);
+-        let total_chunks = num_bands * num_chunks;
+         Self {
+             tiles,
+             width,
++            pixels,
+             grey,
+-            held: vec![0; pixels],
+-            held_col_vertical_edges: vec![0; col_words],
++            held: Vec::new(),
++            held_col_vertical_edges: Vec::new(),
+             hold_through: 0,
+             before: Vec::new(),
+             now: Vec::new(),
+             code_state: CodeState::Empty,
+             reference: Vec::new(),
+             reference_at: 0,
+-            sums: vec![Sums::default(); tiles.count()],
++            sums: Vec::new(),
+             active_tiles: Vec::new(),
+-            active_rows: vec![false; tiles.rows],
++            active_rows: Vec::new(),
+             active_row_bounds: (0, 0),
+             active_col_bounds: (0, 0),
+-            horiz_around: vec![Around::default(); tiles.count()],
+-            col_acc: vec![Around::default(); tiles.columns],
+-            around: vec![Around::default(); tiles.count()],
+-            col_tile: (0..width).map(|c| c / tiles.side).collect(),
+-            row_tile: (0..height).map(|r| r / tiles.side).collect(),
++            horiz_around: Vec::new(),
++            col_acc: Vec::new(),
++            around: Vec::new(),
++            col_tile: Vec::new(),
++            row_tile: Vec::new(),
+             frames: VecDeque::new(),
+             alt_traces: Vec::new(),
+             last_floor: None,
+@@ -1220,15 +1222,15 @@ impl Stillness {
+             held_stale: false,
+             skip_ambiguous: false,
+             spare: Vec::new(),
+-            within: vec![[false; SERIES]; tiles.count()],
++            within: Vec::new(),
+             still: vec![Still::default(); tiles.count()],
+             row_parts: Vec::new(),
+             col_parts: Vec::new(),
+             band_any_held: [0; 2],
+-            tile_any_held: vec![0; tiles.count().div_ceil(64)],
++            tile_any_held: Vec::new(),
+             chunk_width,
+             num_chunks,
+-            band_held_chunks: vec![0; num_bands],
++            band_held_chunks: Vec::new(),
+             now_codes: None,
+             before_codes: None,
+             ref_codes: None,
+@@ -1239,10 +1241,43 @@ impl Stillness {
+             now_gen: 0,
+             before_gen: 0,
+             ref_gen: 0,
+-            now_chunk_gen: vec![0; total_chunks],
+-            before_chunk_gen: vec![0; total_chunks],
+-            ref_chunk_gen: vec![0; total_chunks],
++            now_chunk_gen: Vec::new(),
++            before_chunk_gen: Vec::new(),
++            ref_chunk_gen: Vec::new(),
++        }
++    }
++
++    /// Allocates per-pixel and per-tile stillness working buffers lazily on the first detailed
++    /// observation.
++    fn ensure_allocated(&mut self) {
++        if self.held.len() == self.pixels || self.pixels == 0 {
++            return;
+         }
++        let pixels = self.pixels;
++        let width = self.width;
++        let height = pixels / width;
++        let num_bands = height.div_ceil(BAND_ROWS);
++        let col_words = self.tiles.columns.div_ceil(64);
++        let tile_count = self.tiles.count();
++        let total_chunks = num_bands * self.num_chunks;
++        self.held = vec![0; pixels];
++        self.held_col_vertical_edges = vec![0; col_words];
++        self.sums = vec![Sums::default(); tile_count];
++        self.active_rows = vec![false; self.tiles.rows];
++        self.horiz_around = vec![Around::default(); tile_count];
++        self.col_acc = vec![Around::default(); self.tiles.columns];
++        self.around = vec![Around::default(); tile_count];
++        self.col_tile = (0..width).map(|c| c / self.tiles.side).collect();
++        self.row_tile = (0..height).map(|r| r / self.tiles.side).collect();
++        self.within = vec![[false; SERIES]; tile_count];
++        if self.still.len() != tile_count {
++            self.still = vec![Still::default(); tile_count];
++        }
++        self.tile_any_held = vec![0; tile_count.div_ceil(64)];
++        self.band_held_chunks = vec![0; num_bands];
++        self.now_chunk_gen = vec![0; total_chunks];
++        self.before_chunk_gen = vec![0; total_chunks];
++        self.ref_chunk_gen = vec![0; total_chunks];
+     }
+ 
+     /// Whether no pixel is currently held (`CodeState::Empty`).
+@@ -1450,6 +1485,7 @@ impl Stillness {
+         any_held_exact: Option<bool>,
+         bands: &Bands,
+     ) {
++        self.ensure_allocated();
+         let reset_empty = |this: &mut Self| {
+             this.code_state = CodeState::Empty;
+             this.held_col_vertical_edges.fill(0);
+@@ -2104,6 +2140,7 @@ impl Stillness {
+         peer: Option<&Self>,
+         bands: &Bands,
+     ) -> FusedHoldOutcome {
++        self.ensure_allocated();
+         if self.held_stale {
+             self.held.fill(0);
+             self.band_any_held = [0; 2];
+@@ -5974,6 +6011,12 @@ mod tests {
+         );
+     }
+ 
++    fn allocated_stillness(tiles: Tiles) -> Stillness {
++        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
++        st.ensure_allocated();
++        st
++    }
++
+     #[test]
+     fn far_history_elision_joint_neighbor_ambiguity_caught() {
+         use super::{
+@@ -6011,7 +6054,7 @@ mod tests {
+         // under both axes (so `still[v]` is ALWAYS `false`), while `v`'s `own` edge is `Value`
+         // under primary (`still[u].in_place = true`) and `Jumped` under alt (`still[u].in_place = false`).
+         // Only a neighbor-aware check catches that `still[u]` flips!
+-        let mut st = Stillness::new(tiles, 80, 80 * 80, grey());
++        let mut st = allocated_stillness(tiles);
+         let mut kept_tiles = vec![Entry::default(); tiles.count()];
+         kept_tiles[12] = make_entry(0, all_ok);
+         kept_tiles[13] = make_entry(0, no_around_place);
+@@ -6034,7 +6077,7 @@ mod tests {
+         // Case 2: Two adjacent ambiguous tiles `v1 = (2, 2)` (12) and `v2 = (2, 3)` (13), where
+         // each tile's primary `within` has all true, and each tile's alt fails `OWN_DIFFERENCE`
+         // (leaving `in_place` true but flipping `unchanged` on both tiles jointly).
+-        let mut st2 = Stillness::new(tiles, 80, 80 * 80, grey());
++        let mut st2 = allocated_stillness(tiles);
+         let mut kept_tiles2 = vec![Entry::default(); tiles.count()];
+         kept_tiles2[12] = make_entry(0, all_ok);
+         kept_tiles2[13] = make_entry(0, all_ok);
+@@ -6062,7 +6105,7 @@ mod tests {
+         // on `AROUND_DIFFERENCE` / `OWN_DIFFERENCE`, BUT an unambiguous shared neighbor `w = (2, 1)`
+         // (index 11) and `w2 = (2, 4)` (index 14) already force `in_place = false` for ALL affected
+         // tiles (`11, 12, 13, 14`) -> `still_min == still_max == Still::default()` -> MUST NOT flag!
+-        let mut st3 = Stillness::new(tiles, 80, 80 * 80, grey());
++        let mut st3 = allocated_stillness(tiles);
+         let mut kept_tiles3 = vec![Entry::default(); tiles.count()];
+         let mut fixed_fail = all_ok;
+         fixed_fail[0] = Known::Jumped;
+@@ -6777,4 +6820,42 @@ mod tests {
+             assert_eq!(got[t], expected, "tile {t} frame-outer show mismatch");
+         }
+     }
++
++    #[test]
++    fn stillness_defers_working_buffers_until_first_observation() {
++        let width = 32;
++        let height = 32;
++        let pixels = width * height;
++        let tiles = Tiles::new(16, width, height);
++        let mut stillness = Stillness::new(tiles, width, pixels, grey());
++        assert_eq!(stillness.held.capacity(), 0);
++        assert_eq!(stillness.sums.capacity(), 0);
++        assert_eq!(stillness.around.capacity(), 0);
++        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
++        assert_eq!(stillness.still().len(), tiles.count());
++
++        let map = vec![MapPixel::default(); pixels];
++        let last = vec![0_u32; pixels];
++        let luminance = vec![0_u32; pixels];
++        stillness.observe(
++            Observed {
++                number: 1,
++                map: &map,
++                last: &last,
++                gap_from: 1,
++                memory_from: 1,
++                luminance: &luminance,
++                least_change: 1,
++            },
++            &Bands::new(width),
++        );
++        assert_eq!(stillness.held.len(), pixels);
++        assert_eq!(stillness.sums.len(), tiles.count());
++
++        stillness.release_pass1_buffers();
++        assert_eq!(stillness.held.capacity(), 0);
++        assert_eq!(stillness.sums.capacity(), 0);
++        assert_eq!(stillness.around.capacity(), 0);
++        assert_eq!(stillness.now_chunk_gen.capacity(), 0);
++    }
+ }
