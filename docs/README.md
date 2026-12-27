@@ -668,7 +668,9 @@ The program:
   the HTML report are compressed at the fast level of the `png` crate
 - [ADR 0672](adr/0672-the-pictures-of-the-html-report-are-encoded-ahead-of-the-writer.md): threads
   read and encode the pictures of the HTML report shortly before the writer needs them; narrows
-  ADR 0642
+  ADR 0642, narrowed by ADR 0677
+- [ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md): these threads no
+  longer take turns to read from the temporary file of the pictures; narrows ADR 0672
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454, ADR 0671 and ADR 0674.
 - [ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md): the pictures for the HTML report

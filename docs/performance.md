@@ -2989,6 +2989,13 @@ Two trials showed less. On a hosted runner, whose disk is slower, it took 11.3 t
 10.7 to 11.0 s with helpers. With 7,000 pictures and room for 16, when the first machine was short of
 memory, it took 8.4 and 11.8 s with one thread, 8.4 and 9.4 s with helpers.
 
+On the evening of 2026-12-27 a trial build with the helpers checked the whole film with all six rule sets and
+24 threads in 993 s, on a machine with little other work. Writing the report of 6.0 GB took about the last 7 s.
+In the first two of them the last look at the file ran beside it. After that the writer and the four helpers
+together kept about one processor busy, so they mostly waited. The helpers still took turns to read from the file
+of the pictures. [ADR 0677](adr/0677-the-pictures-of-the-html-report-are-read-side-by-side.md) ends that. What
+it saves is not measured yet.
+
 ### Rectangles near the limit of extended flashing
 
 A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
