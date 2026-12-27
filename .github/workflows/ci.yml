@@ -15,8 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "program-pairstripes", ref: 51db049849c3b644ff88267b4b8f8386bb75cafa}
-          - {issue: head, what: "lint", ref: 51db049849c3b644ff88267b4b8f8386bb75cafa}
+          - {issue: head, what: "narrow", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "lint", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "core-analysis", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "core-pattern", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "core-rest", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "agreement", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: head, what: "cli-steps", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: fault1, what: "fault-scans", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: fault2, what: "fault-scans", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
+          - {issue: fault3, what: "fault-scans", ref: 090197f6ede3f72d33a6574e53cb87a49836f1b3}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
