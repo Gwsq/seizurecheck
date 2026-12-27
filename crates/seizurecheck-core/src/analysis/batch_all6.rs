@@ -10032,11 +10032,6 @@ fn prepare_fused_snaps_band_plan<'a>(
     }
     for (j_idx, bjob) in bounds_jobs.iter().enumerate() {
         bounds_by_frame[bjob.f].push(j_idx);
-        let fbit = 1_u32 << (bjob.f & 31);
-        ci_frame_mask[bjob.ci] |= fbit;
-        if let Some(pi) = bjob.parent_ci {
-            ci_frame_mask[pi] |= fbit;
-        }
         let c_st = &*p1_countings[ctx.ci_to_p1[bjob.ci].expect("bounds counting in p1_countings")];
         let p_st = bjob
             .parent_ci
@@ -10051,6 +10046,8 @@ fn prepare_fused_snaps_band_plan<'a>(
             }
         }
     }
+    // Bounds alone start no walker. They mostly read few blocks, each counted back by itself, and
+    // a walker steps every block of the band.
     let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
     FusedSnapsBandPlan {
         ctx,
@@ -10083,34 +10080,22 @@ fn bounds_at_frame_bs_band(
 ) -> Option<Bounds> {
     let blocks_per_row = width / 64;
     let thresh = place + 1;
-    let use_fast_cnt = self_cnt.is_some() && (parent.is_none() || parent_cnt.is_some());
-    let self_dp = (!use_fast_cnt).then(|| bs.build_delta_plan(target_frame, target_wf));
-    let parent_dp = (!use_fast_cnt)
-        .then(|| parent.map(|(p, _)| p.build_delta_plan(target_frame, target_wf)))
-        .flatten();
+    let self_dp = self_cnt
+        .is_none()
+        .then(|| bs.build_delta_plan(target_frame, target_wf));
+    let parent_dp = parent
+        .filter(|_| parent_cnt.is_none())
+        .map(|(p, _)| p.build_delta_plan(target_frame, target_wf));
     let block_mask = |row: usize, bx: usize| -> u64 {
         let blk = row * blocks_per_row + bx;
-        if use_fast_cnt {
-            let c = match parent {
-                Some((_, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => {
-                    &parent_cnt.expect("parent cnt")[blk]
-                }
-                _ => &self_cnt.expect("self cnt")[blk],
-            };
-            crate::flash::counting_bs::cnt_ge_mask(c, thresh)
-        } else {
-            match parent {
-                Some((p, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => p
-                    .active_mask_with_plan(
-                        blk,
-                        parent_dp.as_ref().expect("parent delta plan"),
-                        thresh,
-                    ),
-                _ => bs.active_mask_with_plan(
-                    blk,
-                    self_dp.as_ref().expect("self delta plan"),
-                    thresh,
-                ),
+        let (band, cnt, dp) = match parent {
+            Some((p, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => (p, parent_cnt, &parent_dp),
+            _ => (bs, self_cnt, &self_dp),
+        };
+        match cnt {
+            Some(cnt) => crate::flash::counting_bs::cnt_ge_mask(&cnt[blk], thresh),
+            None => {
+                band.active_mask_with_plan(blk, dp.as_ref().expect("plan without counts"), thresh)
             }
         }
     };
@@ -10345,8 +10330,8 @@ impl<'a> SnapCountings<'a> {
         .then_some(source)
     }
 
-    /// Steps the running counts of a source back to one frame, for the counters that more than
-    /// one frame reads.
+    /// Steps the running counts of a source back to one frame, for the counters that the snapshots
+    /// of more than one frame read.
     fn step_to(&mut self, source: &SnapSource<'a>, frame: FrameNumber, window_from: FrameNumber) {
         for (ci, counting) in core::iter::once((source.ci, source.own)).chain(source.parent) {
             if self.ci_use_walker[ci]
@@ -10686,7 +10671,7 @@ fn run_fused_snaps_on_band(
             }
         }
 
-        // The bounds of the frame, from the counts already stepped to it above.
+        // The bounds of the frame, from running counts where a counter has them.
         for &j_idx in &fp.bounds_by_frame[f] {
             let bjob = &fs.bounds_jobs[j_idx];
             let Some(source) =
@@ -13943,6 +13928,183 @@ mod tests {
         );
     }
 
+    /// 24 frames of tiles that flash by different amounts, in luminance or red. Some skip a change.
+    fn tiles_that_flash_differently(width: usize, height: usize) -> (FrameFormat, Vec<Frame>) {
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 24).expect("24fps");
+        let frames = (0..24_i64)
+            .map(|pts| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let tile = (row / 24) * 31 + (col / 40) * 5;
+                    let bright = pts % 2 == 0;
+                    match (pts, tile % 7) {
+                        // Weak changes that turn strong late in the batch, after the tile is
+                        // over the limit, so that an earlier frame needs the older tier.
+                        (_, 6) if bright => (if pts < 18 { 114 } else { 235 }, 128, 128),
+                        (_, 6) => (18, 128, 128),
+                        (0, _) => (16, 128, 128),
+                        (1, _) => (220, 120, 140),
+                        (2, _) => (20, 128, 128),
+                        (_, 0) if pts % 5 == 0 => (60, 128, 128),
+                        // Too dark a red for a change under Ofcom, but not under ITU-R, so
+                        // the red counter of the one parts from that of the other there.
+                        (_, 1) if bright && pts < 8 && tile % 14 == 1 => (24, 122, 140),
+                        (_, 1) if bright => (82, 90, 240),
+                        (_, 2) if bright => (90, 128, 128),
+                        (_, 3) if bright && col % 3 == 0 => (170, 128, 128),
+                        (_, 4) if pts > 12 => (128, 128, 128),
+                        // Both states are bright, which only NHK/JBA counts.
+                        (_, 5) => (if bright { 235 } else { 218 }, 128, 128),
+                        _ if bright => (235, 128, 128),
+                        _ => (18, 128, 128),
+                    }
+                })
+            })
+            .collect();
+        (format, frames)
+    }
+
+    /// The bounds of an earlier frame against the counters of the whole frame, with each block
+    /// counted back by itself, from running counts, and from a mix of both.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of bounds and four ways to read it"
+    )]
+    fn bounds_of_earlier_frames_match_with_and_without_running_counts() {
+        let (width, height) = (384_usize, 256_usize);
+        let (format, frames) = tiles_that_flash_differently(width, height);
+        let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
+        let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
+        let k = prep.plan.frames.len();
+        let counts = &prep.plan.batch_counts;
+        let parents: Vec<Option<usize>> = prep
+            .plan
+            .twin_parent_pos
+            .iter()
+            .map(|parent| parent.map(|ppos| counts[ppos]))
+            .collect();
+
+        fs.tasks.clear();
+        fs.tasks_by_frame = vec![Vec::new(); k];
+        fs.band_tier_undo.clear();
+        fs.bounds_jobs.clear();
+        for (f, of_frame) in prep.plan.frames.iter().enumerate() {
+            for (bpos, &ci) in counts.iter().enumerate() {
+                for place in [2, prep.plan.fail_place[bpos]] {
+                    fs.bounds_jobs.push(BoundsSnapJob {
+                        f,
+                        bpos,
+                        ci,
+                        parent_ci: parents[bpos],
+                        place,
+                        target_frame: of_frame.number,
+                        target_wf: of_frame.window_from,
+                        is_near: false,
+                    });
+                }
+            }
+        }
+
+        let boxes = analyzer.boxes;
+        let mut ci_to_p1: Vec<Option<usize>> = vec![None; analyzer.countings.len()];
+        let mut p1_countings = Vec::new();
+        for (ci, stage) in analyzer.countings.iter_mut().enumerate() {
+            if counts.contains(&ci) {
+                ci_to_p1[ci] = Some(p1_countings.len());
+                p1_countings.push(stage);
+            }
+        }
+        let stage_of = |ci: usize| &*p1_countings[ci_to_p1[ci].expect("a counter of the batch")];
+        let blocks_of = |band: usize| {
+            u32::try_from(BAND_ROWS.min(height - band * BAND_ROWS) * width / 64)
+                .expect("few blocks")
+        };
+        assert!(
+            counts.iter().zip(&parents).any(|(&ci, parent)| {
+                parent.is_some()
+                    && stage_of(ci)
+                        .twin_detached
+                        .iter()
+                        .enumerate()
+                        .any(|(band, blocks)| {
+                            let detached: u32 = blocks.iter().map(|word| word.count_ones()).sum();
+                            detached > 0 && detached < blocks_of(band)
+                        })
+            }),
+            "no band has a twin that follows its parent only in part"
+        );
+        let expected: Vec<Option<Bounds>> = fs
+            .bounds_jobs
+            .iter()
+            .map(|job| {
+                let stage = stage_of(job.ci);
+                let parent = job
+                    .parent_ci
+                    .map(|pi| (&stage_of(pi).counter, stage.twin_detached.as_slice()));
+                stage
+                    .counter
+                    .bounds_at_frame(parent, job.place, job.target_frame, job.target_wf)
+            })
+            .collect();
+        assert!(
+            expected.iter().any(Option::is_none),
+            "every area has pixels"
+        );
+        assert!(
+            expected
+                .iter()
+                .flatten()
+                .any(|bounds| bounds.left % 64 != 0),
+            "every area starts at the edge of a block"
+        );
+
+        let num_bands = height.div_ceil(BAND_ROWS);
+        let mut plan = prepare_fused_snaps_band_plan(
+            All6FusedSnapsContext {
+                fs: &fs,
+                k_prev: k,
+                ci_to_p1: &ci_to_p1,
+                tier_metas_prev: &prep.tier_metas,
+                wcag_packed_ref: &prep.wcag_packed_all_frames,
+                reduced_ref: &prep.reduced_frames,
+            },
+            &fs.bounds_jobs,
+            &p1_countings,
+            num_bands,
+        );
+        let none = vec![false; ci_to_p1.len()];
+        assert_eq!(plan.ci_use_walker, none, "bounds alone start a walker");
+        let of_parents: Vec<bool> = (0..ci_to_p1.len())
+            .map(|ci| parents.contains(&Some(ci)))
+            .collect();
+        let of_others = of_parents.iter().map(|&parent| !parent).collect();
+        for walkers in [none, vec![true; ci_to_p1.len()], of_parents, of_others] {
+            plan.ci_use_walker.clone_from(&walkers);
+            let band_outs = (0..num_bands)
+                .map(|band| {
+                    let first_row = band * BAND_ROWS;
+                    let countings = p1_countings
+                        .iter()
+                        .map(|stage| CountingOnBand::of_stage(stage, band))
+                        .collect();
+                    run_fused_snaps_on_band(
+                        band,
+                        first_row,
+                        BAND_ROWS.min(height - first_row),
+                        width,
+                        boxes,
+                        &plan,
+                        countings,
+                        &mut [],
+                    )
+                })
+                .collect();
+            let (_, bounds) = fold_fused_band_outs(band_outs, 0, fs.bounds_jobs.len(), 0, 0);
+            assert_eq!(bounds, expected, "running counts for {walkers:?}");
+        }
+    }
+
     /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
     /// without running counts, without the snapshots of other tasks, and with a twin read
     /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
@@ -13952,41 +14114,11 @@ mod tests {
         reason = "one table of tasks and one reading of each, on two widths"
     )]
     fn snapshots_of_earlier_frames_match_a_fresh_reading() {
-        // A batch keeps running counts only for a counter that more than one frame reads.
+        // A batch keeps running counts only for a counter that the snapshots of more than one frame
+        // read.
         for (width, one_frame) in [(384_usize, false), (384, true), (400, false), (400, true)] {
             let height = 256_usize;
-            let format = test_format(width, height);
-            let time_base = TimeBase::new(1, 24).expect("24fps");
-            // Tiles flash by different amounts, in luminance or red, and some skip a change.
-            let frames: Vec<Frame> = (0..24_i64)
-                .map(|pts| {
-                    make_ycbcr_frame(format, pts, time_base, |row, col| {
-                        let tile = (row / 24) * 31 + (col / 40) * 5;
-                        let bright = pts % 2 == 0;
-                        match (pts, tile % 7) {
-                            // Weak changes that turn strong late in the batch, after the tile is
-                            // over the limit, so that an earlier frame needs the older tier.
-                            (_, 6) if bright => (if pts < 18 { 114 } else { 235 }, 128, 128),
-                            (_, 6) => (18, 128, 128),
-                            (0, _) => (16, 128, 128),
-                            (1, _) => (220, 120, 140),
-                            (2, _) => (20, 128, 128),
-                            (_, 0) if pts % 5 == 0 => (60, 128, 128),
-                            // Too dark a red for a change under Ofcom, but not under ITU-R, so
-                            // the red counter of the one parts from that of the other there.
-                            (_, 1) if bright && pts < 8 && tile % 14 == 1 => (24, 122, 140),
-                            (_, 1) if bright => (82, 90, 240),
-                            (_, 2) if bright => (90, 128, 128),
-                            (_, 3) if bright && col % 3 == 0 => (170, 128, 128),
-                            (_, 4) if pts > 12 => (128, 128, 128),
-                            // Both states are bright, which only NHK/JBA counts.
-                            (_, 5) => (if bright { 235 } else { 218 }, 128, 128),
-                            _ if bright => (235, 128, 128),
-                            _ => (18, 128, 128),
-                        }
-                    })
-                })
-                .collect();
+            let (format, frames) = tiles_that_flash_differently(width, height);
             let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
             let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
             let k = prep.plan.frames.len();
