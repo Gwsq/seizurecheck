@@ -4089,14 +4089,48 @@ future work does not repeat dead ends unless the listed assumptions change.
     for the map. That uses up about what the drawing and the counting save.
   * *Revisit criteria:* If the map can take over the first tests of a tile.
 
+* **The fast tile test before the weak chains too.**
+  * *Tried:* `compact_tile_is_coherent` tells whether the strong chains of a tile hold together, one
+    pixel at a time. The test of 16 pixels at once gives the same answer, so the function took that
+    one for the tiles inside the frame.
+  * *Outcome:* Nothing. In the full parallel pass, with 4 threads and six runs each, two excerpts of
+    *Tears of Steel* took +0.9% and +0.7% processor time, and two generated clips with irregular bars
+    0.0% and -0.1%. The first 36 frames of the excerpts took 0.005% and 0.003% fewer instructions.
+    Reports were the same with 1, 4 and 24 threads. No feature film was measured.
+  * *Root cause:* These clips hardly use the function, as the instructions show. Where the frame before
+    needed its map, all chains are drawn in one pass, and nothing asks this function.
+  * *Revisit criteria:* If a profile shows a large share of the time in this function.
+
 * **The exact area only for the frames of a run that can be its largest.**
-  * *Counted, not built:* In a run of frames whose uncounted patterns are over the limit, the report
-    needs the largest area alone. On ten passages of a feature film (631 core-seconds of search) a
-    bound for the other frames could save at most 28.9 core-seconds.
-  * *Outcome:* About 15 (2.4%) are left after the lines that the search doesn't read today (9), the
-    frames that still need the exact area (4) and the bound itself (1 to 2).
-  * *Root cause:* Such a run needs all lines for its bound, and the search stops before that today.
-  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+  * *Tried:* In a run of frames whose uncounted patterns are over the limit, the report needs the
+    largest area alone. Without the weak chains, the strong ones already bound that area from above
+    and below. The trial left out the rest of the map where the upper bound was no larger than the
+    area of an earlier frame of the run. The analysis checked that again in frame order and would
+    have searched the frame anew where it didn't hold.
+  * *Outcome:* Two generated clips of 192 frames at 1080p, with irregular bars over an area that
+    rises and falls. Six runs each with 4 threads, all six rule sets, on hosted runners. The base
+    already draws the map at once where the frame before needed one:
+
+    | Pass | Frames over the limit left out | User time before | In the trial | Peak before | In the trial |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | Full parallel pass, `--memory 17GB` | 36 of 155 | 45.6 s | 47.6 s | 2.64 GB | 2.67 GB |
+    | Full parallel pass, `--memory 17GB` | 79 of 154 | 48.1 s | 46.2 s | 2.42 GB | 2.42 GB |
+    | Small parallel pass, `--memory 6GB` | 36 of 155 | 49.7 s | 51.9 s | 1.63 GB | 1.63 GB |
+    | Small parallel pass, `--memory 6GB` | 79 of 154 | 52.4 s | 49.5 s | 1.28 GB | 1.51 GB |
+
+    The two passes ran on different processors, so compare times only within a row. Reports were the
+    same with 1, 4 and 24 threads. No frame had to be searched anew with 4 or 24. In the full pass
+    with 24 threads, 34 and 70 to 75 frames were left out for both photometric models. In the second
+    clip, a frame left out saved 12 ms (full pass) for each of the two models. A feature film has
+    about 3,300 such searches, both models together. At that rate, leaving out every one would save
+    about 40 core-seconds, and half of them about 20. The trial never ran on that film. An earlier
+    count put the most that could be saved at 28.9 of 631 core-seconds on ten of its passages, but
+    with the code from before it drew such maps at once.
+  * *Root cause:* A frame of such a run gets its strong and weak chains in one pass, where the weak
+    ones cost little more. The bound needs a pass of its own and a test of each tile. Where it fails,
+    the map tests the tiles again.
+  * *Revisit criteria:* If the map can take over the tile tests of the bound, and most of the time of
+    a film goes into such runs.
 
 * **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
   4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
