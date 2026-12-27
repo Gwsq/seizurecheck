@@ -1,0 +1,31 @@
+# Experiment: format, clippy and tests of the small buffers. Never merged.
+name: Small buffers
+on:
+  push:
+    branches: [exp/697-a1-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: ci/run cargo fmt --all --check
+        if: always()
+      - run: ci/run cargo test -q -p seizurecheck-core --lib moving_count
+        if: always()
+      - name: planted fault must fail
+        if: always()
+        run: |
+          sed -i 's/falling\[block\] & strong\[block\]/falling[block]/' crates/seizurecheck-core/src/flash/moving_count.rs
+          git diff --stat | grep -q moving_count
+          if ci/run cargo test -q -p seizurecheck-core --lib strong_bits_of_a_tile >o 2>&1; then echo "FAULT NOT FOUND"; exit 1; fi
+          grep -E 'panicked|left|right' o | cut -c1-200 | head; grep -q 'rows a tile' o
+          git checkout -- crates
+      - run: ci/run cargo clippy -q -p seizurecheck-core --all-targets -- -D warnings
+        if: always()
+      - run: ci/run cargo test -q -p seizurecheck-core --lib all6
+        if: always()
