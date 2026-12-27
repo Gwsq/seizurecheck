@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index e975e0a00..4b8480877 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -655,7 +655,7 @@ fn add_bounds_job(
+     job: BoundsSnapJob,
+ ) -> Option<usize> {
+     let same = |other: &BoundsSnapJob| {
+-        other.ci == job.ci && other.parent_ci == job.parent_ci && other.place == job.place
++        other.ci == job.ci && other.parent_ci == job.parent_ci
+     };
+     let Some(shared) = jobs[of_frame..].iter().position(same) else {
+         jobs.push(job);
