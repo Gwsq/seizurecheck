@@ -373,38 +373,46 @@ show the loss.
 
 #### Full Dominion before version 1.0.0
 
-**These are not the figures of version 1.0.0.** The program was an unreleased musl build that allocates memory with
-`mimalloc` 3.3.2. Version 1.0.0 will not have that version of it, and `main` has musl's own allocator. The build also
-held the open speed changes for version 1.0.0 and the changes of
-[issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097) and
-[issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009).
+**These are not the final figures of version 1.0.0.** The program was an unreleased musl build with the open speed
+changes for version 1.0.0 and the changes of [issue 1097](https://github.com/martinfrancois/seizurecheck/issues/1097)
+and [issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009). The same code was built twice, once with
+musl's own allocator, which `main` has, and once with `mimalloc` 3.3.2. Version 1.0.0 will not have that version of
+`mimalloc`. The rows with musl's allocator show the code with the allocator that `main` has now. The code and the
+allocator can still change before that release.
 
-The allocator matters. On 12 cuts of 20 to 23 s from this film, under all six rule sets, a build with `mimalloc` 3.7.2
-took 10.5% less time than the same code with musl's allocator, and its peak memory was 4.8% higher in the median (two
-rounds on 2026-12-27). Both had older code than the build measured here, from shortly after version 0.7.0, so the share
-can be another one in this build. The whole film was not measured with and without `mimalloc` on the same code, neither
-under all six rule sets nor under Ofcom alone.
+Measured once for each row on 2026-12-27 with 24 threads, both reports and no `--memory`, on a Core Ultra 9 285
+limited to 65 W on average over 56 seconds. Everything else on the machine, the measuring included, took 0.6 to 0.9
+cores on average beside each run. An earlier run of the `mimalloc` build with all six took 20 minutes and is left out,
+because other programs used 5 to 11 cores beside it:
 
-Measured once for each choice on 2026-12-27 with 24 threads, both reports and no `--memory`, on a Core Ultra 9 285
-limited to 65 W on average over 56 seconds. Everything else on the machine, the measuring included, took 0.7 cores on
-average beside all six rule sets and 0.9 beside Ofcom. A run of the same build with all six the evening before took 20
-minutes and is left out, because other programs used 5 to 11 cores beside it:
-
-| Rule sets, all with `mimalloc` 3.3.2 | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
+| Allocator and rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ofcom Annex 1 (`--rule-set ofcom`) | 14m13.98s (853.98 s) | 210.8 | 12,085 core-s | 14.2 | 5.17 GiB | 1 |
-| all six rule sets | 17m15.60s (1,035.60 s) | 173.8 | 20,024 core-s | 19.3 | 8.24 GiB | 1 |
+| musl's own, Ofcom Annex 1 (`--rule-set ofcom`) | 14m30.57s (870.57 s) | 206.8 | 12,390 core-s | 14.2 | 4.83 GiB | 1 |
+| musl's own, all six rule sets | 19m35.36s (1,175.36 s) | 153.1 | 21,249 core-s | 18.1 | 7.26 GiB | 1 |
+| `mimalloc` 3.3.2, Ofcom Annex 1 (`--rule-set ofcom`) | 14m13.98s (853.98 s) | 210.8 | 12,085 core-s | 14.2 | 5.17 GiB | 1 |
+| `mimalloc` 3.3.2, all six rule sets | 17m15.60s (1,035.60 s) | 173.8 | 20,024 core-s | 19.3 | 8.24 GiB | 1 |
 
-That is 13% less time than the musl archive of version 0.7.0 under Ofcom and 15% less under all six, with 10% less
-CPU time in both. The peak RSS is 6% higher under Ofcom and 13% higher under all six. The archive has musl's own
-allocator, so these differences are those of the changes and of `mimalloc` together, and the runs were on different
-days. With `mimalloc` 3.3.2, Ofcom is within the 15 minutes of
-[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) and all six are not. Whether either
-is within them in version 1.0.0 can't be told from these runs.
+The JSON and HTML reports of the two builds are the same byte for byte.
 
-A build of the same program code without the two changes ran once on 2026-12-26 with all six rule sets. It had the same
-`mimalloc` with the same settings, so the two can be compared. The JSON and HTML reports are the same byte for byte. The
-steps, read from the processor time and the memory of the program four times a second:
+The musl archive of version 0.7.0 has musl's own allocator too, so the first two rows are the ones to compare with it.
+Under Ofcom the newer code takes 12% less time and 7% less CPU time. Under all six it takes 3% less time and 5% less
+CPU time. The peak RSS is about the same, 1% lower under Ofcom and less than 1% lower under all six. The runs were on
+different days and there is one of each, so 3% is too little to be sure of.
+
+On the same code, `mimalloc` 3.3.2 takes 12% less time than musl's allocator under all six and its peak RSS is 13%
+higher. Under Ofcom it takes 2% less time, which one run of each can't tell from chance, and its peak RSS is 7%
+higher. Version 3.7.2 was not measured on the whole film. On 12 cuts of 20 to 23 s from it, under all six rule sets, a
+build with 3.7.2 took 10.5% less time than the same code with musl's allocator, and its peak memory was 4.8% higher in
+the median (two rounds on 2026-12-27). Both of those had older code, from shortly after version 0.7.0.
+
+In these runs, Ofcom was within the 15 minutes of
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) with either allocator, and all six
+were not. With musl's allocator Ofcom had only 29 s to spare, so one run can't show that it always stays within them.
+
+A build of the same program code without the changes of the two issues ran once on 2026-12-26 with all six rule sets.
+It had `mimalloc` 3.3.2 with the same settings, so it can be compared with the last row above. The JSON and HTML
+reports are the same byte for byte. The steps, read from the processor time and the memory of the program four times a
+second:
 
 | Step, all six rule sets, both with `mimalloc` 3.3.2 | Elapsed before | After | CPU time before | After |
 | --- | ---: | ---: | ---: | ---: |
