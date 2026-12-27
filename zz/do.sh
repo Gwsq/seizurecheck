@@ -46,6 +46,23 @@ W=$1; case $W in
   for r in before mid after; do echo "RES $CLIP $FROM $r $(grep refs /tmp/$r.log)"; sha256sum /tmp/w-$r/r.json; cg_annotate --threshold=0.4 /tmp/$r.cg 2>&1 | grep -E 'seizurecheck_core|scan_q|pattern' | cut -c1-190 | head -45; done
   cmp /tmp/w-before/r.json /tmp/w-after/r.json; res "same report" $?;;
  xtask) cargo test -p xtask; res xtask $?; cargo clippy -p xtask -p seizurecheck-testgen --all-targets -- -D warnings; res clippy $?;;
+ lines,*) CLIP=${W#lines,}; (apt-get update && apt-get install -y valgrind python3) >/dev/null 2>&1; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli; res build $?
+  printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1
+  valgrind --fair-sched=yes --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/l.cg $CARGO_TARGET_DIR/release/seizurecheck --threads 4 --memory 14GB --no-html --json /tmp/r.json $SEIZURECHECK_FOOTAGE/$CLIP > /tmp/l.log 2>&1; grep refs /tmp/l.log
+  python3 - <<'PY'
+import collections,re
+fl=fn='';F=collections.Counter();L=collections.Counter();T=0
+for l in open('/tmp/l.cg'):
+    if l.startswith('fl='): fl=l[3:].strip()
+    elif l.startswith('fn='): fn=l[3:].strip()
+    elif l[:1].isdigit():
+        a,b=l.split()[:2]; b=int(b); T+=b; F[fn]+=b
+        if 'pattern/scan' in fl or 'num' in fl or 'cmp' in fl: L[fn,fl.split('/')[-1],int(a)]+=b
+print('CG total',T)
+for k,v in F.most_common(60): print('CG fn',f'{v/T:.4%}',k[-150:])
+for (f,s,a),v in L.most_common(1500): print('CG line',f'{v/T:.4%}',s+':'+str(a),f[-70:])
+PY
+  ;;
  again,*) CLIP=${W#again,}; (apt-get update && apt-get install -y valgrind) >/dev/null 2>&1; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg
   (cd target/zz/before && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck /tmp/before; res build $?
   printf '#!/bin/sh\nexit 0\n' > /tmp/none; chmod +x /tmp/none; cargo xtask real-footage --program /tmp/none $CLIP > /dev/null 2>&1

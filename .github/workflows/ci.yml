@@ -15,19 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "lint", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "core-analysis", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "core-pattern", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "core-rest", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "agreement", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "cli-steps", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: head, what: "xtask", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault1, what: "fault-scans", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault2, what: "fault-scans", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault3, what: "fault-scans", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault4, what: "fault-job", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault5, what: "fault-job", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
-          - {issue: fault6, what: "fault-job", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
+          - {issue: head, what: "lines,big-buck-bunny-fast-cuts-1080p30.mp4", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
+          - {issue: head, what: "lines,tears-of-steel-robots-bridge-1080p.mov", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
+          - {issue: head, what: "lines,tears-of-steel-street-pan.mov", ref: a88ee5734a7e45e254768eac82d3a6d78d9b1978}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
