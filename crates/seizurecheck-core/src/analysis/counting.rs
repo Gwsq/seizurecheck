@@ -586,7 +586,7 @@ impl CountingStage {
     pub(super) fn breaks_an_area_limit(&self, pixels: u64) -> bool {
         self.area_checks
             .iter()
-            .any(|&(limit, region)| limit != EVERY_PIXEL && limit.is_exceeded(pixels, region))
+            .any(|&(limit, region)| limit.is_exceeded(pixels, region))
     }
 
     /// Whether a flash of `pixels` is large in the view for a rule set that
