@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "allocator", ref: 51f7f4008b0614750b118911bcb0df8c5212925e}
-          - {issue: head, what: "program-keep", ref: 51f7f4008b0614750b118911bcb0df8c5212925e}
+          - {issue: head, what: "settings,tears-of-steel-bridge-daylight.mov", ref: 3ed3b0680e361a46e6392d4125a3499a81910f3e}
+          - {issue: head, what: "settings,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 3ed3b0680e361a46e6392d4125a3499a81910f3e}
+          - {issue: head, what: "settings,tears-of-steel-street-pan.mov", ref: 3ed3b0680e361a46e6392d4125a3499a81910f3e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
