@@ -1,51 +1,41 @@
-# Experiment: Linux programs for timed runs. Never merged.
-name: Film program
+# Experiment: the programs of a release for runs of the film. Never merged.
+name: Film program with allocators
 on:
   push:
-    branches: ["exp/900-*"]
+    branches: [exp/film-n5]
 permissions:
   contents: read
 jobs:
-  # mimalloc in a glibc program with line tables, which the sampler can read.
-  sampled:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        cpu: [x86-64]
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          # One table for mimalloc and rustix, which stand one after the other.
-          sed -i '/^\[target.*target_os = "linux"/d' crates/seizurecheck-cli/Cargo.toml
-          sed -i 's/target_env = "musl"/target_os = "linux"/' crates/seizurecheck-cli/Cargo.toml crates/seizurecheck-cli/src/main.rs crates/seizurecheck-cli/src/memory.rs
-      - run: |
-          ci/run bash -c 'export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS="-C target-cpu=${{ matrix.cpu }}"; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p /work/target/out && cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/target/out/'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: film-program-${{ matrix.cpu }}
-          path: target/out/seizurecheck
-          retention-days: 7
-  # The changes of all lanes together have never been tested in one tree.
-  tests:
-    name: tests (${{ matrix.part }})
+  musl:
+    name: ${{ matrix.variant }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {part: core library, args: "-p seizurecheck-core --lib"}
-          - {part: core tests, args: "-p seizurecheck-core --test '*'"}
-          - {part: command and report, args: "-p seizurecheck-cli -p seizurecheck-report"}
+          - { variant: n5-3x4, allocator: 3.7.2, workers: 3, batch: 4 }
+          - { variant: n5-4x6, allocator: 3.7.2, workers: 4, batch: 6 }
+          - { variant: n5-plain-3x4, allocator: plain, workers: 3, batch: 4 }
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ci/run bash -c "cargo xtask fetch-ffmpeg && cargo test --locked --no-fail-fast ${{ matrix.args }}"
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: gate/variant.sh ${{ matrix.allocator }}
+      - run: |
+          r=crates/seizurecheck-cli/src/run.rs b=crates/seizurecheck-core/src/analysis/replay.rs
+          sed -i 's/(threads >= 8).then(|| (threads \/ 6).clamp(2, 3))/(threads >= 8).then(|| (threads \/ 6).clamp(2, ${{ matrix.workers }}))/' $r
+          test "$(grep -c '(threads >= 8).then(|| (threads / 6).clamp(2, ${{ matrix.workers }}))' $r)" = 1
+          sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 4;$/const REPLAY_BATCH_FRAMES: usize = ${{ matrix.batch }};/' $b
+          test "$(grep -c '^const REPLAY_BATCH_FRAMES: usize = ${{ matrix.batch }};$' $b)" = 1
+          git diff -- crates Cargo.toml Cargo.lock | cat
+      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+      - run: ci/run bash -c 'cargo xtask smoke-test --archive dist/seizurecheck-*-x86_64-unknown-linux-musl.tar.gz'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: film-program-${{ matrix.variant }}
+          path: dist/*.tar.gz
+          retention-days: 7
