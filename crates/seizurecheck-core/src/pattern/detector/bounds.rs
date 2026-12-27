@@ -5078,4 +5078,142 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn release_bound_maps_drops_idle_maps_and_recovers_on_scan() {
+        let width = 64_usize;
+        let height = 64_usize;
+        let band = Band::of(
+            &crate::rule_set::OFCOM_ANNEX_1.patterns.expect("ofcom"),
+            ViewingCondition::Default,
+            width as u32,
+            height as u32,
+        );
+        let key = crate::pattern::DetectorKey {
+            photometry: 0,
+            critical_difference: CriticalDifference::Absolute(cd(20)),
+            least_pairs: 5,
+            checkerboards_exempt: false,
+            time_on_screen: Interval::fraction(1, 25),
+        };
+        let grey = GreyCodes::new((0_u32..256).map(cd).collect());
+        let mut det = PatternDetector::new(key, band, width, width * height, grey);
+        assert_eq!(det.map.len(), width * height);
+        det.release_bound_maps();
+        assert_eq!(det.map.len(), 0);
+        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
+
+        let mut timeline = Timeline::new(TimeBase::new(1, 25).unwrap());
+        timeline.push(0);
+        timeline.push(1);
+        let bands = Bands::new(width);
+        let mut staging = Staging::default();
+        let mut scratch_pool = Vec::new();
+        let mut recycled = Vec::new();
+        let bp = BoundPlane::Exact(Arc::new(vec![cd(50); width * height]));
+        let blocks = Arc::new(Vec::new());
+        let om = PreScanned::OverMapped {
+            dropped: Dropped::default(),
+            mapped: 1000,
+            map: vec![MapPixel::default(); width * height],
+            roles: vec![TileRole::default(); det.tiles.count()],
+            active_rows: vec![0; height.div_ceil(64)],
+            active_cols: vec![0; width.div_ceil(64)],
+            needs_cross_check: false,
+        };
+        let _ = det.apply_prescanned_bound(
+            1,
+            &timeline,
+            Some(2),
+            &bp,
+            &blocks,
+            om,
+            None,
+            &bands,
+            None,
+            &mut staging,
+            &mut scratch_pool,
+            &mut recycled,
+            &|_| false,
+        );
+        assert_eq!(det.map.len(), width * height);
+
+        let _ = det.apply_prescanned_bound(
+            2,
+            &timeline,
+            Some(3),
+            &bp,
+            &blocks,
+            PreScanned::Empty,
+            None,
+            &bands,
+            None,
+            &mut staging,
+            &mut scratch_pool,
+            &mut recycled,
+            &|_| false,
+        );
+        assert_eq!(det.map.len(), 0);
+        assert_eq!(det.roles.capacity(), 0);
+        assert_eq!(det.recent.1.scratch_map.capacity(), 0);
+
+        // `scan_map` must still re-allocate cleanly from `self.pixels` after release.
+        let plane = vec![cd(50); width * height];
+        let _ = det.scan_map(
+            &plane,
+            false,
+            &bands,
+            &mut staging.chains,
+            &mut staging.samples,
+            &mut staging.dot_rows,
+        );
+        assert_eq!(det.map.len(), width * height);
+    }
+
+    #[test]
+    fn prescan_scratch_compact_uses_and_trim_compact() {
+        let width = 64_usize;
+        let height = 64_usize;
+        let band = Band::of(
+            &crate::rule_set::OFCOM_ANNEX_1.patterns.expect("ofcom"),
+            ViewingCondition::Default,
+            width as u32,
+            height as u32,
+        );
+        let mut sc = PreScanScratch::default();
+        assert!(!sc.has_compact());
+        assert_eq!(sc.compact_uses(), 0);
+
+        let half_p = usize::try_from(band.finest.div_ceil(2 * crate::pattern::band::PERIOD_UNITS))
+            .unwrap()
+            .max(4);
+        let mut plane = vec![cd(10); width * height];
+        for y in 0..height {
+            for x in 0..width {
+                if (x / half_p) % 2 == 0 {
+                    plane[y * width + x] = cd(200);
+                }
+            }
+        }
+        let mut lines = scan::BoundLines::new(width, height);
+        let mut cache = scan::EdgeCache::default();
+        cache.reset(&lines);
+        let _ = scan::compact_planes_presence_view(
+            &mut sc.compact,
+            width,
+            scan_q::PlaneView::Exact(&plane),
+            CriticalDifference::Absolute(cd(20)),
+            &band,
+            &mut cache,
+            &mut lines,
+            5,
+            false,
+            None,
+            Some(&mut sc.fine_mask),
+        );
+        assert!(sc.has_compact());
+        assert_eq!(sc.compact_uses(), 1);
+        sc.trim_compact();
+        assert!(!sc.has_compact());
+    }
 }
