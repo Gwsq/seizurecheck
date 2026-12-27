@@ -2595,6 +2595,106 @@ fn dbg_refused(b: [(usize, usize); 4], k: usize, m: usize, longest: usize) -> bo
         || (k == 3 && pp_min > pk_max) || (k == m && pk_min > pp_max)
 }
 
+/// Whether every place within the brackets passes the step.
+fn dbg_sure(b: [(usize, usize); 4], k: usize, m: usize, longest: usize) -> bool {
+    let (a0, a1) = (b[0].0.saturating_sub(b[1].1), b[0].1.saturating_sub(b[1].0));
+    let (p0, p1) = (b[2].0.saturating_sub(b[3].1), b[2].1.saturating_sub(b[3].0));
+    a0 >= SHORTEST_PERIOD_STEPS && a1 <= longest && p0 >= SHORTEST_PERIOD_STEPS && p1 <= longest
+        && within(a0, p1, REGULARITY_TOLERANCE) && within(a1, p0, REGULARITY_TOLERANCE)
+        && !(k == 3 && p1 > a0) && !(k == m && a1 > p0)
+}
+
+/// One step of the trial search: `Some` with the answer, or `None` if it needs a read that `read` forbids.
+fn dbg_step(
+    e: &mut [EdgeQ], view: PlaneView<'_>, base: usize, stride: usize, k: usize, m: usize, longest: usize,
+    sure: bool, read: bool, n: &mut [u64; 2],
+) -> Option<bool> {
+    let at = [k, k - 2, k - 1, k - 3];
+    n[1] += 1;
+    let mut b = at.map(|i| if i == 0 || i == m { (e[i].at(), e[i].at()) } else { fast_edge_bracket_q(e, i) });
+    if dbg_refused(b, k, m, longest) { return Some(false); }
+    let open = |b: &[(usize, usize); 4], i: usize| b[i].0 != b[i].1;
+    if at.iter().all(|&i| i == 0 || i == m || e[i].is_refined()) { return Some(true); }
+    if sure && dbg_sure(b, k, m, longest) { return Some(true); }
+    if !read { return None; }
+    let unr = |x: usize, y: usize| usize::from(open(&b, x)) + usize::from(open(&b, y));
+    let width = |x: usize, y: usize| b[x].1 - b[x].0 + b[y].1 - b[y].0;
+    let k_last = unr(2, 3) < unr(0, 1) || (unr(2, 3) == unr(0, 1) && width(2, 3) < width(0, 1));
+    for k_pair in [!k_last, k_last] {
+        let (hi, lo, oh, ol) = if k_pair { (0, 1, 2, 3) } else { (2, 3, 0, 1) };
+        let (o_min, o_max) = (b[oh].0.saturating_sub(b[ol].1), b[oh].1 - b[ol].0);
+        let req_lo = SHORTEST_PERIOD_STEPS.max(o_min.saturating_sub(1).min((5 * o_min).div_ceil(8)));
+        let req_hi = longest.min((o_max + 1).max((8 * o_max) / 5));
+        let hi_first = b[hi].1 - b[hi].0 <= b[lo].1 - b[lo].0;
+        for do_hi in [hi_first, !hi_first] {
+            let i = if do_hi { hi } else { lo };
+            if at[i] == 0 || at[i] == m || e[at[i]].is_refined() { continue; }
+            let (need_lo, need_hi) = if do_hi { (b[lo].0 + req_lo, b[lo].1 + req_hi) }
+                else { (b[hi].0.saturating_sub(req_hi), b[hi].1.saturating_sub(req_lo)) };
+            let pq = view.plane_q.expect("a quantised plane");
+            let ramp = Ramp::in_q(e, at[i]);
+            b[i] = refine_for_probe_on(e, pq, ramp, base, stride, at[i], need_lo, need_hi);
+            n[0] += 1;
+            if dbg_refused(b, k, m, longest) { return Some(false); }
+            if sure && dbg_sure(b, k, m, longest) { return Some(true); }
+        }
+    }
+    for i in at { if i != 0 && i != m && !e[i].is_refined() { refine_single_edge_q_tie(e, view, base, stride, i); } }
+    Some(!dbg_refused(at.map(|i| (e[i].at(), e[i].at())), k, m, longest))
+}
+
+/// The search over one line in another order: reads, steps, and a sum over the windows found.
+fn dbg_search(
+    mut e: Vec<EdgeQ>, view: PlaneView<'_>, base: usize, stride: usize, m: usize, longest: usize, w_len: usize,
+    sure: bool, first_free: usize,
+) -> ([u64; 2], u64) {
+    let mut n = [0_u64; 2];
+    let mut found = 0_u64;
+    let mut w = 3;
+    let (mut ok, mut open) = (0_u64, 0_u64);
+    'line: while w + w_len - 1 <= m {
+        let shift = move |k: usize, ok: &mut u64, open: &mut u64| { let by = k + 1 - w; *ok >>= by; *open >>= by; };
+        for k in (w..w + w_len).rev() {
+            let bit = 1_u64 << (k - w);
+            if ok & bit != 0 { continue; }
+            let depth = w + w_len - 1 - k;
+            let answer = if open & bit != 0 { None } else {
+                dbg_step(&mut e, view, base, stride, k, m, longest, sure, first_free == 0, &mut n) };
+            match answer {
+                Some(true) => ok |= bit,
+                Some(false) => { shift(k, &mut ok, &mut open); w = k + 1; continue 'line; }
+                None => open |= bit,
+            }
+            // Reads what is open once `first_free` further steps have been tried without a read.
+            if first_free != 0 && (depth + 1 >= first_free || k == w) {
+                for j in (k..w + w_len).rev() {
+                    let bit = 1_u64 << (j - w);
+                    if open & bit == 0 { continue; }
+                    if dbg_step(&mut e, view, base, stride, j, m, longest, sure, true, &mut n) == Some(true) {
+                        ok |= bit; open &= !bit;
+                    } else { shift(j, &mut ok, &mut open); w = j + 1; continue 'line; }
+                }
+            }
+        }
+        if sure { for i in w - 3..w + w_len { if i != 0 && i != m && !e[i].is_refined() { refine_single_edge_q(&mut e, view, base, stride, i); n[0] += 1; } } }
+        found = found.wrapping_mul(1_000_003).wrapping_add(w as u64);
+        w += w_len + 1; ok = 0; open = 0;
+    }
+    (n, found)
+}
+
+fn dbg_trials(e: &[EdgeQ], view: PlaneView<'_>, base: usize, stride: usize, m: usize, longest: usize, w_len: usize) {
+    use crate::dbg_count::{add, tick};
+    if !tick(32) || view.plane_q.is_none() || w_len > 40 { return; }
+    let mut first = 0;
+    add(320, 1); add(321, m as u64);
+    for (i, (sure, free)) in [(false, 0), (true, 0), (false, 2), (false, 3), (false, 99), (true, 2), (true, 3), (true, 99)].into_iter().enumerate() {
+        let (n, found) = dbg_search(e.to_vec(), view, base, stride, m, longest, w_len, sure, free);
+        add(330 + 3 * i, n[0]); add(331 + 3 * i, n[1]);
+        if i == 0 { first = found; } else { add(332 + 3 * i, u64::from(found != first)); }
+    }
+}
+
 fn probe_step_q_refine(
     edges: &mut [EdgeQ], view: PlaneView<'_>, base: usize, stride: usize, k: usize, m: usize, longest: usize,
     lk: usize, rk: usize, lk2: usize, rk2: usize, lk1: usize, rk1: usize, lk3: usize, rk3: usize,
@@ -3064,6 +3164,7 @@ fn probe_runs_q(
     }
     let w_len = 2 * usize::from(least) - 3;
     let longest = limits.longest;
+    dbg_trials(edges, view, base, stride, m, longest, w_len);
     let mut ok_bits: u32 = 0;
     let mut w = 3_usize;
     let mut emitted_through = 0_usize;
