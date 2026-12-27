@@ -4009,10 +4009,10 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Measured outcome:* Starved 16 concurrent Phase-1 replay jobs under all six rule sets, adding
     `+320k` voluntary context switches and `+590k` minor page faults as workers dropped and
     reallocated scratch sets.
-  * *Root cause:* Under all six rule sets, the replay batch pool must cover the jobs that actually
-    run concurrently (`<= 12` with 2 replay workers and batches of 6 frames, as here, and with the 3
-    workers and batches of 4 frames of today); a hard cap below
-    active concurrency churns multi-megabyte scratch allocations on every batch.
+  * *Root cause:* Under all six rule sets, the replay batch pool must keep a scratch set for each
+    frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here, and
+    12 with the 3 workers and batches of 4 frames of today. A frame can split into more jobs than
+    one. A smaller cap churns multi-megabyte scratch allocations on every batch.
   * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
     (`max_worker_pool = 12` for 3 workers with batches of 4 frames).
 

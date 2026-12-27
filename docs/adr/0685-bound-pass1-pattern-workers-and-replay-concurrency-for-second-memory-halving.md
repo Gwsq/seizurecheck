@@ -178,7 +178,7 @@ buffered parallel-replay decoded frames from up to 64 to up to 24), and narrows
   2 workers with batches of 6. The replay figures of the film in this record (`3.51` GiB) and its
   `4.34` GiB peak come from 2 workers with batches of 6. The film has not been measured with 3.
 * Neutral, because only 24 threads were measured. Checks on 8 to 17 threads keep 2 workers, now with
-  batches of 4 frames instead of 6, and no measurement shows what that does to their time.
+  batches of 4 frames instead of up to 6, and no measurement shows what that does to their time.
 * Bad, because lowering glibc `M_MMAP_THRESHOLD` to `256 KiB` can increase minor page faults on
   unpooled `256 KiB` to `1 MiB` allocations under glibc.
 * Neutral, because the per-pixel memory estimates in `memory.rs`
