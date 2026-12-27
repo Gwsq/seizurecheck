@@ -866,9 +866,7 @@ impl Analyzer {
                 near_counts.push(ci);
             }
         }
-        let CodeValueHistory::Eight(code_hist) = &self.code_values else {
-            return None;
-        };
+        let code_hist = self.code_values.of_bytes()?;
         let prev_num = u32::try_from(self.frames).ok()?;
         if prev_num < 2 {
             return None;
@@ -1137,6 +1135,7 @@ impl Analyzer {
             Deferred,
         }
         type CodeTriple<'a> = (&'a mut [[u8; 3]], &'a [[u8; 3]], &'a [[u8; 3]]);
+        self.code_values.join_planes(&self.bands);
         #[cfg(test)]
         {
             self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());

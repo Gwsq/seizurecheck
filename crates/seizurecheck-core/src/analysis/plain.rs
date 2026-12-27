@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use super::Analyzer;
 use super::counting::AdmissionRule;
 use super::red_cohorts::{CohortAdmission, Settings};
-use super::stages::{CodeValueHistory, Detection, GradualRed, detection_for};
+use super::stages::{CodeValueHistory, Detection, GradualRed, detection_for, planes_of};
 use crate::flash::admission::FinePatternFilter;
 use crate::flash::clock::FrameNumber;
 use crate::flash::detection::Direction::{self, Falling, Rising};
@@ -589,6 +589,12 @@ impl Plain {
                 .iter()
                 .map(|code| code.map(u16::from))
                 .collect(),
+            CodeValueHistory::Planes(history) => {
+                let [reds, greens, blues] = planes_of(history.now());
+                (0..reds.len())
+                    .map(|pixel| [reds[pixel], greens[pixel], blues[pixel]].map(u16::from))
+                    .collect()
+            }
             CodeValueHistory::Wide(history) => history.now().to_vec(),
         };
         let light: Vec<(Vec<u32>, Vec<bool>)> = analyzer
