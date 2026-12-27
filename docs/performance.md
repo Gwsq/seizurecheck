@@ -4984,6 +4984,12 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Hot kernels are either memory-bandwidth/branch/algorithm-bound or explicitly
     structured for 8-wide/16-byte SSE2 chunks and scalar table lookups; blanket AVX2 auto-vectorization
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
+  * *Tried again on 2026-12-27:* The whole musl program with all of our Rust code built for `x86-64-v3`, against
+    the same program as released, to see whether a second Linux archive is worth it. On ten one-minute passages
+    of a feature film in HD (all six rule sets, 24 threads on 16 reserved processors of the Core Ultra 9 285,
+    four rounds in changing order) the whole check took 0.11 ± 0.34% less time and 0.20 ± 0.21% less
+    processor time, as the mean over the passages with its standard error. The reports were the same byte for byte,
+    also on the test videos and the public footage. One earlier run on a hosted runner had shown 3.7% less time.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
   * *Such a redesign of the pattern scan alone (not built):* a rough guess, not a measurement, is 1%
