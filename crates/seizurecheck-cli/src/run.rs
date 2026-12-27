@@ -928,7 +928,9 @@ fn check_using(
     });
     let frames_read_from_memory = analyzer.frames_read_from_memory();
     analyzer.allow_retry();
-    let replay_handled_parallel = if let Some(workers) = replay_worker_count(check.threads.get()) {
+    let replay_handled_parallel = if let Some(workers) =
+        replay_workers(&analyzer, check.threads.get())
+    {
         type StretchReq = (
             u64,
             u64,
@@ -1729,10 +1731,19 @@ fn held_in_decoding(
 
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
 /// 2 below 18 threads and 3 from there on. Each worker has at least 4 threads. A third one saves
-/// time in the replay, and a fourth costs more memory than its time is worth. Why:
+/// time in the replay, and a fourth costs more memory than its time is worth. After the small
+/// parallel pass there are always 2, so that the replay stays within the memory that pass runs in.
+/// Why:
 /// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
-fn replay_worker_count(threads: usize) -> Option<usize> {
-    (threads >= 8).then(|| (threads / 6).clamp(2, 3))
+fn replay_worker_count(threads: usize, small_pass: bool) -> Option<usize> {
+    let most = if small_pass { 2 } else { 3 };
+    (threads >= 8).then(|| (threads / 6).clamp(2, most))
+}
+
+/// The replay workers after the pass that `analyzer` ran. Only the small parallel pass sets the
+/// frames of a batch.
+fn replay_workers(analyzer: &ParallelAnalyzer, threads: usize) -> Option<usize> {
+    replay_worker_count(threads, analyzer.batch_frames().is_some())
 }
 
 /// The most pictures that decoders with several threads hold at once in a check on `threads`
@@ -1745,7 +1756,7 @@ fn pictures_in_decoding(threads: usize, decode_threads: usize) -> usize {
     }
     // The readers open their decoders with 4 threads while there are several of them. The last one
     // left can open its decoder again with 8, while the others still close theirs.
-    let replay = replay_worker_count(threads).map_or(0, |readers| {
+    let replay = replay_worker_count(threads, false).map_or(0, |readers| {
         replay_decode_threads(1, threads) + (readers - 1) * replay_decode_threads(readers, threads)
     });
     replay.max(pictures_in_decoding_for_stills(threads, decode_threads))
@@ -4340,6 +4351,15 @@ mod tests {
         let small = expect.qcap == super::SMALL_PASS_FRAMES;
         assert_eq!(analyzer.batch_frames(), small.then_some(4), "{label}");
         assert_eq!(analyzer.pattern_queue() == 8, small, "{label}");
+        // On 24 threads the replay has three workers, and two after the small pass.
+        if threads == 24 {
+            let workers = if small { 2 } else { 3 };
+            assert_eq!(
+                super::replay_workers(&analyzer, 24),
+                Some(workers),
+                "{label}"
+            );
+        }
         assert!(analyzer.pattern_workers() >= expect.min_workers, "{label}");
         if let Some(exact) = expect.exact_workers {
             assert_eq!(analyzer.pattern_workers(), exact, "{label}");
@@ -4505,9 +4525,14 @@ mod tests {
             (64, Some(3)),
         ] {
             assert_eq!(
-                super::replay_worker_count(threads),
+                super::replay_worker_count(threads, false),
                 workers,
                 "{threads} threads"
+            );
+            assert_eq!(
+                super::replay_worker_count(threads, true),
+                workers.map(|_| 2),
+                "{threads} threads after the small pass"
             );
         }
     }
