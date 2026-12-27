@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: head, what: "lint", ref: e18696fcef80a2dd5df413e3d47ca8e8704c6382}
-          - {issue: head, what: "core-pattern", ref: e18696fcef80a2dd5df413e3d47ca8e8704c6382}
+          - {issue: head, what: "lint", ref: fb577869d343cef57f6fd75ed42da718daec321e}
+          - {issue: head, what: "lines,tears-of-steel-bridge-daylight.mov", ref: fb577869d343cef57f6fd75ed42da718daec321e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
