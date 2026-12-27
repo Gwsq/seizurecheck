@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5511,8 +5511,7 @@
+@@ -5487,8 +5487,7 @@
          let idx = off + usize::from(offsets[k]);
          let lane = &mut lanes[idx];
          let (v, last) = (rows[t][k], found.last[t][k]);

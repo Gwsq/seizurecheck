@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5527,7 +5527,6 @@
+@@ -5503,7 +5503,6 @@
          } else {
              v
          };

@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5501,7 +5501,6 @@
+@@ -5477,7 +5477,6 @@
      let mut left = found.at;
      if PAIR {
          for k in (0..8).filter(|k| wake_mask >> k & 1 != 0) {

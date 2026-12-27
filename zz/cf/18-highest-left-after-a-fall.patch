@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5446,7 +5446,7 @@
+@@ -5422,7 +5422,7 @@
      }
      for k in 0..8 {
          lo8[k] = (lo[k] & can_rise[k]) | (i16::MAX & !can_rise[k]);

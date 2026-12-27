@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5429,7 +5429,7 @@
+@@ -5405,7 +5405,7 @@
          let row = rows[t];
          for k in 0..8 {
              let v = row[k];

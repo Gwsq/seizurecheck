@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5430,7 +5430,7 @@
+@@ -5406,7 +5406,7 @@
          for k in 0..8 {
              let v = row[k];
              let up = (v > lo[k].saturating_add(c_m1)) & (lo[k] <= dark_q);

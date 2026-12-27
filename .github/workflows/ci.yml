@@ -15,18 +15,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: e8, what: "lint", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "core-analysis", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "core-pattern", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "core-rest", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "agreement", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "cli-steps", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "scan-counts", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "real-steps", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "cross-faults,01,02,03,04,05", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "cross-faults,06,07,08,09,10", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "cross-faults,11,12,13,14,15", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
-          - {issue: e8, what: "cross-faults,16,17,18,19", ref: 3ab3a56b9a9374e84e369eba6a48b1fe97bfe440}
+          - {issue: e9, what: "lint", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "core-analysis", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "core-pattern", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "core-rest", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "agreement", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "cli-steps", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "scan-counts", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "par,tears-of-steel-bridge-daylight.mov", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "par,big-buck-bunny-fast-cuts-1080p30.mp4", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "cross-faults,01,02,03,04,05,20", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "cross-faults,06,07,08,09,10,21", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "cross-faults,11,12,13,14,15,22", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
+          - {issue: e9, what: "cross-faults,16,17,18,19,23", ref: 7bdf7af22d53053da2fd14c21c5e954bdf7589c1}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

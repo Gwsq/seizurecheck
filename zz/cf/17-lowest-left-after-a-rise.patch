@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5445,7 +5445,7 @@
+@@ -5421,7 +5421,7 @@
          }
      }
      for k in 0..8 {

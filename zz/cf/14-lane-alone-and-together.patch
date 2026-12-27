@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5515,7 +5515,7 @@
+@@ -5491,7 +5491,7 @@
              || (PAIR && (lane.peer_idx != u32::MAX || v.min(last) > limits.peer_q))
          {
              alone(k, found.at & ((1 << place) - 1), lanes);

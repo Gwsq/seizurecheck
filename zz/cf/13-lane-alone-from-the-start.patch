@@ -1,6 +1,6 @@
 --- a/crates/seizurecheck-core/src/pattern/scan_q.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
-@@ -5514,7 +5514,7 @@
+@@ -5490,7 +5490,7 @@
          if v.abs_diff(last) == limits.change_q
              || (PAIR && (lane.peer_idx != u32::MAX || v.min(last) > limits.peer_q))
          {

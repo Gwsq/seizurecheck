@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/scan_q.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_q.rs
+@@ -5406,7 +5406,7 @@
+         for k in 0..8 {
+             let v = row[k];
+             let up = (v > lo[k].saturating_add(c_m1)) & (lo[k] <= dark_q);
+-            let down = (hi[k].saturating_sub(c_m1) > v) & (v <= dark_q);
++            let down = (hi[k].wrapping_sub(c_m1) > v) & (v <= dark_q);
+             let rise = mask(up) & can_rise[k];
+             let fall = mask(down) & can_fall[k];
+             let hit = rise | fall;
