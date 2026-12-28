@@ -309,9 +309,10 @@ impl Check {
 /// the decoding thread.
 const FRAMES_AHEAD_DEFAULT: usize = 8;
 
-/// The most bytes the queue of decoded frames takes unless a single frame is larger: eight frames of 4096 by 2160 pixels. The
-/// decoder holds one more finished frame while the queue is full. An 8K animated image on one
-/// thread filled the queue with 1.6 GB, more than the memory estimate left room for then. Why:
+/// The most bytes the queue of decoded frames takes unless a single frame is larger: eight frames
+/// of 4096 by 2160 pixels. The decoder holds one more finished frame while the queue is full. An 8K
+/// animated image on one thread filled the queue with 1.6 GB, more than the memory estimate left
+/// room for then. Why:
 /// `docs/adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md`.
 const BYTES_AHEAD_DEFAULT: u64 = 8 * 4096 * 2160 * MOST_BYTES_PER_DECODED_PIXEL;
 
