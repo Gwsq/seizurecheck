@@ -35,19 +35,22 @@ When should these buffers give their memory back?
 
 ## Considered Options
 
-* Drop large lists every 16 frames and when a worker runs out of work
-* Drop them every 16 frames, whether the worker searches or waits
+* Drop large lists every 16 frames, whether the worker searches or waits
+* Drop them every 16 frames and when a worker runs out of work
 * Drop the lists after every frame
 * Keep all edges of a direction in one buffer
 
 ## Decision Outcome
 
-Chosen option: "Drop large lists every 16 frames and when a worker runs out of work", because it
-ends the growth, had the lowest peak and leaves the search itself as it is. A worker looks at the
-size of its lists after every 16th frame. If they have room for more than 2 MiB, it drops them, and
-the next frame starts with empty ones, as the first frame of every worker does. A worker without
-work does the same at once. The worker that ran out of work last is the first to work again, so that
-others can wait for the rest of the film.
+Chosen option: "Drop large lists every 16 frames, whether the worker searches or waits", because it
+ends the growth, takes no measurable time and leaves the search itself as it is. A worker looks at
+the size of its lists after every 16th frame. If they have room for more than 2 MiB, it drops them,
+and the next frame starts with empty ones, as the first frame of every worker does.
+
+The worker that ran out of work last is the first to work again, so that others can wait for the
+rest of the film. A worker that waits while 16 frames come loses its lists too, and another thread
+drops them. The same holds for the helpers of a busy moment and for the thread that hands out the
+frames, which searches when the workers fall behind.
 
 An undo list keeps room for twice the entries of the batch before, and always for 128. Room beyond
 that halves with each batch. The chains of the exact search go after 120 frames in a row without
@@ -56,18 +59,16 @@ one.
 ### Consequences
 
 * Good, because the memory of the lists follows the scene.
-* Bad, because in a busy scene a worker fills new lists every 16 frames, and more often if it runs
-  out of work in between. The times below show no cost.
-* Neutral, because during a busy scene each worker still holds the lists of its last frames. The
-  thread that hands out the frames searches only when the workers fall behind. It drops its lists
-  when it waited for the last frame handed out, so one set can stay longer than its scene.
+* Bad, because in a busy scene each worker fills new lists every 16 frames.
+* Neutral, because during a busy scene each worker still holds the lists of its last frames.
 * Neutral, because 16 frames, 2 MiB, 120 frames and 128 entries are choices. No measurement makes
   them the only right ones.
 
 ### Confirmation
 
-`a_worker_drops_the_edge_lists_of_a_busy_frame` and `a_worker_without_work_drops_its_edge_lists`
-check when they are dropped.
+`a_worker_drops_the_edge_lists_of_a_busy_frame`, `a_worker_that_waits_loses_its_edge_lists`,
+`all_buffers_that_wait_lose_their_edge_lists` and
+`a_caller_that_searches_between_groups_keeps_its_edge_lists` check when they are dropped.
 `random_patterns_are_the_same_however_each_scan_reads_them` compares whole checks under all six rule
 sets, half of the drawn ones with lists dropped after every frame.
 `a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
@@ -78,22 +79,24 @@ that keeps its lists and with one that drops them after each frame, and compares
 
 ## Pros and Cons of the Options
 
-### Drop large lists every 16 frames and when a worker runs out of work
+### Drop large lists every 16 frames, whether the worker searches or waits
 
-A worker replaces its whole set of lists by an empty one, between two frames.
+A worker replaces its whole set of lists by an empty one, between two frames. One that waits keeps
+its lists until 16 frames have come.
 
 * Good, because an empty set is the state in which every worker starts, so that no search can meet
   a state it did not meet before.
 * Good, because a calm scene doesn't pay: in the first half minute of *Sintel* the lists of all
   workers together took 1 MiB.
-* Bad, because a worker that runs out of work after every frame fills new lists for every busy one.
+* Bad, because every submitted frame has to look at the workers that wait.
 
-### Drop them every 16 frames, whether the worker searches or waits
+### Drop them every 16 frames and when a worker runs out of work
 
-A worker that waits keeps its lists until 16 frames have come, and then another thread drops them.
+A worker that finds no work gives its large lists back at once.
 
-* Good, because a worker that waits only for a moment fills no new lists.
-* Bad, because the peak on both films below was higher.
+* Good, because it needs no look at the workers that wait.
+* Bad, because workers that keep up with the video run out of work after almost every frame. The
+  memory goes back to the system each time and has to be fetched again. TIMES
 
 ### Drop the lists after every frame
 
@@ -113,18 +116,7 @@ The lines of a direction share one buffer, each with its own stretch of it.
 
 ## More Information
 
-The two ways to treat a worker that waits were compared with the program before, one run each on a
-hosted runner with four processors, `--threads 24 --memory 17GB`, glibc's allocator. *Tears of
-Steel* ran on two runners, in turned order. All reports were the same.
-
-| Film in 1080p | Program | Peak in MiB | Time in s |
-| --- | --- | --- | --- |
-| *Tears of Steel* | before | 2,446 and 2,446 | 476.4 and 364.5 |
-| | lists go at once | 2,350 and 2,316 | 476.2 and 360.7 |
-| | lists go after 16 frames | 2,530 and 2,552 | 475.0 and 369.0 |
-| *Sintel* | before | 3,088 | 639.2 |
-| | lists go at once | 2,862 | 636.3 |
-| | lists go after 16 frames | 3,036 | 638.1 |
+FIGURES
 
 The sizes under Context and Problem Statement come from the live blocks of a build with glibc's
 allocator on a hosted runner with four processors, `--threads 24 --memory 17GB`. Blocks from 16 KiB
