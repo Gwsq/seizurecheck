@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-reports']
+    branches: ['tmp/1176-eight']
 permissions:
   contents: read
 concurrency:
-  group: 1176-reports
+  group: 1176-eight
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -19,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [small, storm, flashing, tears]
-    name: Reports of ${{ matrix.part }}
+        part: [small, large]
+    name: Eight threads, ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
