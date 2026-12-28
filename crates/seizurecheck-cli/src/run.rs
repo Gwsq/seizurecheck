@@ -566,7 +566,7 @@ fn replay_frames(stretches: &[(u64, u64)]) -> Option<u64> {
 /// Chooses how many FFmpeg decoder threads a parallel replay worker opens with:
 /// `8` when running solo, `4` when sharing the machine with sibling replay workers,
 /// always clamped to `max_replay_decode` (preserving single-threaded / `--threads 1` mode).
-fn replay_decode_threads(active_readers: usize, max_replay_decode: usize) -> usize {
+pub(super) fn replay_decode_threads(active_readers: usize, max_replay_decode: usize) -> usize {
     let target = match active_readers.max(1) {
         1 => 8,
         _ => 4,
@@ -1186,7 +1186,12 @@ fn check_using(
         if analyzer.release_pass1_buffers_if_ready() {
             options.plane_pool.clear();
             memory::reclaim_heap();
-            if check.pictures && one_reading {
+            // The replay drops its reader for areas of red before the first worker starts. That would be
+            // taken for a worker that has ended, but then no failure is known.
+            if check.pictures
+                && one_reading
+                && let Some(found) = analyzer.flash_failures_before_the_replay()
+            {
                 let source = marks::Source {
                     path,
                     options: &options,
@@ -1196,11 +1201,7 @@ fn check_using(
                     format,
                     viewing_condition: check.viewing_condition,
                 };
-                marks_ahead = marks::CountAhead::start(
-                    &source,
-                    &analyzer.flash_failures_so_far(),
-                    &workers_ended,
-                );
+                marks_ahead = marks::CountAhead::start(&source, &found, &workers_ended);
             }
         }
         if let Some(picture_capture) = pictures.capture_handle() {
@@ -1337,9 +1338,10 @@ fn check_using(
         options: &options,
         first: file_read.clock.first,
         threads: check.threads,
-        // A count holds less than a worker of the replay, and those have ended.
+        // The still frames leave room only for a count that runs beside the report. The others count
+        // one stretch after the other.
         at_once: replay_workers
-            .filter(|_| replay_handled_parallel)
+            .filter(|_| replay_handled_parallel && !is_interlaced && again.is_empty())
             .unwrap_or(NonZeroUsize::MIN),
         format: analysis.format,
         viewing_condition: analysis.viewing_condition,
@@ -1376,15 +1378,14 @@ fn check_using(
                 .map_err(NoVerdict::run)?;
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
-            let mut plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
+            let plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
             // Later readings count in the same file, and the last look at it waits for one count.
             let beside_the_report = plan.reads_the_file()
                 && again.is_empty()
                 && check.threads.get() >= WRITE_BESIDE_THE_MARKS;
-            // Before the room for the still frames is measured, because the count takes memory.
-            if !beside_the_report && let Some(ahead) = marks_ahead.take() {
-                progress.step("counting the marked pixels", 92);
-                plan.use_the_count(ahead, analysis.format);
+            // A count begun before has no failure left to mark then. It ends before the room for the
+            // still frames is measured.
+            if !beside_the_report && marks_ahead.take().is_some() {
                 options.plane_pool.clear();
             }
             let no_more_reads =
@@ -1849,7 +1850,7 @@ fn replay_workers(analyzer: &ParallelAnalyzer, threads: usize) -> Option<usize> 
 /// the main pass, in the readers of the parallel replay, or in the readers of the missing stills.
 /// These come one after the other. The replay is counted as after the full pass: after the small
 /// one it can have one reader fewer. The count of the marked pixels has another decoder beside the
-/// replay for each worker that has ended, so there are never more of them than the workers had.
+/// replay for each worker that has ended, with as many threads as one of several readers.
 fn pictures_in_decoding(threads: usize, decode_threads: usize) -> usize {
     if decode_threads <= 1 {
         return 0;

@@ -46,32 +46,40 @@ For the report:
 ## Decision Outcome
 
 Chosen option: "One stretch for each worker of the replay that has ended", because it saves the most time without a
-higher peak. It needs no new number for the memory: a count has a decoder and an analysis without patterns, which is
-less than the worker had whose place it takes.
+higher peak. It needs no new number for the memory. A count has a decoder and an analysis without patterns, and the
+measured peaks below show no more than with the workers alone. How much each of them takes was not measured.
 
 **When a stretch starts.** Each worker of the replay leaves room for one stretch when it has ended and given back its
-memory. After the last one all stretches may start, up to the number of workers the replay can have. The longest
+own memory. The buffers that all workers share stay until the last one ends. After that all stretches may start, up to
+the number of workers the replay can have. The decoder of a count has the threads of one of several readers of the
+replay, because those are counted in the memory of a check. The longest
 stretch goes first, or the others would wait for it at the end. Each gets the share of the threads that a worker has.
 
 **Which failures.** The command asks for the failures for flashes that the first pass found and counts the first three
 of each rule set, as before. After the analysis it compares them with the failures to mark, by all that the count
 reads of a failure. Only when they are the same, in the same order, their pixels are used. Two things can still change
 them: the last frames, which wait for later ones, and the areas of saturated red that the replay works out exactly.
-Then the pixels are counted after the analysis, also as many stretches at once as the replay can have workers. The
-same happens when an error left a failure without a result: beside the replay there can be too few free file handles,
-for example. When the second count is only too far from the analysis
+Then the pixels are counted after the analysis, also as many stretches at once as the replay can have workers. When an
+error left a failure without a result, its stretch is counted again: beside the replay there can be too few free file
+handles, for example. When the second count is only too far from the analysis
 ([ADR 0676](0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md)), that is a result, and another count
 would give the same.
 
 **When nothing is counted early.** The video has to be read the same way both times. So the count waits for the end of
-the analysis when there is a second reading for other colours, picture sizes or displays, and for interlaced frames. It
-also does when no parallel replay runs: with fewer than 8 threads, and in a video without stripes to read again. The
-stretches are then counted one after the other, because no worker has left room for a second one.
+the analysis when the colours, the picture size or the crop change in the video, when its pixels are made square, when
+there is a second reading for another display, and for interlaced frames. It also does when no parallel replay runs:
+with fewer than 8 threads, and in a video without stripes to read again. The stretches are then counted one after the
+other for interlaced frames, when the file is read in more than one way and when no parallel replay ran, because
+nothing left room for a second one.
+
+It waits as well when the replay first reads frames for the exact areas of saturated red. One reader does that before
+the workers start, and it would count as a worker that has ended. Those areas can also change the failures.
 
 **The report.** Chosen option: "Written while the pixels are counted", because the marked pictures are few and small
 beside the still frames. With `--threads` 4 or more, each mark starts without its picture. The report is written in its
 order, and the writing stops only at a mark whose picture has not come. However the count ends, it gives each mark a
-picture or the reason why there is none, so the writing never waits for ever.
+picture or the reason why there is none, so the writing never waits for ever. A mistake in the program that ends the
+count costs pictures and never the verdict.
 
 * The count still reads the file, so the last fingerprint is taken when the count is over, beside the rest of the
   writing. As before, the reports get their names only when that fingerprint is right
@@ -92,8 +100,9 @@ picture or the reason why there is none, so the writing never waits for ever.
   take over the threads of the one that has ended, and the count uses as many again.
 * Bad, because the whole count runs twice when one failure changes after the first pass. No failure to mark changed in
   the passages of a feature film and in the made-up videos that were looked at.
-* Bad, because the order of the failures is worked out in two places, `Analyzer::flash_failures_so_far` and the end
-  of the analysis. When they differ, the count runs twice and the report stays right.
+* Bad, because the order of the failures is worked out in two places,
+  `ParallelAnalyzer::flash_failures_before_the_replay` and the end of the analysis. When they differ, the count runs
+  twice and the report stays right.
 * Bad, because a single stretch gets only the threads of one worker, also when the replay is over.
 * Good, because the count and the writing of a long report take the time of the longer one, not of both.
 * Bad, because a mark in the wrong place of its picture is only noticed while the report is written. The run then ends
@@ -104,13 +113,17 @@ picture or the reason why there is none, so the writing never waits for ever.
 * `marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report` in
   `crates/seizurecheck-cli/tests/library.rs` compares both reports on 1, 8 and 24 threads, with failures in several
   stretches, and sees that no frame is counted after the analysis on 8 and 24.
+* `level2_fallback_gradual_red_share_only_counts_and_failure_match_eager` in
+  `crates/seizurecheck-core/src/analysis/lazy_red_share.rs` sees that no failure is given out before a replay that
+  reads red first.
 * In `crates/seizurecheck-cli/src/marks.rs`: `a_wait_ends_when_enough_workers_have_ended_or_the_replay_is_over`,
   `as_many_stretches_are_counted_at_once_as_asked_for`, `a_panic_beside_other_stretches_reaches_the_caller`,
-  `a_count_ahead_is_used_only_for_the_failures_it_is_of`, `a_count_ahead_that_failed_gives_nothing`,
-  `a_count_ahead_that_differs_is_not_repeated` and `a_count_that_an_error_ends_is_not_one_that_differs`.
+  `a_count_ahead_is_used_only_for_the_failures_it_is_of`, `a_count_ahead_that_differs_is_not_repeated`,
+  `only_stretches_with_an_open_mark_are_counted_again` and `a_count_that_an_error_ends_is_not_one_that_differs`.
 * For the report beside the count, the first of these tests also runs on 4 threads, and on 8 with 300 MB of memory.
   `marks_that_come_while_the_report_is_written_change_no_byte` in `crates/seizurecheck-report/tests/html.rs` gives the
-  marks to a report that is being written. In `marks.rs`, `a_mark_never_stays_open_however_its_count_ends` and
+  marks to a report that is being written. In `marks.rs`, `a_mark_never_stays_open_however_its_count_ends`,
+  `a_panic_in_the_count_beside_the_report_leaves_the_last_look_at_the_file` and
   `a_report_gets_the_pictures_of_a_count_begun_before`. In `fingerprint.rs`,
   `a_change_during_the_last_reads_is_noticed_at_the_last_look`. `crates/seizurecheck-cli/tests/full_disk.rs` compares
   reports with marked pictures on a full disk.
