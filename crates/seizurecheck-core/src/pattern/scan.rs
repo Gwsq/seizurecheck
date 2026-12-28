@@ -12681,6 +12681,9 @@ impl Staging {
     /// Counts `frames` more frames of the first pass, and hands out the chains, for the caller to
     /// drop, once enough frames came without a scan. The next scan makes new ones.
     pub(crate) fn take_idle_chains(&mut self, frames: usize) -> Option<impl Send + use<>> {
+        if !crate::trial::get().idle_chains {
+            return None;
+        }
         let scans = self.chains.as_ref()?.scans;
         if scans != self.scans_seen {
             self.scans_seen = scans;
