@@ -12674,7 +12674,7 @@ pub(crate) struct Staging {
 
 /// After how many frames in a row without an exact search the chains go. They are about 70 MiB at
 /// 1080p, and new ones have to be filled, so that they stay for the next frames that need them.
-pub(crate) const CHAINS_IDLE_FRAMES: usize = 120;
+pub(crate) const CHAINS_IDLE_FRAMES: usize = usize::MAX / 2;
 
 impl Staging {
     /// With chains that nobody has searched with yet.
