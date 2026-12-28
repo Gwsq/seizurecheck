@@ -37,5 +37,12 @@ F={
 '''),
 13:('a search does not end the wait',A,'    scratch.waits_since = None;\n',''),
 14:('undo room halves without looking at the need',T,'kept.max(room / 2)','room / 2'),
+15:('a worker that finds no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
+16:('a worker that ran out of work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
+17:('a helper that finds no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',2),
+18:('a helper that ran out of work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',3),
+19:('the calling thread keeps its lists',A,'drop(self.caller_scratch.go_idle());','self.caller_scratch.prescan.trim_cold();'),
 }
-name,p,a,b=F[n]; s=open(p).read(); assert s.count(a)==1,(name,s.count(a)); open(p,'w').write(s.replace(a,b)); print(name)
+name,p,a,b,*k=F[n]; s=open(p).read(); parts=s.split(a); k=k[0] if k else 0
+assert len(parts)==(5 if n in (15,16,17,18) else 2),(name,len(parts))
+open(p,'w').write(a.join(parts[:k+1])+b+a.join(parts[k+1:])); print(name)
