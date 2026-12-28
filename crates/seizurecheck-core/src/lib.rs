@@ -59,4 +59,6 @@ pub mod photometry;
 pub mod presentation;
 pub mod rule_set;
 pub mod time_range;
+#[doc(hidden)]
+pub mod trial;
 pub mod viewing_condition;

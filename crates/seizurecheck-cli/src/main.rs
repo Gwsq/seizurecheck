@@ -25,6 +25,17 @@ use seizurecheck::EXIT_UNFINISHED;
 fn main() -> ExitCode {
     #[cfg(target_env = "musl")]
     allocator::configure();
+    if seizurecheck_core::trial::asked() {
+        match seizurecheck_core::trial::check() {
+            Ok(settings) => {
+                let _ = writeln!(std::io::stderr(), "TRIAL {settings:?}");
+            }
+            Err(wrong) => {
+                let _ = writeln!(std::io::stderr(), "TRIAL {wrong}");
+                return ExitCode::from(9);
+            }
+        }
+    }
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     guarded(|| command::main(&arguments))
 }

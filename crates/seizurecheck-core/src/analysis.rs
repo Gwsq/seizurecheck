@@ -334,8 +334,7 @@ impl PatternStage {
 }
 
 pub(super) fn trial_flush_flash() -> bool {
-    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_FLUSH_FLASH").is_ok_and(|v| v == "1"))
+    crate::trial::get().flush_flash
 }
 
 /// Checks the frames of one video against the selected rule sets.
@@ -3059,6 +3058,9 @@ impl Analyzer {
     pub(super) fn trim_replay_spares(&mut self, max_spares: usize) {
         for photo in &mut self.photometries {
             photo.trim_replay_spares(max_spares);
+        }
+        if !crate::trial::get().shared_pool {
+            self.map_pool.trim(max_spares);
         }
     }
 

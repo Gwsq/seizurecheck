@@ -2805,16 +2805,6 @@ fn replay_into_parts(
     Some(())
 }
 
-/// The frames a replay worker measures in one batch. A worker holds two batches, one being measured
-/// and one being put together, so this bounds the memory of the replay. Why 4:
-/// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
-const REPLAY_BATCH_FRAMES: usize = 4;
-
-/// Maximum retained full-frame and compact map buffers shared across concurrent parallel replay
-/// workers (without mid-batch trimming so one worker's batch end does not evict maps another
-/// worker still needs).
-const SHARED_REPLAY_MAP_POOL_CAP: usize = 6;
-
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from
 /// `pictures` starting at `start_n` (inclusive) through at most `max_end_n` (inclusive).
 /// Returns `Some(0)` when not batch-eligible (caller should run single-frame `replay_into_parts`),
@@ -5772,6 +5762,8 @@ impl Analyzer {
         struct RecycledReplayScratch {
             scratches: Vec<Option<crate::pattern::ReplayScratch>>,
             pattern_staging: crate::pattern::Staging,
+            /// Throwaway: the pool of this worker alone, unless all share one.
+            map_pool: Arc<crate::pattern::MapBufferPool>,
         }
 
         struct WorkerReuse {
@@ -5952,11 +5944,9 @@ impl Analyzer {
         let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
-        let map_pool_cap = std::env::var("SC_TRIAL_MAP_CAP")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(SHARED_REPLAY_MAP_POOL_CAP);
-        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(map_pool_cap));
+        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(
+            crate::trial::get().map_cap,
+        ));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
         let split_restart = Arc::new(Restart {
             photometries: self
@@ -6986,7 +6976,11 @@ impl Analyzer {
                     };
                     base | motion_flag
                 };
-                fresh.map_pool = Arc::clone(&shared_map_pool);
+                if crate::trial::get().shared_pool {
+                    fresh.map_pool = Arc::clone(&shared_map_pool);
+                } else if let Some(recycled) = &recycled {
+                    fresh.map_pool = Arc::clone(&recycled.map_pool);
+                }
                 for stage in &mut fresh.patterns {
                     if let Some(det) = stage.detector.as_mut() {
                         det.set_bound_map_pool(Arc::clone(&fresh.map_pool));
@@ -6997,6 +6991,7 @@ impl Analyzer {
                 if let Some(RecycledReplayScratch {
                     scratches,
                     pattern_staging,
+                    map_pool: _,
                 }) = recycled
                 {
                     for (src_scratch, dst_s) in scratches.into_iter().zip(&mut fresh.patterns) {
@@ -7080,7 +7075,7 @@ impl Analyzer {
                 let mut still_skip_retry = false;
                 let mut failed = false;
                 let can_batch = fresh.can_batch_pattern_replay();
-                let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
+                let batch_cap = if can_batch { crate::trial::get().batch } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
                 let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;
@@ -8230,10 +8225,12 @@ impl Analyzer {
                     .collect();
                 let mut pattern_staging = core::mem::take(&mut fresh.pattern_staging);
                 pattern_staging.trim_cold();
+                let map_pool = Arc::clone(&fresh.map_pool);
                 drop(fresh);
                 reuse.recycled = Some(RecycledReplayScratch {
                     scratches,
                     pattern_staging,
+                    map_pool,
                 });
                 if allow_still_skip && still_skip_retry {
                     continue;

@@ -214,7 +214,7 @@ impl CountAhead {
     /// is nothing to mark or no thread for it.
     pub(super) fn start(source: &Source<'_>, found: &[FlashFailures]) -> Option<Self> {
         let failures: Vec<ToMark> = found.iter().flat_map(first_to_mark).collect();
-        if failures.is_empty() {
+        if failures.is_empty() || !seizurecheck_core::trial::get().e4 {
             return None;
         }
         let stop = Arc::new(AtomicBool::new(false));

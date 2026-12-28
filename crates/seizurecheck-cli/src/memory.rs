@@ -108,7 +108,7 @@ impl GivesBackAtOnce {
     /// Nothing waits from here on until this is dropped. What waits already goes back with the next
     /// [`reclaim_heap`].
     pub fn first_pass_is_over(&self) {
-        self.say(true);
+        self.say(seizurecheck_core::trial::get().replay_at_once);
     }
 
     fn say(&self, at_once: bool) {

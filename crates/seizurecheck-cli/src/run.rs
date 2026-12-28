@@ -352,10 +352,6 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 /// The bytes per pixel the small parallel pass may hold above one pass.
 const SMALL_PASS_PER_PIXEL: u64 = 145;
 
-/// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
-/// concurrently (two replay batches of 4 frames, so the memory of the replay stays bounded).
-const REPLAY_FRAMES_AHEAD: usize = 8;
-
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
     Options::default()
@@ -944,7 +940,7 @@ fn check_using(
     gives_back_at_once.first_pass_is_over();
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
-        if std::env::var("SC_TRIAL_FLUSH_FLASH").is_ok_and(|v| v == "1") {
+        if seizurecheck_core::trial::get().flush_flash {
             options.plane_pool.clear();
         }
         memory::reclaim_heap();
@@ -1149,11 +1145,7 @@ fn check_using(
                     return;
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
-                let replay_ahead = std::env::var("SC_TRIAL_AHEAD")
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .filter(|&n| n >= 1)
-                    .unwrap_or(REPLAY_FRAMES_AHEAD);
+                let replay_ahead = seizurecheck_core::trial::get().ahead;
                 let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
                     16
                 } else {
@@ -1950,12 +1942,24 @@ fn plan_parallel_schedule(
     };
     // The longer queue counts before it is granted, so that frames of a high bit depth or a run
     // with little memory stay within the memory estimate.
-    let extra_queue_frames = u64::try_from(PARALLEL_QUEUE_LARGE - PARALLEL_QUEUE_DEFAULT)
-        .expect("queue frame delta fits u64");
+    // Throwaway: the queues of round 20 were 32 and 48 frames long.
+    let (most_ahead, most_waiting) = if seizurecheck_core::trial::get().short_queues {
+        (FRAMES_AHEAD_DEFAULT, PARALLEL_QUEUE_LARGE)
+    } else {
+        (32, 48)
+    };
+    let extra_queue_frames = u64::try_from(
+        (most_ahead - FRAMES_AHEAD_DEFAULT) + (most_waiting - PARALLEL_QUEUE_DEFAULT),
+    )
+    .expect("queue frame delta fits u64");
     let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
+    let mut frames_ahead = default_frames_ahead(pixels);
     let queue_capacity = if parallel && threads >= 4 && spare >= extra_queue_bytes {
         spare = spare.saturating_sub(extra_queue_bytes);
-        PARALLEL_QUEUE_LARGE
+        if most_ahead > FRAMES_AHEAD_DEFAULT {
+            frames_ahead = most_ahead;
+        }
+        most_waiting
     } else {
         PARALLEL_QUEUE_DEFAULT
     };
@@ -2000,7 +2004,7 @@ fn plan_parallel_schedule(
         0
     };
     ParallelSchedule {
-        frames_ahead: default_frames_ahead(pixels),
+        frames_ahead,
         queue_capacity,
         default_pattern_workers,
         granted_pattern_workers,

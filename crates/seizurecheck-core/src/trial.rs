@@ -1,0 +1,120 @@
+//! Throwaway: switches each memory change of the joint film program on or off by a variable. Never
+//! part of a release.
+#![allow(clippy::pedantic, clippy::restriction, clippy::nursery)]
+
+use std::sync::OnceLock;
+
+/// What the variables `SC_TRIAL_...` say.
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    pub e4: bool,
+    pub replay_at_once: bool,
+    pub shared_pool: bool,
+    pub map_cap: usize,
+    pub no_spare: bool,
+    pub use_full_75: bool,
+    pub flush_flash: bool,
+    pub short_queues: bool,
+    pub strengths_once: bool,
+    pub batch: usize,
+    pub ahead: usize,
+    pub planes_mib: usize,
+}
+
+const PREFIX: &str = "SC_TRIAL_";
+
+fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String> {
+    let mut vars: Vec<(String, String)> =
+        set.filter(|(name, _)| name.starts_with(PREFIX)).collect();
+    let on_off = |name: &str, value: &str| match value {
+        "on" | "1" => Ok(true),
+        "off" | "0" => Ok(false),
+        _ => Err(format!("{PREFIX}{name}={value}: neither on nor off")),
+    };
+    let mut take = |name: &str| {
+        let at = vars.iter().position(|(var, _)| var[PREFIX.len()..] == *name);
+        at.map(|at| vars.swap_remove(at).1)
+    };
+    let all = take("ALL").map_or(Ok(true), |value| on_off("ALL", &value))?;
+    let mut switch = |name: &str, default: bool| {
+        take(name).map_or(Ok(default), |value| on_off(name, &value))
+    };
+    let mut settings = Settings {
+        e4: switch("E4", all)?,
+        replay_at_once: switch("REPLAY_AT_ONCE", true)?,
+        shared_pool: switch("SHARED_POOL", all)?,
+        no_spare: switch("NO_SPARE", false)?,
+        use_full_75: switch("USE_FULL_75", false)?,
+        flush_flash: switch("FLUSH_FLASH", false)?,
+        short_queues: switch("SHORT_QUEUES", all)?,
+        strengths_once: switch("STRENGTHS_ONCE", all)?,
+        map_cap: 6,
+        batch: 4,
+        ahead: 8,
+        planes_mib: 512,
+    };
+    let mut number = |name: &str, most: usize, into: &mut usize| match take(name) {
+        None => Ok(()),
+        Some(value) => match value.parse() {
+            Ok(number) if (1..=most).contains(&number) => {
+                *into = number;
+                Ok(())
+            }
+            _ => Err(format!("{PREFIX}{name}={value}: not 1 to {most}")),
+        },
+    };
+    number("MAP_CAP", 64, &mut settings.map_cap)?;
+    number("BATCH", 8, &mut settings.batch)?;
+    number("AHEAD", 32, &mut settings.ahead)?;
+    number("PLANES_MIB", 4096, &mut settings.planes_mib)?;
+    match vars.first() {
+        Some((name, _)) => Err(format!("{name}: no such switch")),
+        None => Ok(settings),
+    }
+}
+
+/// The settings of this process.
+///
+/// # Panics
+///
+/// When a variable is wrong, which [`check`] says first.
+pub fn get() -> &'static Settings {
+    static SETTINGS: OnceLock<Settings> = OnceLock::new();
+    SETTINGS.get_or_init(|| check().expect("the variables of the trial"))
+}
+
+/// The settings, or which variable is wrong.
+///
+/// # Errors
+///
+/// When a variable has no such name or value.
+pub fn check() -> Result<Settings, String> {
+    let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
+    read(std::env::vars_os().map(|(name, value)| (text(name), text(value))))
+}
+
+/// Whether any variable of the trial is set.
+pub fn asked() -> bool {
+    std::env::vars_os().any(|(name, _)| name.to_string_lossy().starts_with(PREFIX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Settings, read};
+
+    fn of(set: &[(&str, &str)]) -> Result<Settings, String> {
+        read(set.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())))
+    }
+
+    #[test]
+    fn a_wrong_variable_is_refused_and_all_can_be_switched_off_but_one() {
+        let one = of(&[("SC_TRIAL_ALL", "off"), ("SC_TRIAL_E4", "on"), ("PATH", "x")]).unwrap();
+        assert!(one.e4 && !one.shared_pool && !one.short_queues && !one.strengths_once);
+        assert!(of(&[]).unwrap().short_queues);
+        assert_eq!(of(&[("SC_TRIAL_BATCH", "3")]).unwrap().batch, 3);
+        for wrong in [("SC_TRIAL_E5", "on"), ("SC_TRIAL_E4", "yes"), ("SC_TRIAL_BATCH", "0")] {
+            assert!(of(&[wrong]).is_err(), "{wrong:?}");
+        }
+    }
+}

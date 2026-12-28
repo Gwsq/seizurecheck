@@ -182,13 +182,11 @@ impl ReplayBatchWorkerScratch {
 }
 
 fn trial_nospare() -> bool {
-    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_NOSPARE").is_ok_and(|v| v == "1"))
+    crate::trial::get().no_spare
 }
 
 fn trial_usefull75() -> bool {
-    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_USEFULL75").is_ok_and(|v| v == "1"))
+    crate::trial::get().use_full_75
 }
 
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band

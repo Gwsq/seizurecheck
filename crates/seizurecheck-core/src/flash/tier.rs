@@ -743,7 +743,9 @@ impl RunStrengths {
                 px_base += band.blocks.len() * 64;
             }
             self.bs_active = true;
-            self.strong = Vec::new();
+            if crate::trial::get().strengths_once {
+                self.strong = Vec::new();
+            }
         }
         let limit = self.limit;
         if same_origin_run {
@@ -3125,14 +3127,18 @@ mod tests {
             for (pixel, slot) in strengths.strong.iter_mut().enumerate() {
                 if pixel % 5 != 0 {
                     let frame = 10 + u32::try_from(pixel % 31).expect("a small number");
-                    *slot = StrengthSlot(frame << 1 | u32::from(pixel % 3 == 0));
+                    *slot = StrengthSlot((frame << 1) | u32::from(pixel % 3 == 0));
                 }
             }
             let before = strengths.strong.clone();
             for _ in 0..2 {
                 strengths.split_all6_bands_mut(&bands, 5, true, same_origin_run);
                 assert!(strengths.is_bs_active());
-                assert_eq!(strengths.strong.capacity(), 0, "the bits hold the strengths");
+                assert_eq!(
+                    strengths.strong.capacity(),
+                    0,
+                    "the bits hold the strengths"
+                );
                 // The next batch finds the tier in this layout.
                 let (_, split) = strengths.split_all6_bands_mut(&bands, 5, true, same_origin_run);
                 assert_eq!(split.len(), 1);
