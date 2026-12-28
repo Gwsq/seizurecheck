@@ -282,3 +282,46 @@ fn first_difference(result: &RuleSetResult, expected: &RuleSetResult) -> String 
     }
     format!("{verdicts}equal in print")
 }
+
+/// Throwaway: some choices of rule sets, in batches on several numbers of threads.
+pub fn compare_choices(clip: &super::Clip, seed: u64) -> Vec<String> {
+    let (frames, ranges) = (&clip.frames, &clip.ranges);
+    let mut random = super::scenes::Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let alone: Vec<Analysis> = RULE_SETS.iter().map(|rule_set| one_at_a_time(&[*rule_set], frames, 1)).collect();
+    let mut differences = Vec::new();
+    for all in [false, false, false, true] {
+        let mut chosen: Vec<usize> = (0..RULE_SETS.len()).filter(|_| all || random.one_in(2)).collect();
+        if chosen.len() < 2 {
+            chosen = vec![4, 5];
+        }
+        if random.one_in(3) {
+            chosen.reverse();
+        }
+        let rule_sets: Vec<RuleSet> = chosen.iter().map(|&at| RULE_SETS[at]).collect();
+        let count = random.of(&[1, 2, 3, 5, 16]);
+        let small = random.one_in(3);
+        let single = caught(|| one_at_a_time(&rule_sets, frames, count));
+        let batched = caught(|| {
+            let options = ParallelOptions { batch_frames: small.then_some(4), pattern_bounds: random.one_in(2), ..options(count) };
+            let mut analyzer = parallel(&rule_sets, frames, options);
+            for range in ranges {
+                feed(&mut analyzer, frames, range.clone());
+            }
+            replay_and_finish(analyzer, &rule_sets, frames)
+        });
+        for (way, analysis) in [("one at a time", single), ("batched", batched)] {
+            match analysis {
+                Ok(analysis) => for (result, &at) in analysis.results.iter().zip(&chosen) {
+                    if *result != alone[at].results[0] {
+                        differences.push(format!("{chosen:?} on {count} threads, {way}, small {small}, {}: {}", RULE_SETS[at].short_name, first_difference(result, &alone[at].results[0])));
+                    }
+                },
+                Err(message) => differences.push(format!("{chosen:?} on {count} threads, {way}: {message}")),
+            }
+        }
+    }
+    differences
+}
