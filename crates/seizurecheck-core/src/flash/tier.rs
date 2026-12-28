@@ -155,8 +155,9 @@ impl StrengthUndo {
             self.ends.fill((NO_ENTRY, NO_ENTRY));
         }
         let room = self.entries.capacity();
-        if room > (2 * used).max(Self::ROOM_KEPT) {
-            self.entries = Vec::with_capacity((2 * used).max(room / 2));
+        let kept = (2 * used).max(Self::ROOM_KEPT);
+        if room > kept {
+            self.entries = Vec::with_capacity(kept.max(room / 2));
         }
     }
 
@@ -2062,6 +2063,14 @@ mod tests {
             assert_eq!(undo.entries.capacity(), room, "after {batch} calm batches");
         }
         assert!(undo.entries.capacity() >= 20);
+
+        // The room that always stays also stays when half of the room before is less.
+        fill(&mut undo, 200);
+        undo.clear();
+        fill(&mut undo, 70);
+        undo.clear();
+        undo.clear();
+        assert_eq!(undo.entries.capacity(), StrengthUndo::ROOM_KEPT);
     }
 
     /// A name for each way of `record_band_bits`, whether it is told the strong changes, and its
