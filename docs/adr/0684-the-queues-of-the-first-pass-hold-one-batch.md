@@ -36,7 +36,7 @@ Chosen option: "8 frames ahead and 24 in front of the analysis", because the ana
 once, so 24 waiting frames always hold the next batch, and a queue that is always full makes nothing faster by
 being longer.
 
-* The decoder gets as far ahead as in every other pass: 8 frames, or fewer where frames are larger than 4K
+* The decoder gets as far ahead as in a pass on one thread: 8 frames, or fewer where frames are larger than 4K
   ([ADR 0573](0573-the-frames-decoded-ahead-are-limited-in-bytes.md)).
 * The queue in front of the analysis grows from 16 to 24 frames where memory allows. The estimate counts 8 more
   frames for it, where it counted 56 for both queues before.
@@ -47,6 +47,9 @@ being longer.
 * Good, because a check of a one-minute passage of a film in HD on 24 threads held 82 and 115 MiB less at its
   highest point than two runs before the change.
 * Good, because the longer queue now fits with less memory: 0.1 GB on top of the analysis at 1080p, before 0.7 GB.
+* Neutral, because the 0.6 GB that the queues no longer set aside goes to more threads for the stripe search, a
+  longer replay window and the pictures of the report, as far as memory is short for them. With little spare memory a
+  check can therefore hold more than before and be faster. It stays within the memory it may take.
 * Bad, because the queues bridge fewer frames when the decoder is slow for a moment. In the same passage the
   analysis waited 85 ms for frames, before 49 and 77 ms in two runs.
 
@@ -70,7 +73,7 @@ The first queue is as long as without the parallel pass. The second holds one ba
 The lengths of ADR 0642.
 
 * Good, because the decoder can be slow for longer before the analysis waits.
-* Bad, because up to 48 more frames wait, 142 MiB at 1080p, though the analysis is never that far.
+* Bad, because up to 48 more frames wait, 142 MiB at 1080p, long before the analysis needs them.
 
 ### One limit in bytes for all frames in memory
 

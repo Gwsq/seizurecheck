@@ -3415,7 +3415,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Measured outcome:* The inner loop of the conversion took 83 to 85% of its time in a small program that
     named its instructions with the crate `safe_arch`. The whole check, against the same program without the
     change, did not get faster: +0.33% ± 0.25 processor time on ten one-minute passages of a feature film in HD
-    (four runs of each program for each passage, 16 reserved processors). On GitHub's Linux runners, as in the
+    (four runs of each program for each passage, 16 reserved processors, in the small parallel pass because of
+    `--memory 14GB`). On GitHub's Linux runners, as in the
     entry on short turns below, the mean of five public clips was 0.00% (-0.08% to +0.10%). A sixth clip, at 60
     frames per second, never runs this loop and still changed by -0.95% ± 0.32 (12 pairs). The reports were the
     same. The trial also failed the exact test of its table for the FCC matrix by one unit of green, which was
@@ -3671,7 +3672,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     bits of a mask. A test compared both ways bit for bit, and six planted faults were found.
   * *Measured outcome:* No gain against the same program without it: +0.46% ± 0.29 processor time on ten
     one-minute passages of a feature film in HD (four runs of each program for each passage, 16 reserved
-    processors). On GitHub's Linux runners, as in the next entry, the mean of five public clips was 0.00%
+    processors, in the small parallel pass because of `--memory 14GB`). On GitHub's Linux runners, as in the next entry, the mean of five public clips was 0.00%
     (-0.17% to +0.18%). A sixth clip, at 60 frames per second, never runs this loop and changed by
     +0.01% ± 0.07 (18 pairs). The reports were the same.
   * *Root cause:* Not proven. On the film the function takes about 1.3% of the processor time and the bit by bit
@@ -4907,7 +4908,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     a time, and merged the lowest and highest luminance of two blocks at once, the last two with the crate
     `wide` ([ADR 0681](adr/0681-explicit-vector-instructions-come-from-the-crate-wide.md)).
   * *Measured outcome:* No gain on a feature film against the same program without them: +0.17% ± 0.26 processor
-    time on three one-minute passages in HD (six runs of each program for each passage, 16 reserved processors).
+    time on three one-minute passages in HD (six runs of each program for each passage, 16 reserved processors, in the
+    small parallel pass because of `--memory 14GB`).
     Six public clips took 0.30% ± 0.12 less on the mean, from -0.84% to +0.02%, on GitHub's Linux runners as in
     the entry on short turns. The reports were the same.
   * *Root cause:* Not proven. The three loops were estimated beforehand at no more than about 0.6% of the processor
