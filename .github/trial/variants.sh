@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One check of c.mkv for each NAME:PROGRAM:BATCH:AHEAD, its time, its peak in the first pass and in the replay.
+# One check of c.mkv for each NAME:PROGRAM:BATCH:AHEAD:SETS, its time, its peak in the first pass and in the replay.
 set -u
 bad=0; first=
 for v in "$@"; do
-  IFS=: read -r name program batch ahead <<<"$v"
+  IFS=: read -r name program batch ahead sets <<<"$v"; if [ -n "$sets" ]; then export SEIZURECHECK_TRIAL_SETS=$sets; else unset SEIZURECHECK_TRIAL_SETS; fi
   rm -f samples r.json r.html
   SEIZURECHECK_TRIAL_BATCH=$batch SEIZURECHECK_TRIAL_AHEAD=$ahead MIMALLOC_ARENA_PURGE_MULT=0 /usr/bin/time -f "%e s, %U user, %M KiB, %R faults" "programs/$program" --threads 24 --memory 12GB --json r.json --html r.html c.mkv > "$name.txt" 2> e.txt &
   t=$!
