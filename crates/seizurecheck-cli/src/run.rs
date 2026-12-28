@@ -1183,7 +1183,10 @@ fn check_using(
                     }
                 }
             };
-        if analyzer.release_pass1_buffers_if_ready() {
+        eprintln!("PROBE workers {workers} pictures {} one_reading {one_reading} colours {} sizes {sizes_change} interlaced {is_interlaced} display {one_display} other {}", check.pictures, colours.is_some(), other_reading.is_some());
+        let ready = analyzer.release_pass1_buffers_if_ready();
+        eprintln!("PROBE ready {ready}");
+        if ready {
             options.plane_pool.clear();
             memory::reclaim_heap();
             if check.pictures && one_reading {
@@ -1222,6 +1225,7 @@ fn check_using(
     } else {
         false
     };
+    eprintln!("PROBE replay handled {replay_handled_parallel}");
     if replay_handled_parallel {
         workers_ended.all();
     } else {

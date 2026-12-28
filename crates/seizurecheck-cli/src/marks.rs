@@ -466,7 +466,9 @@ impl CountAhead {
                         let _ = give.send((place, counted));
                     },
                 );
-                all.store(given.into_inner() == wanted.len(), Ordering::Release);
+                let given = given.into_inner();
+                eprintln!("PROBE given {given} of {}", wanted.len());
+                all.store(given == wanted.len(), Ordering::Release);
             })
             .ok()?;
         Some(Self {
@@ -499,6 +501,12 @@ impl CountAhead {
 
     /// Whether the count is of `failures`, in this order.
     fn is_of(&self, failures: &[ToMark]) -> bool {
+        eprintln!("PROBE is_of {} {}", self.failures.len(), failures.len());
+        for (one, other) in self.failures.iter().zip(failures) {
+            if !one.counts_as(other) {
+                eprintln!("PROBE differs {one:?}\nPROBE    from {other:?}");
+            }
+        }
         self.failures.len() == failures.len()
             && self
                 .failures
