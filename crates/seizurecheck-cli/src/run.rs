@@ -962,6 +962,10 @@ fn check_using(
         && one_display
         && other_reading.is_none();
     let mut marks_ahead = None;
+    let mut marks_at_once = NonZeroUsize::MIN;
+    let replay_workers_ran = replay_workers(&analyzer, check.threads.get())
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN);
     let replay_handled_parallel = if let Some(workers) =
         replay_workers(&analyzer, check.threads.get())
     {
@@ -1178,6 +1182,7 @@ fn check_using(
                     options: &options,
                     first: file_read.clock.first,
                     threads: check.threads,
+                    at_once: NonZeroUsize::MIN,
                     format,
                     viewing_condition: check.viewing_condition,
                 };
@@ -1203,6 +1208,11 @@ fn check_using(
     } else {
         false
     };
+    // A count of the marked pixels holds less than a worker of the replay, which is over by then.
+    if replay_handled_parallel && seizurecheck_core::trial::get().marks_at_once {
+        marks_at_once = replay_workers_ran;
+    }
+    eprintln!("TRIAL marks: {marks_at_once} at once");
     if !replay_handled_parallel {
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {
@@ -1313,6 +1323,7 @@ fn check_using(
         options: &options,
         first: file_read.clock.first,
         threads: check.threads,
+        at_once: marks_at_once,
         format: analysis.format,
         viewing_condition: analysis.viewing_condition,
     };

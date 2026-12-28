@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub e4: bool,
+    pub marks_at_once: bool,
     pub replay_at_once: bool,
     pub shared_pool: bool,
     pub map_cap: usize,
@@ -55,6 +56,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
     };
     let mut settings = Settings {
         e4: switch("E4", false)?,
+        marks_at_once: switch("MARKS_AT_ONCE", false)?,
         replay_at_once: switch("REPLAY_AT_ONCE", true)?,
         shared_pool: switch("SHARED_POOL", all)?,
         no_spare: switch("NO_SPARE", false)?,

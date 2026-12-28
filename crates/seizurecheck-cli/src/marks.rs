@@ -8,10 +8,11 @@
 //! `docs/adr/0675-the-marked-pixels-are-counted-beside-the-replay.md`.
 
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 
 use seizurecheck_core::analysis::{
@@ -43,6 +44,8 @@ pub(super) struct Source<'a> {
     /// The timestamp of the first frame.
     pub(super) first: Timestamp,
     pub(super) threads: NonZeroUsize,
+    /// How many stretches are counted at the same time, each on its share of the threads.
+    pub(super) at_once: NonZeroUsize,
     /// How the analysis read the frames.
     pub(super) format: FrameFormat,
     pub(super) viewing_condition: ViewingCondition,
@@ -236,6 +239,7 @@ impl CountAhead {
                     options: &options,
                     first,
                     threads,
+                    at_once: NonZeroUsize::MIN,
                     format,
                     viewing_condition,
                 };
@@ -373,7 +377,7 @@ pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
 
 /// Counts the frames before `failures` once more, one stretch after the other. `counted` hears of
 /// every frame.
-fn count(source: &Source<'_>, failures: &[ToMark], counted: &dyn Fn()) -> Vec<Counted> {
+fn count(source: &Source<'_>, failures: &[ToMark], counted: &(dyn Fn() + Sync)) -> Vec<Counted> {
     count_until(source, failures, &|| {
         counted();
         false
@@ -381,15 +385,50 @@ fn count(source: &Source<'_>, failures: &[ToMark], counted: &dyn Fn()) -> Vec<Co
 }
 
 /// As [`count`], and asks `stop` after every frame whether to give up.
-fn count_until(source: &Source<'_>, failures: &[ToMark], stop: &dyn Fn() -> bool) -> Vec<Counted> {
+fn count_until(
+    source: &Source<'_>,
+    failures: &[ToMark],
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Vec<Counted> {
     let mut found: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
-    for stretch in stretches(failures, source.first) {
-        let Some(counted) = count_again(source, &stretch, stop) else {
-            break;
-        };
-        for (&(place, _), counted) in stretch.wanted.iter().zip(counted) {
-            found[place] = counted;
+    let mut stretches = stretches(failures, source.first);
+    let lanes = source.at_once.get().min(stretches.len()).max(1);
+    if lanes > 1 {
+        // The longest first, or the others would wait for it at the end.
+        stretches.sort_by_key(|stretch| Reverse(stretch.to.pts - stretch.from.pts));
+    }
+    let share = Source {
+        threads: NonZeroUsize::new(source.threads.get() / lanes).unwrap_or(NonZeroUsize::MIN),
+        ..*source
+    };
+    let next = AtomicUsize::new(0);
+    let lane = || {
+        let mut ours = Vec::new();
+        while let Some(stretch) = stretches.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let Some(counted) = count_again(&share, stretch, stop) else {
+                break;
+            };
+            ours.extend(stretch.wanted.iter().map(|&(place, _)| place).zip(counted));
         }
+        ours
+    };
+    let counted = thread::scope(|scope| {
+        // Without a thread the others count its stretches too.
+        let others: Vec<_> = (1..lanes)
+            .map_while(|_| thread::Builder::new().spawn_scoped(scope, &lane).ok())
+            .collect();
+        let mut counted = lane();
+        for other in others {
+            counted.extend(
+                other
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            );
+        }
+        counted
+    });
+    for (place, counted) in counted {
+        found[place] = counted;
     }
     found
 }
@@ -709,6 +748,7 @@ mod tests {
                 options: &options,
                 first: first.timestamp(),
                 threads: NonZeroUsize::MIN,
+                at_once: NonZeroUsize::MIN,
                 format: *first.format(),
                 viewing_condition: ViewingCondition::Default,
             };
