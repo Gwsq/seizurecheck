@@ -1420,7 +1420,8 @@ impl BoundLines {
     /// next scan then starts as in a new `BoundLines`. Call it between two frames only. See
     /// `docs/adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md`.
     pub(crate) fn take_large_edge_lists(&mut self) -> Option<impl Send + use<>> {
-        (self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES).then(|| self.take_edge_lists())
+        (crate::trial::get().edge_lists && self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES)
+            .then(|| self.take_edge_lists())
     }
 
     fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {

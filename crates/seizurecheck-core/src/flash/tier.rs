@@ -155,7 +155,7 @@ impl StrengthUndo {
             self.ends.fill((NO_ENTRY, NO_ENTRY));
         }
         let room = self.entries.capacity();
-        if room > (2 * used).max(Self::ROOM_KEPT) {
+        if crate::trial::get().undo_lists && room > (2 * used).max(Self::ROOM_KEPT) {
             self.entries = Vec::with_capacity((2 * used).max(room / 2));
         }
     }
