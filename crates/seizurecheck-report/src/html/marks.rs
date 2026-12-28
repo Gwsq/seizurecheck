@@ -25,7 +25,7 @@ pub struct Mark {
 
 /// A marked picture or why there is none, which can still be missing when the writing of the report
 /// starts. Every clone gives the same one. Why:
-/// `docs/adr/0675-the-marked-pixels-are-counted-beside-the-replay.md`.
+/// `docs/adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MarkPicture(Arc<OnceLock<Result<MarkedPicture, NotMarked>>>);
 

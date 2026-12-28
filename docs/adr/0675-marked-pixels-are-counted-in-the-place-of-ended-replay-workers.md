@@ -191,8 +191,9 @@ it already counted the stretches early. The limits for 8 threads were again fixe
 
 The standard error of the mean times is 0.1 points and that of the mean peaks 0.3 to 0.4. The reports were the same.
 Four of these videos have reports of 0.5 to 13 MB, so there is little writing to save. The other two reports were not
-weighed. Why one of them took 1.36% longer with
-24 threads on 4 processors is open (standard error 0.45 points). A two-hour film in 1080p with a report of 6 GB took
-952.6 s on 24 threads instead of 960.4, one check each.
+weighed. Why one of them took 1.36% longer with 24 threads on 4 processors is open (standard error 0.45 points).
+
+A two-hour film in 1080p with a report of 6 GB took 952.6 s on 24 threads with everything decided here, and 960.4 s
+without any of it, one check each. From the end of the replay to the end of the check it was 5.7 s instead of 10.9 s.
 
 Look at this again when the replay gets another number of workers, or when a count holds more than a replay worker.

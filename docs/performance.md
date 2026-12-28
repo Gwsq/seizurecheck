@@ -3243,9 +3243,10 @@ round, and 6.3, 4.3 and 8.2 s instead of 9.5, 4.4 and 8.7 s in the others.
 
 With `--threads` 4 or more the report is written while the marked pixels are still counted
 ([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On 2026-12-28 a trial build
-with it checked the whole film with all six rule sets and 24 threads in 952.6 s. The same without it took 960.4 s, one
-check each on a machine with little other work. The report was complete 4.5 s after the last still frame was there.
-On six made-up videos of 54 s with 8 threads it changed the time by -0.16% (standard error 0.09 points) and the peak
+with this and the early count of the marked pixels checked the whole film with all six rule sets and 24 threads in
+952.6 s. The same program without both took 960.4 s, one check each on a machine with little other work. From the end
+of the replay to the end of the check it was 5.7 s instead of 10.9 s. The rest of the difference is spread between two
+checks. On six made-up videos of 54 s with 8 threads the report beside the count alone changed the time by -0.16% (standard error 0.09 points) and the peak
 memory by +0.11% (0.35 points).
 
 ### Rectangles near the limit of extended flashing
