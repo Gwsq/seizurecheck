@@ -515,7 +515,11 @@ fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
         let run = format!("{threads} threads, {memory} bytes");
         assert!(alone == other, "{run}: another report");
         assert_eq!(before, 0, "{run}: the report waited for frames");
-        assert_eq!(beside > 0, threads == 4, "{run}: {beside} frames afterwards");
+        assert_eq!(
+            beside > 0,
+            threads == 4,
+            "{run}: {beside} frames afterwards"
+        );
     }
 }
 

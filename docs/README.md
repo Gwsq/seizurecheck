@@ -669,7 +669,8 @@ The program:
 - [ADR 0676](adr/0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md): the pixels of a second
   count up to 2% from the check are marked, and the caption gives both counts
 - [ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md): each worker of the
-  replay that has ended leaves room to count one stretch of the marked pixels; narrows ADR 0511
+  replay that has ended leaves room to count one stretch of the marked pixels, and the HTML report is
+  written meanwhile; narrows ADR 0511
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
   narrows ADR 0572, narrowed by ADR 0576 and ADR 0608

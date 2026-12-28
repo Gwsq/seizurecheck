@@ -260,7 +260,11 @@ impl LateCount {
     }
 
     fn carry_out(mut self, source: &Source<'_>, stop: &AtomicBool) {
-        let failures: Vec<ToMark> = self.wanted.iter().map(|(wanted, _)| wanted.failure).collect();
+        let failures: Vec<ToMark> = self
+            .wanted
+            .iter()
+            .map(|(wanted, _)| wanted.failure)
+            .collect();
         if let Some(ahead) = self.ahead.take()
             && ahead.is_of(&failures)
             && self.draw_from(&ahead, source.format, stop)
@@ -1135,9 +1139,8 @@ mod tests {
     #[test]
     fn a_mark_never_stays_open_however_its_count_ends() {
         assert_eq!(said_beside_the_report(|_| None, false), [false, false]);
-        let partly = |failures: &[ToMark]| {
-            Some(ahead(failures, |_| vec![Counted::Incomplete, counted()]))
-        };
+        let partly =
+            |failures: &[ToMark]| Some(ahead(failures, |_| vec![Counted::Incomplete, counted()]));
         assert_eq!(said_beside_the_report(partly, false), [false, true]);
         let failed = |failures: &[ToMark]| Some(ahead(failures, |_| panic!("the count failed")));
         assert_eq!(said_beside_the_report(failed, false), [false, false]);
@@ -1216,7 +1219,7 @@ mod tests {
         for broken in 0..3 {
             let count = || {
                 begin_counting(&far_apart(), &|lane| {
-                    assert_ne!(lane, broken, "a broken lane")
+                    assert_ne!(lane, broken, "a broken lane");
                 });
             };
             let panic = catch_unwind(AssertUnwindSafe(count)).expect_err("a panic");

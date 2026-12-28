@@ -3241,6 +3241,12 @@ check of a film probably gains less. That is not measured. Starting to write the
 with four helpers that read at the same time, showed no clear gain: 17.6 s instead of 8.7 s in the first
 round, and 6.3, 4.3 and 8.2 s instead of 9.5, 4.4 and 8.7 s in the others.
 
+With `--threads` 4 or more the report is written while the marked pixels are still counted
+([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On 2026-12-28 a trial build
+with it checked the whole film with all six rule sets and 24 threads in 952.6 s. The same without it took 960.4 s, one
+check each on a machine with little other work. The report was complete 4.5 s after the last still frame was there.
+@PAIRS@
+
 ### Rectangles near the limit of extended flashing
 
 A check of all six rule sets analyses frames in groups. For the warning for extended flashing it measured
