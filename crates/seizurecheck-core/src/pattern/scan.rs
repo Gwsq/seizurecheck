@@ -5345,7 +5345,7 @@ impl Chains {
         cache: &EdgeCache,
         lines: &BoundLines,
     ) {
-        self.direction = dir;
+        self.start(dir);
         self.empty = true;
         self.samples.fill(ChainSample::default());
         let width = self.width;
@@ -12637,6 +12637,8 @@ pub(crate) struct Chains {
     changed: Option<[Vec<bool>; 4]>,
     /// Per pixel, what the frame map keeps between directions.
     pub(super) partial: Vec<super::frame_map::Partial>,
+    /// How many directions were scanned with these chains.
+    scans: u64,
 }
 
 /// Scratch planes shared by detectors, which scan one after the other. Planes of its own would
@@ -12664,9 +12666,35 @@ pub(crate) struct Staging {
     pub(crate) witness_blocks: Vec<(u32, u32)>,
     /// Reusable fallback pre-scan scratch for pre-trial / async reference witnessing.
     pub(super) witness_scratch: Option<Box<super::detector::PreScanScratch>>,
+    /// The scans of `chains` when they were last looked at, and the frames without one since then.
+    scans_seen: u64,
+    frames_without_scan: usize,
 }
 
+/// After how many frames in a row without an exact scan the chains go. They are about 70 MiB at
+/// 1080p. Few of the frames of a film need one, but those come close together, and new chains cost
+/// as much as a scan.
+const CHAINS_IDLE_FRAMES: usize = 120;
+
 impl Staging {
+    /// Counts `frames` more frames of the first pass, and hands out the chains, for the caller to
+    /// drop, once enough frames came without a scan. The next scan makes new ones.
+    pub(crate) fn take_idle_chains(&mut self, frames: usize) -> Option<impl Send + use<>> {
+        let scans = self.chains.as_ref()?.scans;
+        if scans != self.scans_seen {
+            self.scans_seen = scans;
+            self.frames_without_scan = 0;
+            return None;
+        }
+        self.frames_without_scan += frames;
+        if self.frames_without_scan < CHAINS_IDLE_FRAMES {
+            return None;
+        }
+        self.scans_seen = 0;
+        self.frames_without_scan = 0;
+        Some((self.chains.take(), std::mem::take(&mut self.samples)))
+    }
+
     /// Releases large cold fallback buffers (`chains`, `samples`, large `dot_rows`,
     /// `witness_scratch`) while keeping hot `bound_lines` and `tracks` warm for replay.
     pub(crate) fn trim_cold(&mut self) {
@@ -13115,7 +13143,14 @@ impl Chains {
             lines: [columns, down_right, down_left]
                 .map(|direction| StagedLines::new(direction, width, height)),
             partial: vec![super::frame_map::Partial::default(); width * height],
+            scans: 0,
         }
+    }
+
+    /// Every scan of a direction starts here, so that it counts as one.
+    fn start(&mut self, direction: Direction) {
+        self.scans += 1;
+        self.direction = direction;
     }
 
     /// Whether the direction scanned last produced zero chains.
@@ -13161,7 +13196,7 @@ impl Chains {
     ) {
         let width = self.width;
         assert_eq!(bands.width(), width, "bands of this frame");
-        self.direction = direction;
+        self.start(direction);
         let limits = ChainLimits::new(direction, band);
         let Some(lines) = self
             .lines
@@ -18709,6 +18744,55 @@ pub(crate) mod tests {
                 assert_eq!(clean.as_words_mut()[0], (1 << below) - 1, "{di}, {least}");
             }
         }
+    }
+
+    #[test]
+    fn the_chains_go_after_enough_frames_without_an_exact_scan() {
+        use super::{CHAINS_IDLE_FRAMES, Chains, Staging};
+        let (width, height) = (160, 96);
+        let bands = crate::bands::Bands::new(width);
+        let band =
+            crate::pattern::Band::new(crate::viewing_condition::ViewingCondition::Default, 160, 96);
+        let critical = crate::rule_set::CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let plane: Vec<u32> = (0..width * height)
+            .map(|at| crate::photometry::LUMINANCE_UNITS_PER_CD_M2 * [10, 200][at / width % 8 / 4])
+            .collect();
+        let mut staging = Staging::default();
+        let scan = |staging: &mut Staging| {
+            let chains = staging
+                .chains
+                .get_or_insert_with(|| Chains::new(width, height));
+            let samples = &mut staging.samples;
+            chains.scan(Direction::Columns, &plane, critical, &band, &bands, samples);
+            chains.samples.clone()
+        };
+        let calm = |staging: &mut Staging, frames| staging.take_idle_chains(frames).is_some();
+
+        assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES), "nothing to give");
+        let found = scan(&mut staging);
+        assert!(found.iter().any(|sample| *sample != ChainSample::default()));
+        assert!(
+            !calm(&mut staging, CHAINS_IDLE_FRAMES),
+            "these frames held the scan"
+        );
+        assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES - 1));
+
+        // A scan starts the count again.
+        let _ = scan(&mut staging);
+        assert!(!calm(&mut staging, 1));
+        assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES - 1));
+        assert!(calm(&mut staging, 1));
+        assert!(staging.chains.is_none());
+        assert_eq!(staging.samples.capacity(), 0);
+
+        // New chains find the same and are counted from the start.
+        assert_eq!(scan(&mut staging), found);
+        assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES));
+        assert!(calm(&mut staging, CHAINS_IDLE_FRAMES));
     }
 
     #[test]

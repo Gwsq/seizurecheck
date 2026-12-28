@@ -22,7 +22,10 @@ half minute and between 206 and 302 MiB from the second minute to the end of the
 The undo lists of the relaxed tier behave the same way. They hold what a batch of frames overwrote,
 one list for each band and tier, and went from 11 to 61 MiB.
 
-When should these lists give their memory back?
+The exact search is a third case. Few frames need it, but its chains take about 70 MiB for each of
+the two sets that search at once, and they stayed from the first such frame to the end of the pass.
+
+When should these buffers give their memory back?
 
 ## Decision Drivers
 
@@ -46,7 +49,7 @@ once: the one that went idle last is the first to work again, so that others can
 of the film.
 
 An undo list keeps room for twice the entries of the batch before. Room beyond that halves with each
-batch.
+batch. The chains of the exact search go after 120 frames in a row without one.
 
 ### Consequences
 
@@ -59,7 +62,8 @@ batch.
 `a_worker_drops_the_edge_lists_of_a_busy_frame` checks when they are dropped.
 `a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
 that keeps its lists and with one that drops them after each frame, and compares what they find.
-`the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it` checks the undo lists.
+`the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it` checks the undo lists, and
+`the_chains_go_after_enough_frames_without_an_exact_scan` the chains of the exact search.
 
 ## Pros and Cons of the Options
 
