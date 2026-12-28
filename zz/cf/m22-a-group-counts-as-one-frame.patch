@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
-index 60daf1250..83e3d688d 100644
+index 1f4a796..9a784da 100644
 --- a/crates/seizurecheck-core/src/analysis.rs
 +++ b/crates/seizurecheck-core/src/analysis.rs
-@@ -1700,7 +1700,7 @@ fn apply_prescanned_pattern_parts(
+@@ -1705,7 +1705,7 @@ fn apply_prescanned_pattern_parts(
          });
          ledger.hold(number, reported, result);
      }

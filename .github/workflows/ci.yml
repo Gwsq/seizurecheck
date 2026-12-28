@@ -15,15 +15,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "core-analysis", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "core-pattern", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "lib", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "agreement", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "apart", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "mem-faults,m4,m5,m11,m14", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "mem-faults,m6,m7,m8", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
-          - {issue: 702, what: "mem-faults,m20,m21,m22,m23,m24", ref: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8}
+          - {issue: 702, what: "lint", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "core-analysis", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "core-pattern", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "lib", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "agreement", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "apart", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "mem-faults,m1,m2,m4,m5", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "mem-faults,m15,m16,m17,m18,m19", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "mem-faults,m6,m7,m8,m11,m14", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "mem-faults,m20,m21,m22", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "mem-faults,m23,m24,m36,m37", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

@@ -4,7 +4,7 @@ import sys
 n=int(sys.argv[1]); C='crates/seizurecheck-core/src/'
 S,A,T=C+'pattern/scan.rs',C+'analysis/pattern_async.rs',C+'flash/tier.rs'
 F={
-1:('lists never dropped',S,'(self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES).then(','(self.rm_q.edge_list_bytes() / 4096 > EDGE_LISTS_KEPT_BYTES).then('),
+1:('lists never dropped',S,'(self.rm_q.edge_list_bytes() > kept).then(','(self.rm_q.edge_list_bytes() / 4096 > kept).then('),
 2:('lists dropped after every frame',A,'scratch.edge_lists_frames >= EDGE_LISTS_FRAMES','scratch.edge_lists_frames >= EDGE_LISTS_FRAMES / 16'),
 3:('dropped lists still called valid',S,'''        self.invalidate_rm_q();
         std::mem::take(&mut self.rm_q)
@@ -38,11 +38,11 @@ F={
 '''),
 13:('a search does not end the wait',A,'    scratch.waits_since = None;\n',''),
 14:('undo room halves without looking at the need',T,'kept.max(room / 2)','room / 2'),
-15:('a worker that finds no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
-16:('a worker that ran out of work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
-17:('a helper that finds no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',2),
-18:('a helper that ran out of work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',3),
-19:('the calling thread keeps its lists',A,'drop(self.caller_scratch.go_idle());','self.caller_scratch.prescan.trim_cold();'),
+15:('a worker that finds no work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
+16:('a worker that ran out of work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
+17:('a helper that finds no work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',2),
+18:('a helper that ran out of work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',3),
+19:('the calling thread keeps its lists',A,'drop(self.caller_scratch.go_idle(self.shared.edge_lists_kept));','self.caller_scratch.prescan.trim_cold();'),
 20:('chains stay when frames come one by one',N,'        drop_idle_chains(\n            [&mut self.pattern_staging, &mut staging_aux],\n            1,\n            &self.bands,\n        );\n','        let _ = drop_idle_chains;\n'),
 21:('chains stay when frames come in groups',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    let _ = frames;\n'),
 22:('a group counts as one frame',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    drop_idle_chains([pattern_staging, &mut staging_aux], frames.min(1), bands);\n'),
@@ -57,8 +57,10 @@ F={
 31:('one waiting worker fewer keeps its lists',A,'checked_sub(WAITING_WITH_LISTS + 1)','checked_sub(WAITING_WITH_LISTS)'),
 32:('one waiting worker more keeps its lists',A,'checked_sub(WAITING_WITH_LISTS + 1)','checked_sub(WAITING_WITH_LISTS + 2)'),
 33:('the worker that waited longest drops its lists',A,'self.idle[behind].prescan','self.idle[behind * 0].prescan'),
-34:('a helper that found no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
-35:('a helper that ran out of its work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
+34:('a helper that found no work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
+35:('a helper that ran out of its work keeps its lists',A,'_lists = scratch.go_idle(shared.edge_lists_kept);','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
+36:('the set of the calling thread is not counted',A,'(max_concurrent + flush_max_burst + 1)','(max_concurrent + flush_max_burst)'),
+37:('the sets of the helpers are not counted',A,'(max_concurrent + flush_max_burst + 1)','(max_concurrent + 1)'),
 }
 name,p,a,b,*k=F[n]; s=open(p).read(); parts=s.split(a); k=k[0] if k else 0
 assert len(parts)==(5 if n in (15,16,17,18) else 3 if n in (29,30,34,35) else 2),(name,len(parts))

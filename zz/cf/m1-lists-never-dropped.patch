@@ -1,13 +1,13 @@
 diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
-index 445f349..90ac9ea 100644
+index 57572be..44641b9 100644
 --- a/crates/seizurecheck-core/src/pattern/scan.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan.rs
-@@ -1420,7 +1420,7 @@ impl BoundLines {
-     /// next scan then starts as in a new `BoundLines`. Call it between two frames only. See
+@@ -1417,7 +1417,7 @@ impl BoundLines {
+     /// only. See
      /// `docs/adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md`.
-     pub(crate) fn take_large_edge_lists(&mut self) -> Option<impl Send + use<>> {
--        (self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES).then(|| self.take_edge_lists())
-+        (self.rm_q.edge_list_bytes() / 4096 > EDGE_LISTS_KEPT_BYTES).then(|| self.take_edge_lists())
+     pub(crate) fn take_large_edge_lists(&mut self, kept: usize) -> Option<impl Send + use<>> {
+-        (self.rm_q.edge_list_bytes() > kept).then(|| self.take_edge_lists())
++        (self.rm_q.edge_list_bytes() / 4096 > kept).then(|| self.take_edge_lists())
      }
  
      fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {

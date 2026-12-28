@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
-index a1acc31..27d2e49 100644
+index 57572be..2c39b1b 100644
 --- a/crates/seizurecheck-core/src/pattern/scan.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan.rs
-@@ -12684,7 +12684,6 @@ impl Staging {
+@@ -12694,7 +12694,6 @@ impl Staging {
          let scans = self.chains.as_ref()?.scans;
          if scans != self.scans_seen {
              self.scans_seen = scans;

@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
-index a1acc31..be863b5 100644
+index 57572be..4db9fd2 100644
 --- a/crates/seizurecheck-core/src/pattern/scan.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan.rs
-@@ -13152,7 +13152,6 @@ impl Chains {
+@@ -13162,7 +13162,6 @@ impl Chains {
  
      /// Every search comes here at least once, so that somebody can tell whether there was one.
      fn start(&mut self, direction: Direction) {

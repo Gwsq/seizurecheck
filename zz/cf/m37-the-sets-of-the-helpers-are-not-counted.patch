@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index ec906da..59926ae 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1335,7 +1335,7 @@ impl AsyncPatternBounds {
+                 max_burst,
+                 flush_max_burst,
+                 // The calling thread has a set of its own.
+-                edge_lists_kept: EDGE_LISTS_KEPT_BYTES / (max_concurrent + flush_max_burst + 1),
++                edge_lists_kept: EDGE_LISTS_KEPT_BYTES / (max_concurrent + 1),
+                 burst_active: AtomicUsize::new(0),
+                 work: Mutex::new(Work {
+                     jobs: VecDeque::with_capacity(max_in_flight),

@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/flash/tier.rs b/crates/seizurecheck-core/src/flash/tier.rs
-index 1a4f69a..7f8fc7f 100644
+index 5de7380..111aa4f 100644
 --- a/crates/seizurecheck-core/src/flash/tier.rs
 +++ b/crates/seizurecheck-core/src/flash/tier.rs
 @@ -157,7 +157,7 @@ impl StrengthUndo {

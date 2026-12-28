@@ -1,8 +1,8 @@
 diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
-index 60daf1250..18d9f4c56 100644
+index 1f4a796..11af5a6 100644
 --- a/crates/seizurecheck-core/src/analysis.rs
 +++ b/crates/seizurecheck-core/src/analysis.rs
-@@ -939,11 +939,7 @@ impl Analyzer {
+@@ -944,11 +944,7 @@ impl Analyzer {
              pixels,
              &self.bands,
          );
