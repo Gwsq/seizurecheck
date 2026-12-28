@@ -231,6 +231,14 @@ impl PendingUnchanged {
         }
     }
 
+    /// Runs what `first` holds, unless that is done.
+    fn begin<F: FnOnce(&AtomicBool)>(first: &Mutex<Option<F>>, stop: &AtomicBool) {
+        let first = first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(first) = first {
+            first(stop);
+        }
+    }
+
     /// The same after `first`, which still reads the input file and stops when the flag it gets says
     /// so. Where no thread can start, both run at once.
     pub(super) fn start_after(
@@ -242,16 +250,10 @@ impl PendingUnchanged {
         let (before, threads) = (input.before.clone(), input.threads);
         let (theirs, stop) = (path.to_path_buf(), Arc::clone(&cancel));
         let first = Arc::new(Mutex::new(Some(first)));
-        let begin = |first: &Mutex<Option<_>>, stop: &AtomicBool| {
-            let first = first.lock().unwrap_or_else(PoisonError::into_inner).take();
-            if let Some(first) = first {
-                first(stop);
-            }
-        };
         let work = Arc::clone(&first);
         let handle = thread::Builder::new()
             .spawn(move || {
-                begin(&work, &stop);
+                Self::begin(&work, &stop);
                 seizurecheck_core::trial::note("last hash begins");
                 let same = look_again(&theirs, &before, threads, &stop);
                 seizurecheck_core::trial::note("last hash is over");
@@ -259,7 +261,7 @@ impl PendingUnchanged {
             })
             .ok();
         let sync_result = handle.is_none().then(|| {
-            begin(&first, &cancel);
+            Self::begin(&first, &cancel);
             unchanged(path, input)
         });
         Self {
