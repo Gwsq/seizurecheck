@@ -3406,10 +3406,19 @@ future work does not repeat dead ends unless the listed assumptions change.
     more. The median peak rose by 81 to 98 MiB on the clip and by 39 to 59 MiB on the long one, from about
     1.8 and 2.0 GiB. Cuts of 24 s of the film with 8 threads, 4 runs each, took 1.4% and 3.3% more, within
     the scatter of the runs, with a peak about 10 MiB lower.
+  * *Second measurement:* With 24 threads, ten passages of the film took 0.69% less processor time
+    (standard error 0.13) and 1.19% less elapsed time (0.27). On three of them, with the memory
+    settings of version 1.0.0, the mean peak rose by 3.7%, 4.1% and 2.3%, to at most 3,794 MiB. The
+    limit set before was 1% on average. Copying the few frames that outlive the first pass, so that
+    FFmpeg can free its buffers, left it at 4.3%, 3.5% and 1.9%. Reports stayed the same.
   * *Root cause:* FFmpeg clears each new buffer. While frames hold its buffers it needs more of them, all
-    in the first part of a video. On a short clip that costs what the copy cost.
-  * *Revisit criteria:* When the higher peak is acceptable or gone. The change needs `unsafe` code that
-    rests on what FFmpeg's H.264 decoder does with a picture after it returned it.
+    in the first part of a video. On a short clip that costs what the copy cost. The higher peak is only
+    partly understood: in one passage it falls while the video is still read, where FFmpeg's pool of
+    buffers grows and doesn't shrink.
+  * *Revisit criteria:* When the higher peak is acceptable or gone, as
+    [issue 1200](https://github.com/martinfrancois/seizurecheck/issues/1200) says. It names the branch
+    with the finished change. The change needs `unsafe` code that rests on what FFmpeg's H.264 decoder
+    does with a picture after it returned it.
 
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto
