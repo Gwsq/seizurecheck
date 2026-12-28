@@ -372,10 +372,10 @@ impl CountAhead {
                 let begin = |lane| {
                     room.wait_for_more_than(lane);
                     if !stopped.load(Ordering::Relaxed) {
-                        eprintln!(
-                            "TRIAL marks: lane {lane} began {:.2} s after the replay did",
+                        seizurecheck_core::trial::note(&format!(
+                            "marks: lane {lane} began {:.2} s after the replay did",
                             began.elapsed().as_secs_f64()
-                        );
+                        ));
                     }
                 };
                 let given = AtomicUsize::new(0);
@@ -392,10 +392,10 @@ impl CountAhead {
                     },
                 );
                 all.store(given.into_inner() == wanted.len(), Ordering::Release);
-                eprintln!(
-                    "TRIAL marks: early count over {:.2} s after the replay began",
+                seizurecheck_core::trial::note(&format!(
+                    "marks: early count over {:.2} s after the replay began",
                     began.elapsed().as_secs_f64()
-                );
+                ));
             })
             .ok()?;
         Some(Self {

@@ -1239,7 +1239,7 @@ fn check_using(
     if replay_handled_parallel && seizurecheck_core::trial::get().marks_at_once {
         marks_at_once = replay_workers_ran;
     }
-    eprintln!("TRIAL marks: {marks_at_once} at once");
+    seizurecheck_core::trial::note(&format!("marks: {marks_at_once} at once"));
     if !replay_handled_parallel {
         // The replay measures patterns in detail with buffers of its own.
         if analyzer.release_pass1_buffers_if_ready() {

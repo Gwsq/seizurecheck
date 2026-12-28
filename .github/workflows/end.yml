@@ -57,7 +57,7 @@ jobs:
           # 6 s flat with a flash of a large area, then two times 24 s: the background moving, stripes over the whole picture for the last 1.5 s of it, flat
           ffmpeg -v error -y -f lavfi -i "color=gray:s=1920x1080:r=25:d=54,eq=brightness='0.004*mod(n,12)':eval=frame" "${in[@]}" -loop 1 -framerate 25 -i s.png -filter_complex "[0]drawbox=x=400:y=200:w=1100:h=700:t=fill:color=white:enable='(between(t,1,2.5)+between(t,8,9.5)+between(t,16,17.5)+between(t,32,33.5))*lt(mod(n,6),3)'[z];[z][1]overlay=x='-mod(n*3,360)':y=0:shortest=0:eof_action=pass:enable='gte(t,6)*between(mod(t-6,24),2,22.56)'[a];[a][2]overlay=x='-mod(n,40)':y=0:shortest=1:enable='gte(t,6)*between(mod(t-6,24),21,22.56)'" -t 54 -pix_fmt yuv420p -c:v libx264 -preset veryfast -qp 16 -g 50 "$o"
           X
-          export SC_TRIAL_ALL=on SC_TRIAL_E4=off SC_TRIAL_BATCH=2 SC_TRIAL_AHEAD=8 SC_TRIAL_FLUSH_FLASH=on SC_TRIAL_SECOND_CHAINS=off SC_TRIAL_AT_ONCE=2
+          export SC_TRIAL_SAY=on SC_TRIAL_ALL=on SC_TRIAL_E4=off SC_TRIAL_BATCH=2 SC_TRIAL_AHEAD=8 SC_TRIAL_FLUSH_FLASH=on SC_TRIAL_SECOND_CHAINS=off SC_TRIAL_AT_ONCE=2
           bash clips.sh $C $C.mkv; C=$C.mkv
           cat > same.py <<'X'
           import sys,os,subprocess,hashlib,time,shutil,glob

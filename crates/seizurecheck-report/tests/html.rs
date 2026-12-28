@@ -637,9 +637,9 @@ fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_i
         }
     );
     let mut outside = marks().remove(0);
-    if let Ok(marked) = &mut outside.picture {
-        marked.outline.as_mut().expect("an outline").x = 40;
-    }
+    let mut marked = marked_picture();
+    marked.outline.as_mut().expect("an outline").x = 40;
+    outside.picture = Ok(marked).into();
     assert_eq!(
         refused(outside),
         ReportError::OutlineOutsideStill {

@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
+    /// Whether the trial says on standard error what it does and when. Off by default: the tests of
+    /// the messages compare the whole output.
+    pub say: bool,
     pub e4: bool,
     pub marks_at_once: bool,
     /// Whether a stretch of the marked pixels is counted as soon as a worker of the replay has ended.
@@ -59,6 +62,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         take(name).map_or(Ok(default), |value| on_off(name, &value))
     };
     let mut settings = Settings {
+        say: switch("SAY", false)?,
         e4: switch("E4", false)?,
         marks_at_once: switch("MARKS_AT_ONCE", false)?,
         marks_early: switch("MARKS_EARLY", false)?,
@@ -127,9 +131,9 @@ pub fn check() -> Result<Settings, String> {
     read(std::env::vars_os().map(|(name, value)| (text(name), text(value))))
 }
 
-/// Says on standard error what happened now, when any variable of the trial is set.
+/// Says on standard error what happened now, when `SC_TRIAL_SAY=on`.
 pub fn note(what: &str) {
-    if asked() {
+    if get().say {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         eprintln!("TRIAL at {:.3}: {what}", now.map_or(0.0, |now| now.as_secs_f64()));
     }

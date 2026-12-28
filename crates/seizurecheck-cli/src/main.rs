@@ -27,6 +27,7 @@ fn main() -> ExitCode {
     allocator::configure();
     if seizurecheck_core::trial::asked() {
         match seizurecheck_core::trial::check() {
+            Ok(settings) if !settings.say => {}
             Ok(settings) => {
                 let _ = writeln!(std::io::stderr(), "TRIAL {settings:?}");
             }
