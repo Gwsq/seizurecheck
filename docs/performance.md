@@ -5144,6 +5144,22 @@ future work does not repeat dead ends unless the listed assumptions change.
     `lum_q_spares` at `ALL6_MAX_BATCH_FRAMES` (`20`), and sharing large scratch buffers without
     blocking.
 
+* **Other ways to give the edge lists of the pattern workers back during the first pass.**
+  * *Tried:* A worker drops its lists above 8 MiB every 16 frames and when it runs out of work
+    ([ADR 0702](adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md)). Three other forms: a limit
+    of 2 MiB; the same limit, but a worker that waits keeps its lists for 16 frames; and one, two or four
+    waiting workers that always keep theirs.
+  * *Measured outcome:* *Tears of Steel* and *Sintel* in 1080p, all six rule sets, 24 threads on four
+    processors, against lists that stay: 2 MiB took 4.2% longer, 2 MiB with waiting 1.6%, 8 MiB 0.7% in the
+    same run. On 24 processors, waiting took 1.5% longer than 2 MiB at once on a passage of 580 seconds, with a
+    peak about 150 MiB higher. On *Tears of Steel* alone, one, two and four workers that keep their lists took
+    9.0%, 5.6% and 2.7% longer. The reports were the same.
+  * *Root cause:* Not proven. Workers that keep up with the video probably run out of work after almost every
+    frame, so that a low limit gives memory back and fetches it again each time: 11.8 million page faults on
+    *Tears of Steel* with 2 MiB, 8.2 million with lists that stay.
+  * *Revisit criteria:* Waiting with a limit of 8 MiB was not measured. Try it if the 8 MiB form costs time on
+    a usual number of threads.
+
 * **Three small loops in the closures of the batched pass over all six rule sets.**
   * *Tried:* Copied and counted strong turns only in blocks that have any, found the blocks with turns eight at
     a time, and merged the lowest and highest luminance of two blocks at once, the last two with the crate

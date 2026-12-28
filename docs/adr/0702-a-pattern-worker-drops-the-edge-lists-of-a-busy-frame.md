@@ -66,10 +66,13 @@ whole. The lists and the chains go only in such a check. In any other, both stay
   four processors, and 3.0% more with 24 threads there. Nobody gets 24 threads on such a computer
   without asking for them, as the default is one for each processor.
 * Bad, because each worker can keep 8 MiB for the rest of the film. With 24 threads up to 17 sets of
-  lists exist, so that is at most 136 MiB.
+  lists exist during a busy scene. Of the 8 helpers' sets only two wait for the next one, so 11 sets
+  with at most 88 MiB stay after it.
 * Bad, because up to two more sets keep their lists whatever their size, to the end of the pass. The
   exact count of the pixels that a bound left out uses them, and so does the second search of recent
   frames when the patterns of a frame go over an area limit.
+* Bad, because frames that the fast search can't take, such as pictures with a side above 16,383
+  pixels, use other lists. Nothing counts those or gives them back during the pass.
 * Neutral, because during a busy scene each worker still holds the lists of its last frames. The
   thread that hands out the frames searches only when the workers fall behind. It drops its lists
   when it waited for the last frame handed out, so one set can stay longer than its scene.
