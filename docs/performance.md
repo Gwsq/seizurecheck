@@ -3038,7 +3038,8 @@ by the time for one image or for one byte, the 4,717 of the film report above ta
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
 pictures takes about 5 s and 55 s of processor time. It stays after the replay: beside it, another
 decoder and another analysis would raise the most memory held, and after it nothing is left that could
-run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, with
+run at the same time. Counting beside the replay was tried and raised the peak by up to 26%, see the
+[rejected attempts](#unsuccessful-and-rejected-optimizations). Where the detailed replay finds a pattern failure on 8 threads or more, with
 enough memory for the full parallel pass, the last frame of that failure normally needs no reading of its own
 ([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)). In that film the reading of
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
@@ -3345,6 +3346,37 @@ future work does not repeat dead ends unless the listed assumptions change.
     three of them, and one that couldn't start would have to be counted again alone.
   * *Revisit criteria:* If the second count can read several frames in one batch as the first one
     does, or can start while the first one still runs.
+
+* **Counting the marked pixels beside the replay instead of after it.**
+  * *Tried:* The second count of the frames before a failure started together with the replay of
+    the patterns, on a thread, a decoder and an analysis of its own. Its result was used when the
+    failures to mark were still the same at the end. It started only after the full parallel pass,
+    with 8 threads or more.
+  * *Measured outcome (2026-12-28, all six rule sets, both reports, the same reports everywhere):*
+    * Two passages and the first 372 s of a feature film, 16 threads on 16 reserved processors,
+      four pairs each: 42.9 to 38.1 s, 26.9 to 23.3 s and 75.4 to 73.0 s, without a higher peak.
+      The processor time rose by 2.1%, and the limit fixed beforehand was 0.3%.
+    * After that result further limits were fixed. Instructions with 8 threads, counted with
+      Valgrind on two small made-up videos that started the early count: +0.01% and +0.06%, limit
+      0.5%, met. Whole checks of four 1080p videos of 54 s with 8 threads on 4 processors, 24 pairs
+      each. All four were made for this: a flashing area at the start, then a moving background with
+      stripes over the whole picture at two places. Two of the backgrounds are clips of the
+      [reference media](https://github.com/martinfrancois/seizurecheck-reference-media): 0.4% less
+      time on the mean, limit 0.5% more, met. Peak RSS +7.7% on the mean, limit 1%, missed:
+
+      | Background | Time | Peak RSS |
+      | --- | ---: | ---: |
+      | Striped groups | +0.8% | +26.4% |
+      | Test pattern | -0.9% | -0.7% |
+      | Clips `big-buck-bunny-fast-cuts-1080p30`, `bird-720p` and `fence-line-prairie` | -0.8% | +2.7% |
+      | Clips `sintel-cave-dark`, `tears-of-steel-bridge-daylight` and `arctic-ice-graphics-50fps` | -0.8% | +2.2% |
+  * *Root cause:* The count holds the buffers of another analysis. When the first pass holds the
+    most memory, that does not show. When the replay does, the count comes on top of the peak.
+    Where the 2.1% of processor time come from is open. The instructions rule out work done twice,
+    at least on the small videos. A lower clock and shared cores with more busy threads would fit,
+    but that was not measured.
+  * *Revisit criteria:* A count that holds much less, or a sure way to know before the replay that
+    the count can't raise the peak.
 
 ### Y'CbCr conversion and photometry
 
