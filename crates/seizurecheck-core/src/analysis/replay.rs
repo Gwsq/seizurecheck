@@ -2810,6 +2810,18 @@ fn replay_into_parts(
 /// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
 const REPLAY_BATCH_FRAMES: usize = 4;
 
+/// Throwaway: the frames of a batch from `SEIZURECHECK_TRIAL_BATCH`, 1 to 8.
+fn trial_batch_frames() -> usize {
+    static FRAMES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *FRAMES.get_or_init(|| {
+        std::env::var("SEIZURECHECK_TRIAL_BATCH")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|frames| (1..=8).contains(frames))
+            .unwrap_or(REPLAY_BATCH_FRAMES)
+    })
+}
+
 /// Maximum retained full-frame and compact map buffers shared across concurrent parallel replay
 /// workers (without mid-batch trimming so one worker's batch end does not evict maps another
 /// worker still needs).
@@ -7075,7 +7087,7 @@ impl Analyzer {
                 let mut still_skip_retry = false;
                 let mut failed = false;
                 let can_batch = fresh.can_batch_pattern_replay();
-                let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
+                let batch_cap = if can_batch { trial_batch_frames() } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
                 let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;

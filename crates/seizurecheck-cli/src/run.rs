@@ -1144,7 +1144,11 @@ fn check_using(
                 let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
                     16
                 } else {
-                    REPLAY_FRAMES_AHEAD
+                    // Throwaway: the frames ahead from `SEIZURECHECK_TRIAL_AHEAD`.
+                    std::env::var("SEIZURECHECK_TRIAL_AHEAD")
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(REPLAY_FRAMES_AHEAD)
                 };
                 let (frame_tx, frame_rx) = mpsc::sync_channel(ahead);
                 if req_tx
