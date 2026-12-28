@@ -68,7 +68,10 @@ unit before it. Other codecs keep the copy until somebody has looked at their de
   starts with new buffers, where the pool of
   [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) kept them.
 * Bad, because FFmpeg frees the unused buffers of a closed decoder only when the last frame of that decoder
-  is dropped. The pool of ADR 0660 keeps at most 48 planes.
+  is dropped. The pool of ADR 0660 keeps at most 48 planes. The parallel analysis reaches a peak of memory
+  right after the last frame, while it still keeps recent frames for patterns: up to 64 at 1080p, and the
+  last one of a pattern failure that is still open. It copies those first, so that the buffers of the
+  decoder are freed before that peak.
 * Bad, because programs that use the library and build 8-bit frames have to turn their `Vec<u8>` into a
   `BytePlane`.
 
@@ -81,7 +84,8 @@ unit before it. Other codecs keep the copy until somebody has looked at their de
 `frames_keep_their_samples_while_and_after_the_decoder_goes_on` in
 `crates/seizurecheck-decode/tests/decode/lossless.rs` holds every frame of a video until the decoder is
 gone and compares it with a copy made at once, with one and with four decoder threads. No two of them may
-share memory.
+share memory. `no_frame_keeps_the_memory_of_the_decoder_once_every_frame_was_offered` in
+`crates/seizurecheck-core/src/analysis/parallel.rs` checks that the parallel analysis lets go of it.
 
 ## Pros and Cons of the Options
 

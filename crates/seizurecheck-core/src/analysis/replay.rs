@@ -927,6 +927,15 @@ impl PatternStills {
         }
     }
 
+    /// Gives the frame kept samples of its own, so that it keeps no memory of the decoder.
+    pub(super) fn copy_shared(&mut self) {
+        if let Some((_, frame)) = &mut self.last_frame.0
+            && let Some(copy) = frame.copied()
+        {
+            *frame = Arc::new(copy);
+        }
+    }
+
     /// No result follows. A failure that is still open ends with its last frame.
     fn finish(mut self, hand_out: &mut dyn FnMut(u32, Arc<Frame>)) {
         if let Some((number, frame)) = self.last_frame.finish(self.rules.iter()) {

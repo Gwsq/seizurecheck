@@ -441,6 +441,15 @@ impl ReplayWindow {
             }
         }
     }
+
+    /// Gives every picture samples of its own, so that the window keeps no memory of the decoder.
+    fn copy_shared(&mut self) {
+        for picture in &mut self.pictures {
+            if let Some(copy) = picture.copied() {
+                *picture = Arc::new(copy);
+            }
+        }
+    }
 }
 
 impl ParallelAnalyzer {
@@ -919,7 +928,7 @@ impl ParallelAnalyzer {
                             let frames_before = first.frames;
                             let mut eof = false;
                             first.offer_stream(
-                                Some(window),
+                                Some(&mut *window),
                                 &mut |queue, min_launch, target| {
                                     if eof {
                                         return;
@@ -1012,6 +1021,15 @@ impl ParallelAnalyzer {
                             if release_flash_on_feed_end && first.frames > frames_before {
                                 // An empty feed offers no frames, so keep Pass-1 flash state alive
                                 // if the caller feeds frames afterwards.
+                                //
+                                // FFmpeg frees the buffers of a closed decoder only once no frame
+                                // holds one, so the last frames would keep all of them. Why:
+                                // `docs/adr/0629-a-frame-keeps-the-planes-ffmpeg-wrote-instead-of-a-copy.md`.
+                                captures.recent.clear();
+                                window.copy_shared();
+                                if let Some(stills) = first.window_stills.as_mut() {
+                                    stills.copy_shared();
+                                }
                                 first.release_pass1_flash_only();
                             }
                             first.flush_async_pattern_bounds();
@@ -1444,7 +1462,9 @@ mod tests {
 
     use super::*;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-    use crate::frame::{BitDepth, FieldOrder, Pixels, StripeLines, TimeBase};
+    use crate::frame::{
+        BitDepth, BytePlane, ChromaSubsampling, FieldOrder, Pixels, StripeLines, TimeBase,
+    };
     use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, WCAG_2_3_1};
 
     const RULES: [RuleSet; 3] = [OFCOM_ANNEX_1, WCAG_2_3_1, ITU_R_BT1702_3];
@@ -3100,6 +3120,99 @@ mod tests {
             }
         }
         assert_eq!(between.finish(None).unwrap().expect("resolved"), expected);
+    }
+
+    #[test]
+    fn no_frame_keeps_the_memory_of_the_decoder_once_every_frame_was_offered() {
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let format = FrameFormat {
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            ..*pictures(true)[0].format()
+        };
+        // Flashes and moving stripes up to the last frame.
+        let luma = |pts: usize| -> Vec<u8> {
+            (0..128 * 64)
+                .map(|i| {
+                    let lit = if i / 128 < 32 {
+                        ((i % 128 + 2 * (pts % 4)) / 4).is_multiple_of(2)
+                    } else {
+                        pts.is_multiple_of(2)
+                    };
+                    if lit { 235 } else { 16 }
+                })
+                .collect()
+        };
+        for threads in [4_usize, 24] {
+            for (budget, release) in [(1 << 20, true), (0, true), (1 << 20, false)] {
+                let mut parallel = ParallelAnalyzer::new(
+                    &crate::rule_set::RULE_SETS,
+                    ViewingCondition::Default,
+                    format,
+                    NonZeroUsize::new(threads).unwrap(),
+                    true,
+                    1 << 20,
+                )
+                .unwrap();
+                parallel.keep_recent(budget);
+                if release {
+                    parallel.release_flash_on_feed_end();
+                }
+                let mut decoders = Vec::new();
+                parallel
+                    .feed_with_pictures(
+                        |offer| {
+                            for pts in 0..36_usize {
+                                let mut plane = |samples: Vec<u8>| {
+                                    let held = Arc::new(samples);
+                                    decoders.push(Arc::downgrade(&held));
+                                    BytePlane::shared(held)
+                                };
+                                let pixels = Pixels::PlanarYCbCr8 {
+                                    subsampling: ChromaSubsampling::Cs420,
+                                    y: plane(luma(pts)),
+                                    cb: plane(vec![128; 64 * 32]),
+                                    cr: plane(vec![128; 64 * 32]),
+                                };
+                                let at = |pts| Timestamp {
+                                    pts: i64::try_from(pts).unwrap(),
+                                    time_base,
+                                };
+                                let frame = Frame::new(format, at(pts), pixels).unwrap();
+                                let next = (pts < 35).then(|| at(pts + 1));
+                                assert_eq!(offer(frame, next).unwrap(), Offered::Analysed);
+                            }
+                        },
+                        |_, _| {},
+                    )
+                    .unwrap();
+                let held = decoders
+                    .iter()
+                    .filter(|held| held.strong_count() > 0)
+                    .count();
+                let kept = parallel.window.pictures.len();
+                if release {
+                    assert_eq!(held, 0, "{threads} threads, a window of {budget} bytes");
+                    assert_eq!(kept > 0, budget > 0, "{threads} threads");
+                } else {
+                    assert!(
+                        held >= 3 * kept && kept > 0,
+                        "{threads} threads: nothing to let go"
+                    );
+                }
+                let first = 36 - kept;
+                for (index, picture) in parallel.window.pictures.iter().enumerate() {
+                    let Pixels::PlanarYCbCr8 { y, .. } = picture.pixels() else {
+                        panic!("planes of bytes stay planes of bytes");
+                    };
+                    assert!(**y == *luma(first + index), "picture {index}");
+                }
+            }
+        }
     }
 
     #[test]

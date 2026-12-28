@@ -215,6 +215,11 @@ impl BytePlane {
         }
     }
 
+    /// Whether the bytes belong to a decoder too.
+    fn is_shared(&self) -> bool {
+        matches!(self.0, Held::Shared(_))
+    }
+
     /// The bytes, if they are the plane's own.
     fn into_owned(self) -> Option<Vec<u8>> {
         match self.0 {
@@ -530,6 +535,23 @@ impl Frame {
     #[must_use]
     pub fn pixels(&self) -> &Pixels {
         &self.pixels
+    }
+
+    /// The frame with samples of its own, if it shares those of a decoder.
+    pub(crate) fn copied(&self) -> Option<Self> {
+        let Pixels::PlanarYCbCr8 { y, cb, cr, .. } = &self.pixels else {
+            return None;
+        };
+        if ![y, cb, cr].into_iter().any(BytePlane::is_shared) {
+            return None;
+        }
+        let mut frame = self.clone();
+        if let Pixels::PlanarYCbCr8 { y, cb, cr, .. } = &mut frame.pixels {
+            for plane in [y, cb, cr] {
+                *plane = plane.to_vec().into();
+            }
+        }
+        Some(frame)
     }
 
     /// The width in pixels, as an index into a row.
