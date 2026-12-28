@@ -9,13 +9,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { v: after, t: exp_known, s: '1..2' }
+          - { v: before, t: exp_known, s: '1..2' }
+          - { v: v0.7.1, t: exp_known, s: '1..2' }
+          - { v: after, t: exp_verdicts, s: '1..15164' }
+          - { v: after, t: exp_verdicts, s: '1000000..1017590' }
           - { v: after, t: exp_command_order, s: '2000000..2000001' }
           - { v: after, t: exp_command_order, s: '3000000..3000001' }
-          - { v: after, t: exp_command_order, s: '4000000..4000001' }
-          - { v: after, t: exp_command_order, s: '5000000..5000001' }
-          - { v: after, t: exp_command_order, s: '6000000..6000001' }
-          - { v: after, t: exp_command_order, s: '7000000..7000001' }
-          - { v: v0.7.1, t: exp_command_order, s: '2000000..2000001' }
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env: { RUSTFLAGS: --cap-lints=warn }
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
       - run: |
-          if [ ${{ matrix.v }} != after ]; then
+          if [ ${{ matrix.v }} = before ]; then git checkout -q a2767dd2e -- crates/seizurecheck-core/src; elif [ ${{ matrix.v }} != after ]; then
             git checkout -q ${{ matrix.v }} -- crates/seizurecheck-core/src crates/seizurecheck-core/Cargo.toml Cargo.lock Cargo.toml
             sed -i -e '/^ *pattern_queue: Some(8),$/d' -e '/^ *batch_frames: Some(4),$/d' -e 's/batch_frames: small.then_some(4), //' crates/seizurecheck-core/tests/agreement/ways.rs
           fi

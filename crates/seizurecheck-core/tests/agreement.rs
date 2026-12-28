@@ -446,7 +446,7 @@ fn exp_smallest() {
 fn exp_verdicts() {
     let seeds = many_seeds();
     let next = AtomicU64::new(seeds.start);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2400);
     let counts = std::sync::Mutex::new(std::collections::BTreeMap::<String, (usize, Option<(usize, u64)>)>::new());
     let itu = seizurecheck_core::rule_set::ITU_R_BT1702_3;
     thread::scope(|scope| {
@@ -454,6 +454,7 @@ fn exp_verdicts() {
             scope.spawn(|| {
                 while std::time::Instant::now() < until {
                     let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seeds.end - seeds.start > 1 && seed >= seeds.end { break; }
                     let mut random = scenes::Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
                     for _ in 0..4 { random.below(2); }
                     let raw = Raw::stripes(&mut random);
@@ -462,6 +463,7 @@ fn exp_verdicts() {
                         for (got, wanted) in ways::pair(&frames, order) {
                             let kind = if got == wanted { "same".to_owned() } else { format!("DIFFERENT together {:?} alone {:?}", got.verdict, wanted.verdict) };
                             let key = format!("{} first, {}: {kind}", order[0].short_name, wanted.rule_set.short_name);
+                            if got != wanted { println!("SEED {seed} {} frames: {key}", frames.len()); }
                             let mut counts = counts.lock().unwrap();
                             let entry = counts.entry(key).or_default();
                             entry.0 += 1;
@@ -528,5 +530,27 @@ fn exp_command_order() {
         VERDICT.store(words[1] != words[3], Ordering::Relaxed);
         println!("SHOW ---- {key}, seed {seed}");
         show(&smallest(clip_of(seed)));
+    }
+}
+
+/// Throwaway: the known clips in both orders.
+#[test]
+#[ignore = "throwaway"]
+fn exp_known() {
+    let itu = seizurecheck_core::rule_set::ITU_R_BT1702_3;
+    let first = [("first batch 205470", first_batch::raw(205_470))];
+    let stripes = [1_741, 1_009_973, 1_013_464, 1_008_723, 5_001_503, 6_022_482].map(|seed: u64| {
+        let mut random = scenes::Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        for _ in 0..4 { random.below(2); }
+        (match seed { 1_741 => "1741", 1_009_973 => "1009973", 1_013_464 => "1013464", 1_008_723 => "1008723", 5_001_503 => "5001503", _ => "6022482" }, Raw::stripes(&mut random))
+    });
+    for (name, raw) in first.iter().chain(&stripes) {
+        for order in [[NHK_JBA_2020, itu], [itu, NHK_JBA_2020]] {
+            for (got, wanted) in ways::pair(&raw.frames(), order) {
+                println!("KNOWN {name}: {} first, {}: {} together {:?} alone {:?} areas {:?} / {:?}", order[0].short_name, wanted.rule_set.short_name,
+                    if got == wanted { "same" } else { "DIFFERENT" }, got.verdict, wanted.verdict,
+                    got.pattern.iter().flat_map(|p| &p.failures).map(|f| (f.kind, f.area_pixels)).collect::<Vec<_>>(), wanted.pattern.iter().flat_map(|p| &p.failures).map(|f| (f.kind, f.area_pixels)).collect::<Vec<_>>());
+            }
+        }
     }
 }
