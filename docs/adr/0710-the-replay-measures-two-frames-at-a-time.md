@@ -67,7 +67,8 @@ stays too.
 * Bad, because the replay of a whole film takes longer on 24 processors: 99.2 s against 83.7 s, in trial builds
   that also differ in other changes. ADR 0713 takes most of this back. The checks below don't show it: 24 threads on 4 processors
   hardly do when a batch has less to share, and the passage ran beside other programs that kept the processors busy.
-* Neutral, because 18 to 23 threads were not measured. Workers with fewer than 8 threads measure the two photometric models
+* Neutral, because with 20 threads the passage took no longer than with batches of 4, once a worker reads on as in ADR
+  0713. 18, 19 and 21 to 23 threads were not measured. Workers with fewer than 8 threads measure the two photometric models
   one after the other while all three are busy. Those are all three with equal pools, and the two smaller ones when one
   stretch looks much longer. A batch then has 2 jobs at once for them, not 4.
 * Neutral, because after the small parallel pass the replay uses the same batches, and it wasn't measured there.
@@ -139,6 +140,16 @@ check 538 MiB went to the swap file, so all its peaks may be too low:
 | 4 | 4,755 MiB | 4,014 MiB | 4,721 MiB | 2,435 s | 27.1 M |
 | **2** | 4,125 MiB | 4,065 MiB | 4,124 MiB | 2,456 s | 21.7 M |
 | 2, 4 decoded frames waiting instead of 8 | 4,166 MiB | 4,011 MiB | 4,063 MiB | 2,434 s | 22.2 M |
+
+The same passage with 20 threads on 24 processors, `--memory 32GB`, both reports, almost nothing else running, in the order
+4, 2, 2, 4 on 2026-12-28. The trial build also holds the other changes planned for 1.0.0, and with batches of 2 a worker
+reads on as in ADR 0713. All four checks ended with exit code `1` and wrote the same two reports. The replay was 5.4%
+shorter, and the 0.5% of the whole check is no more than scatter:
+
+| Batch | Whole check | Replay | Peak of the replay | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 129.6 / 130.5 s | 35.4 / 35.6 s | 4,243 / 4,385 MiB | 4,415 / 4,444 MiB |
+| **2** | 129.2 / 129.7 s | 33.4 / 33.7 s | 3,795 / 3,781 MiB | 3,867 / 3,970 MiB |
 
 The live memory by place comes from other checks of the same videos on the same day, recorded with heaptrack: a glibc
 build with batches of 4 and without the switch, 24 program threads on 4 processors.
