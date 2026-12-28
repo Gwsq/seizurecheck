@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  NEW: 2d3b020a866b228b3030f3d67d2083e3b4c11f87
+  NEW: 5edb72a9cd63902a7370bb247e05e5fd5eca4a85
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -16,11 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: red, run: "git checkout -q e604ce3f9850cf0a24bb818e524a52c79ce1eb30 && cargo test --locked -p seizurecheck-core --lib -- reads_on_while_it_measures" }
-          - { name: tests, run: "cargo test --locked -p seizurecheck-core --lib -- analysis:: trial" }
           - { name: all core tests, run: "cargo test --locked -p seizurecheck-core" }
           - { name: lint, run: "cargo xtask fetch-ffmpeg && cargo clippy --locked --workspace --all-targets -- -D warnings" }
-          - { name: fmt, run: "cargo fmt --all && git diff" }
+          - { name: fmt, run: "cargo fmt --all --check" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
