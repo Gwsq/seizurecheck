@@ -1,53 +1,33 @@
-# Fewer frames in work in the replay: memory, time and reports. Never merged.
-name: Replay with fewer frames in work
+# Batches of two frames in the replay: the checks. Never merged.
+name: Replay in batches of two
 on:
   push:
     branches: ['tmp/mem-run-*']
 permissions:
   contents: read
-  actions: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
+  NEW: 3ea7e357a534b5393f87c1e5df15fa7d1d917af4
 jobs:
-  use:
+  part:
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        what: [test videos 0, test videos 1, test videos 2, footage 0, footage 1, footage 2, footage 3, footage 4, footage 5, clip groups, clip testsrc]
-    name: ${{ matrix.what }}
+        include:
+          - { name: lint, run: "cargo xtask fetch-ffmpeg; cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p seizurecheck-core && exit $f" }
+          - { name: tests, run: "cargo test --locked -p seizurecheck-core --lib -- analysis frame" }
+          - { name: fault batches of 4, run: "sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 2;/const REPLAY_BATCH_FRAMES: usize = 4;/' crates/seizurecheck-core/src/analysis/replay.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- analysis::replay" }
+          - { name: fault batches of 3, run: "sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 2;/const REPLAY_BATCH_FRAMES: usize = 3;/' crates/seizurecheck-core/src/analysis/replay.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- a_replay_worker" }
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: switch-own, path: own, run-id: 52201493878, github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: switch-cap6, path: cap6, run-id: 52201493878, github-token: "${{ github.token }}" }
+          fetch-depth: 0
       - env:
-          WHAT: ${{ matrix.what }}
+          PART: ${{ matrix.run }}
         run: |
-          set -euo pipefail
-          mkdir programs
-          for s in own cap6; do
-            (cd $s; tar xzf ./*.tar.gz); f=$(find $s -name seizurecheck -type f); [ "$(wc -l <<<"$f")" = 1 ]; install -m 755 "$f" "programs/$s"
-          done
-          sha256sum programs/* | sed 's/^/RESULT /'
-          cp programs/own programs/OLD
-          # The new states: batches of two frames with the shared pool of maps, eight and four frames ahead.
-          printf '#!/bin/sh\nSEIZURECHECK_TRIAL_BATCH=2 exec "%s" "$@"\n' "$PWD/programs/cap6" > programs/NEW
-          printf '#!/bin/sh\nSEIZURECHECK_TRIAL_BATCH=2 SEIZURECHECK_TRIAL_AHEAD=4 exec "%s" "$@"\n' "$PWD/programs/cap6" > programs/NEW4; chmod +x programs/NEW*
-          case "$WHAT" in
-          "test videos"*)
-            find crates/seizurecheck-decode/tests/fixtures/media -type f | sort | awk -v p="${WHAT##* }" 'NR % 3 == p' > list; wc -l list; python3 .github/trial/compare.py 4 ;;
-          footage*)
-            git init -q footage && git -C footage fetch -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media 8f5c995de318c056ac6cce935b03034dd3fdb193 && git -C footage checkout -q FETCH_HEAD
-            find footage/clips -type f \( -name '*.mp4' -o -name '*.mov' -o -name '*.mkv' -o -name '*.webm' -o -name '*.avi' -o -name '*.mxf' \) | sort | awk -v p="${WHAT##* }" 'NR % 6 == p' > list; wc -l list
-            python3 .github/trial/compare.py 1 ;;
-          clip*)
-            sudo apt-get update -q >/dev/null; sudo apt-get install -qy ffmpeg time >/dev/null
-            case "$WHAT" in *groups*) export STILL=1 BG="color=gray:s=2400x1080:r=25,format=gray,geq=lum='if(lt(mod(X,240),160)*lt(mod(X,40),20),200,60)'" ;; *) export STILL=0 BG="testsrc2=s=2400x1080:r=25" ;; esac
-            .github/trial/clip.sh
-            echo "$PWD/c.mkv" > list; python3 .github/trial/compare.py 1 ;;
-          esac
+          git checkout -q --detach "$NEW"
+          ci/run bash -c "git config --global --add safe.directory /work; $PART"
