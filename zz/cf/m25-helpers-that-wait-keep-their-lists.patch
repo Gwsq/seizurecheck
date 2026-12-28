@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 10b809a5f..a96fad345 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1542,7 +1542,7 @@ impl AsyncPatternBounds {
+             let Work {
+                 idle, burst_idle, ..
+             } = &mut *work;
+-            let waiting = idle.iter_mut().chain(burst_idle);
++            let _ = burst_idle; let waiting = idle.iter_mut();
+             waiting
+                 .filter_map(|scratch| scratch.lists_after_a_wait(newest))
+                 .collect()

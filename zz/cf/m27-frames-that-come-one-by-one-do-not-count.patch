@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 10b809a5f..940f9570b 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1485,7 +1485,6 @@ impl AsyncPatternBounds {
+ 
+     /// Submits one frame's spatial pre-scan job. Frames with no spatial plans bypass workers.
+     pub(super) fn submit(&mut self, job: PreScanJob) {
+-        self.drop_lists_of_waiting_workers(job.number);
+         let bytes = snapshots_luminance_bytes(&job.snapshots);
+         self.in_flight += 1;
+         self.in_flight_bytes = self.in_flight_bytes.saturating_add(bytes);

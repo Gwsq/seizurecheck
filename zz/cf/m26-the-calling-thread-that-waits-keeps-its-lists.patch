@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 10b809a5f..7c2efcd75 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1547,7 +1547,6 @@ impl AsyncPatternBounds {
+                 .filter_map(|scratch| scratch.lists_after_a_wait(newest))
+                 .collect()
+         };
+-        lists.extend(self.caller_scratch.lists_after_a_wait(newest));
+         if !lists.is_empty() {
+             self.bands.spawn(move || drop(lists));
+         }

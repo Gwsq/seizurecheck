@@ -48,6 +48,10 @@ F={
 22:('a group counts as one frame',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    drop_idle_chains([pattern_staging, &mut staging_aux], frames.min(1), bands);\n'),
 23:('the second set stays when frames come in groups',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    drop_idle_chains([pattern_staging, &mut Staging::default()], frames, bands);\n'),
 24:('the second set stays when frames come one by one',N,'        drop_idle_chains(\n            [&mut self.pattern_staging, &mut staging_aux],\n            1,\n            &self.bands,\n        );\n','        drop_idle_chains(\n            [&mut self.pattern_staging, &mut Staging::default()],\n            1,\n            &self.bands,\n        );\n'),
+25:('helpers that wait keep their lists',A,'let waiting = idle.iter_mut().chain(burst_idle);','let _ = burst_idle; let waiting = idle.iter_mut();'),
+26:('the calling thread that waits keeps its lists',A,'        lists.extend(self.caller_scratch.lists_after_a_wait(newest));\n',''),
+27:('frames that come one by one do not count',A,'        self.drop_lists_of_waiting_workers(job.number);\n',''),
+28:('frames that come in groups do not count',A,'            self.bands\n                .spawn(move || drain_burst_worker(&shared, &bands, scratch));\n        }\n        self.drop_lists_of_waiting_workers(newest);\n','            self.bands\n                .spawn(move || drain_burst_worker(&shared, &bands, scratch));\n        }\n        let _ = newest;\n'),
 }
 name,p,a,b,*k=F[n]; s=open(p).read(); parts=s.split(a); k=k[0] if k else 0
 assert len(parts)==(5 if n in (15,16,17,18) else 2),(name,len(parts))

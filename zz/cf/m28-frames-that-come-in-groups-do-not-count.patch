@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 10b809a5f..83dc61532 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1604,7 +1604,7 @@ impl AsyncPatternBounds {
+             self.bands
+                 .spawn(move || drain_burst_worker(&shared, &bands, scratch));
+         }
+-        self.drop_lists_of_waiting_workers(newest);
++        let _ = newest;
+     }
+ 
+     /// Drains any completed worker results into `pending`, invoking `on_done` immediately so
