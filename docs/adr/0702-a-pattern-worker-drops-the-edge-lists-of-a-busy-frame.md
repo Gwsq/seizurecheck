@@ -64,9 +64,10 @@ whole. The lists and the chains go only in such a check. In any other, both stay
 * Bad, because in a busy scene a worker fills new lists every 16 frames, and more often if it runs
   out of work in between. With 4 and 8 threads on four processors, whole films took between 0.7%
   less and 1.0% more time. With 24 threads there, and musl's own allocator, they took 3.0% more.
-* Bad, because with glibc's allocator and 24 threads on four processors, the peak of a clip full of
-  stripes rises by 3% to 7%. This was found only after the change had been approved. Nobody measured
-  as many threads as processors with glibc, or these clips with musl's own allocator. See
+* Bad, because with glibc's allocator, 24 threads on four processors and `--memory` of 6 or 17 GB,
+  the peak of a 1080p clip full of stripes rises by 3% to 7%. This was found only after the change
+  had been approved. These clips were not measured with musl's own allocator, and with glibc and as
+  many threads as processors only in part. See
   [More threads than processors](#more-threads-than-processors).
 * Bad, because each worker can keep 8 MiB for the rest of the film. With 24 threads up to 17 sets of
   lists exist during a busy scene. Of the 8 helpers' sets only two wait for the next one, so 11 sets
@@ -139,8 +140,9 @@ One, two or four workers keep them, and those that waited longer drop them at on
 * Good, because the workers that kept their lists are the first to work again.
 * Bad, because it still costs time. All these forms were tried with lists above 2 MiB. *Tears of
   Steel* with 24 threads on four processors took 9.0% more with one such worker, 5.6% with two and
-  2.7% with four. Lists above 2 MiB dropped at once took 7.1% more in the same run. Above 8 MiB, the
-  chosen way took 2.1% and 3.4% more on this film in two other runs.
+  2.7% with four, on the mean of two pairs. Those for four workers gave 0.7% and 4.7%. Lists above 2
+  MiB dropped at once took 7.1% more in the same run. Above 8 MiB, the chosen way took 2.1% (two
+  pairs) and 3.4% (four pairs) more on this film in two other runs.
 * Bad, because the passage of 580 seconds with 24 processors took 1.6% longer with four such workers
   than with lists dropped at once above 2 MiB.
 * Neutral, because with 4 threads there are only two workers, so that a limit of two or four lets
@@ -235,9 +237,19 @@ Compare only before and after: the programs with glibc and with mimalloc differ 
 allocator. The reports were the same, and no run went over its `--memory`. With glibc, the checks
 were 2% to 4% faster after the change.
 
+The value of `--memory` and the size of the pictures matter. At the lowest `--memory` for one pass,
+with glibc and 24 threads, the peaks of the same clips rose by 0% to 1%, one run each. Those of five
+stripe clips in 720p, with four values from 1.9 to 8 GB, didn't rise: -0.8% to 0.0% in 20 pairs.
+
 With glibc and 8 threads on four processors, the peaks of the three clips rose by 0.0% to 1.3%, 0.6%
-on the mean of 12 pairs: four values of `--memory`, one run each. That run compared two states of
-the code with other changes between them, so the rise may not come from this change alone.
+on the mean of 12 pairs: four values of `--memory` from 4.1 to 17 GB, one run each.
+
+With glibc and 4 threads on four processors, the peaks of the three clips didn't rise at the lowest
+`--memory` for one pass, one run each. Those of five stripe clips in 720p changed by -1.1% to +1.1%,
+0.0% on the mean of the same 20 combinations. More memory in 1080p was not measured with 4 threads.
+
+These three results come from one run that compared two states of the code with other changes
+between them, so they don't show this change alone.
 
 The rise comes from the edge lists alone. With one part switched off at a time, in one to three runs
 each, it was gone on all three clips without that part and stayed without the undo lists or the
@@ -249,7 +261,8 @@ time, while the old arena keeps the freed room.
 A program that someone builds for glibc is affected. The released programs for Linux are linked with
 musl, and these clips were not measured with musl's own allocator, so whether their peak rises is
 unknown. The allocators of macOS and Windows were not measured either. Nor was glibc with as many
-threads as processors, such as 24 on 24, so a rise there isn't ruled out.
+threads as processors on a computer with more than four, such as 24 on 24, so a rise there isn't
+ruled out.
 
 Anyone who asks for more threads than processors gets into the measured case. On Linux nobody else
 has more threads than processors, because the default follows the affinity mask and the processor
