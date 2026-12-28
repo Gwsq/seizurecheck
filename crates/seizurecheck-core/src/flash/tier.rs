@@ -3108,17 +3108,18 @@ mod tests {
         }
     }
 
-    /// One of the two ways a tier keeps its strengths holds memory at a time, and going from one
-    /// to the other and back keeps every pixel's strongest run.
+    /// A tier whose strengths are kept as bits holds no plane of them, and going to the bits and
+    /// back keeps every pixel's newest strong run, in every band.
     #[test]
     fn a_tier_holds_its_strengths_in_one_layout_at_a_time() {
-        const PIXELS: usize = 256;
+        const BANDS: usize = 3;
+        const PIXELS: usize = 256 * BANDS;
         let limit = StrengthLimit {
             change_cd_m2: 40,
             comparison: Comparison::MoreThan,
             bright_state_share: None,
         };
-        let bands = Bands::new(PIXELS / crate::bands::BAND_ROWS);
+        let bands = Bands::new(256 / crate::bands::BAND_ROWS);
         for same_origin_run in [false, true] {
             let mut strengths = RunStrengths::new(PIXELS, limit);
             // Runs of frames 10 to 40, every third after a pause, and pixels without one.
@@ -3139,8 +3140,10 @@ mod tests {
                 );
                 // The next batch finds the tier in this layout.
                 let (_, split) = strengths.split_all6_bands_mut(&bands, 5, true, same_origin_run);
-                assert_eq!(split.len(), 1);
-                assert!(matches!(split[0], All6TierBand::BitSliced(..)));
+                assert_eq!(split.len(), BANDS);
+                for band in &split {
+                    assert!(matches!(band, All6TierBand::BitSliced(..)));
+                }
 
                 strengths.ensure_dense_synced();
                 assert_eq!(strengths.strong, before);
