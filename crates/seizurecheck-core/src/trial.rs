@@ -53,7 +53,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         shared_pool: switch("SHARED_POOL", all)?,
         no_spare: switch("NO_SPARE", false)?,
         use_full_75: switch("USE_FULL_75", false)?,
-        flush_flash: switch("FLUSH_FLASH", false)?,
+        flush_flash: switch("FLUSH_FLASH", all)?,
         short_queues: switch("SHORT_QUEUES", all)?,
         strengths_once: switch("STRENGTHS_ONCE", all)?,
         edge_lists: switch("EDGE_LISTS", all)?,
