@@ -927,7 +927,7 @@ impl ParallelAnalyzer {
                                     let min_needed = min_launch.min(target);
                                     while queue.len() < target {
                                         match frames.try_recv() {
-                                            Ok(job) => queue.push_back(job),
+                                            Ok(job) => { crate::trial::took(1); queue.push_back(job) }
                                             Err(mpsc::TryRecvError::Empty) => break,
                                             Err(mpsc::TryRecvError::Disconnected) => {
                                                 eof = true;
@@ -936,7 +936,8 @@ impl ParallelAnalyzer {
                                         }
                                     }
                                     while !eof && queue.len() < min_needed {
-                                        if let Ok(job) = frames.recv() {
+                                        if let Ok(job) = crate::trial::waited(3, || frames.recv()) {
+                                            crate::trial::took(1);
                                             queue.push_back(job);
                                         } else {
                                             eof = true;
@@ -945,7 +946,7 @@ impl ParallelAnalyzer {
                                     }
                                     while !eof && queue.len() < target {
                                         match frames.try_recv() {
-                                            Ok(job) => queue.push_back(job),
+                                            Ok(job) => { crate::trial::took(1); queue.push_back(job) }
                                             Err(mpsc::TryRecvError::Empty) => break,
                                             Err(mpsc::TryRecvError::Disconnected) => {
                                                 eof = true;
@@ -967,6 +968,7 @@ impl ParallelAnalyzer {
                                             && window.budget > 0
                                         {
                                             window.save(&frame);
+                                            crate::trial::set(3, window.pictures.len());
                                             if analyzer.frames.is_multiple_of(16)
                                                 || window.near_eviction()
                                             {
@@ -1053,9 +1055,10 @@ impl ParallelAnalyzer {
                     }
                     let frame = Arc::new(frame);
                     let fp_frame = Arc::clone(&frame);
-                    if sender.send((frame, next)).is_err() {
+                    if crate::trial::waited(2, || sender.send((frame, next))).is_err() {
                         return Ok(Offered::Ended);
                     }
+                    crate::trial::put(1);
                     let send_res = if fp_odd {
                         fp_odd_send.send(fp_frame)
                     } else {

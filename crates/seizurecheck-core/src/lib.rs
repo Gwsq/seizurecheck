@@ -47,6 +47,8 @@
 #[cfg(test)]
 extern crate self as seizurecheck_core;
 
+#[doc(hidden)]
+pub mod trial;
 pub mod analysis;
 mod bands;
 pub mod colour;
