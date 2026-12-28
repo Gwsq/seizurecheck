@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index e113999b6..e3b039963 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1090,7 +1090,7 @@ impl Work {
+     fn wait_with(&mut self, mut scratch: WorkerScratch) -> Option<impl Send + use<>> {
+         scratch.prescan.trim_cold();
+         self.idle.push(scratch);
+-        let behind = self.idle.len().checked_sub(WAITING_WITH_LISTS + 1)?;
++        let behind = self.idle.len().checked_sub(WAITING_WITH_LISTS)?;
+         self.idle[behind].prescan.take_large_edge_lists()
+     }
+ }

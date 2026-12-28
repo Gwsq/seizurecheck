@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index e113999b6..94c2a1bf0 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1780,7 +1780,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            _lists = scratch.go_idle();
++            _lists = { scratch.prescan.trim_cold(); None::<()> };
+             scratch.prescan.trim_for_idle_ledger();
+             scratch.compact_idle = 0;
+             if work.burst_idle.len() < MAX_BURST_IDLE {

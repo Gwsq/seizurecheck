@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index e113999b6..029d8d1dd 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1091,7 +1091,7 @@ impl Work {
+         scratch.prescan.trim_cold();
+         self.idle.push(scratch);
+         let behind = self.idle.len().checked_sub(WAITING_WITH_LISTS + 1)?;
+-        self.idle[behind].prescan.take_large_edge_lists()
++        self.idle[behind * 0].prescan.take_large_edge_lists()
+     }
+ }
+ 

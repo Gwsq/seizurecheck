@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index e113999b6..afd6f9f54 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1754,7 +1754,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            _lists = work.wait_with(scratch);
++            { scratch.prescan.trim_cold(); work.idle.push(scratch); _lists = None::<()>; }
+             return;
+         }
+         true

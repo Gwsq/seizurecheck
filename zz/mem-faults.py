@@ -52,7 +52,14 @@ F={
 26:('the calling thread that waits keeps its lists',A,'        lists.extend(self.caller_scratch.lists_after_a_wait(newest));\n',''),
 27:('frames that come one by one do not count',A,'        self.drop_lists_of_waiting_workers(job.number);\n',''),
 28:('frames that come in groups do not count',A,'            self.bands\n                .spawn(move || drain_burst_worker(&shared, &bands, scratch));\n        }\n        self.drop_lists_of_waiting_workers(newest);\n','            self.bands\n                .spawn(move || drain_burst_worker(&shared, &bands, scratch));\n        }\n        let _ = newest;\n'),
+29:('a worker that finds no work drops nobodys lists',A,'_lists = work.wait_with(scratch);','{ scratch.prescan.trim_cold(); work.idle.push(scratch); _lists = None::<()>; }',0),
+30:('a worker that ran out of work drops nobodys lists',A,'_lists = work.wait_with(scratch);','{ scratch.prescan.trim_cold(); work.idle.push(scratch); _lists = None::<()>; }',1),
+31:('one waiting worker fewer keeps its lists',A,'checked_sub(WAITING_WITH_LISTS + 1)','checked_sub(WAITING_WITH_LISTS)'),
+32:('one waiting worker more keeps its lists',A,'checked_sub(WAITING_WITH_LISTS + 1)','checked_sub(WAITING_WITH_LISTS + 2)'),
+33:('the worker that waited longest drops its lists',A,'self.idle[behind].prescan','self.idle[behind * 0].prescan'),
+34:('a helper that found no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',0),
+35:('a helper that ran out of its work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',1),
 }
 name,p,a,b,*k=F[n]; s=open(p).read(); parts=s.split(a); k=k[0] if k else 0
-assert len(parts)==(5 if n in (15,16,17,18) else 2),(name,len(parts))
+assert len(parts)==(5 if n in (15,16,17,18) else 3 if n in (29,30,34,35) else 2),(name,len(parts))
 open(p,'w').write(a.join(parts[:k+1])+b+a.join(parts[k+1:])); print(name)
