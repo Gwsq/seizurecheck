@@ -1786,6 +1786,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
 fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
     let uses_before = scratch.prescan.compact_uses();
     pre_scan_job(shared, job, scratch);
+    if crate::trial::knob("share", 0) > 0 { scratch.prescan.share_compact(); }
     if scratch.prescan.compact_uses() != uses_before {
         scratch.compact_idle = 0;
     } else if scratch.prescan.has_compact() {

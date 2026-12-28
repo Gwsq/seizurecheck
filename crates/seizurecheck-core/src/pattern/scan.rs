@@ -3052,6 +3052,18 @@ pub(crate) struct CompactPlanes {
     uses: u64,
 }
 
+static SHARED: std::sync::Mutex<Vec<CompactPlanes>> = std::sync::Mutex::new(Vec::new());
+fn take_shared() -> Option<CompactPlanes> { SHARED.lock().unwrap().pop() }
+/// Throwaway: gives the planes to whichever worker needs some next.
+pub(crate) fn share(planes: &mut CompactPlanes) {
+    if !planes.is_allocated() { return; }
+    crate::trial::COMPACT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    let uses = planes.uses;
+    let given = std::mem::take(planes);
+    planes.uses = uses;
+    let mut kept = SHARED.lock().unwrap();
+    if kept.len() < crate::trial::knob("share", 0) { kept.push(given); }
+}
 impl CompactPlanes {
     /// Whether any compact plane currently holds a heap allocation.
     pub(crate) fn is_allocated(&self) -> bool {
@@ -3361,6 +3373,10 @@ fn compact_planes_impl(
     fine_mode: FineTileMode,
     prune_weak_if_not_exceeds: Option<&dyn Fn(u64) -> bool>,
 ) -> bool {
+    if !compact_out.is_allocated() {
+        if let Some(mut kept) = take_shared() { kept.uses = compact_out.uses; *compact_out = kept; }
+        crate::trial::COMPACT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let CompactPlanes {
         planes: output,
         dirty_bands,
