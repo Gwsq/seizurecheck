@@ -939,6 +939,7 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
+        drop_idle_chains([&mut self.pattern_staging, &mut staging_aux], 1, &self.bands);
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {
@@ -1611,6 +1612,7 @@ fn apply_prescanned_pattern_parts(
         st
     });
     let mut scratch_pool = core::mem::take(&mut ledger.bound_scratches);
+    let frames = ready.len();
     for done in ready {
         let PreScanOut {
             number,
@@ -1694,6 +1696,7 @@ fn apply_prescanned_pattern_parts(
         });
         ledger.hold(number, reported, result);
     }
+    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);
     if let Some(idx) = aux_owner
         && let Some(det) = patterns[idx].detector.as_mut()
     {
@@ -4545,6 +4548,16 @@ fn apply_prescanned_group(
         results.push((index, result));
     }
     (results, recycled_all)
+}
+
+/// Drops the chains that no exact scan used during the last frames, `frames` of them new, beside the
+/// analysis: giving that much memory back takes a while.
+fn drop_idle_chains(stagings: [&mut Staging; 2], frames: usize, bands: &Bands) {
+    for staging in stagings {
+        if let Some(chains) = staging.take_idle_chains(frames) {
+            bands.spawn(move || drop(chains));
+        }
+    }
 }
 
 /// Applies pre-scanned spatial pattern-bound results for frame `number` in strict frame order,
