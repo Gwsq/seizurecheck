@@ -238,8 +238,9 @@ allocator. The reports were the same, and no run went over its `--memory`. With 
 were 2% to 4% faster after the change.
 
 The value of `--memory` and the size of the pictures matter. At the lowest `--memory` for one pass,
-with glibc and 24 threads, the peaks of the same clips rose by 0% to 1%, one run each. Those of five
-stripe clips in 720p, with four values from 1.9 to 8 GB, didn't rise: -0.8% to 0.0% in 20 pairs.
+with glibc and 24 threads, the peaks of the same clips rose by 0% to 1%, one run each. With 4.1 and
+12.1 GB they rose by 5% to 7%, also one run each. The peaks of five stripe clips in 720p, with four
+values from 1.9 to 8 GB, didn't rise: -0.8% to 0.0% in 20 pairs.
 
 With glibc and 8 threads on four processors, the peaks of the three clips rose by 0.0% to 1.3%, 0.6%
 on the mean of 12 pairs: four values of `--memory` from 4.1 to 17 GB, one run each.
@@ -248,7 +249,7 @@ With glibc and 4 threads on four processors, the peaks of the three clips didn't
 `--memory` for one pass, one run each. Those of five stripe clips in 720p changed by -1.1% to +1.1%,
 0.0% on the mean of the same 20 combinations. More memory in 1080p was not measured with 4 threads.
 
-These three results come from one run that compared two states of the code with other changes
+These results come from one run that compared two states of the code with other changes
 between them, so they don't show this change alone.
 
 The rise comes from the edge lists alone. With one part switched off at a time, in one to three runs
