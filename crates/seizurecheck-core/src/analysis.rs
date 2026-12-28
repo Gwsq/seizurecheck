@@ -4594,10 +4594,12 @@ fn apply_prescanned_group(
 /// analysis: giving that much memory back takes a while.
 fn drop_idle_chains(first: &mut Staging, second: &mut Staging, frames: usize, bands: &Bands) {
     use crate::pattern::{CHAINS_IDLE_FRAMES, SECOND_CHAINS_IDLE_FRAMES};
-    for (staging, idle) in [
-        (first, CHAINS_IDLE_FRAMES),
-        (second, SECOND_CHAINS_IDLE_FRAMES),
-    ] {
+    let soon = if crate::trial::get().second_chains {
+        SECOND_CHAINS_IDLE_FRAMES
+    } else {
+        CHAINS_IDLE_FRAMES
+    };
+    for (staging, idle) in [(first, CHAINS_IDLE_FRAMES), (second, soon)] {
         if let Some(chains) = staging.take_idle_chains(frames, idle) {
             bands.spawn(move || drop(chains));
         }
