@@ -178,33 +178,27 @@ The report has everything when its writing starts.
 
 ## More Information
 
-Measured on 2026-12-28 against the same program with the count after the analysis, one stretch after the other. Six
-made-up videos of 54 s in 1080p with flashes at the start and stripes at two places, four of them with clips of the
+Measured on 2026-12-28 with everything decided here, against the program before it. Six made-up videos of 54 s in 1080p
+with flashes at the start and stripes at two places, four of them with clips of the
 [reference media](https://github.com/martinfrancois/seizurecheck-reference-media) as background. All six rule sets, both
 reports, on 4 processors, 8 pairs of checks each. The limits for 8 threads were fixed before the measurement:
 
-| | 8 threads | Limit | 24 threads |
-| --- | ---: | ---: | ---: |
-| Time, mean of the six | -0.62% | +0.5% | -0.52% |
-| Peak memory, mean of the six | -0.27% | +1% | +0.63% |
-| Peak memory, highest of the six | +0.44% | +5% | +2.6% |
+| | 8 threads, 17 GB | 8 threads, 5 GB | Limit | 24 threads, 17 GB |
+| --- | ---: | ---: | ---: | ---: |
+| Time, mean of the six | -0.49% | -0.77% | +0.5% | -0.49% |
+| Peak memory, mean of the six | +0.02% | -0.08% | +1% | -0.09% |
+| Peak memory, highest of the six | +1.43% | +1.39% | +5% | +0.15% |
 
-The standard error of each mean is between 0.1 and 0.4 points, and that of the highest peak on 24 threads 1.1. The
-reports were the same.
+The standard errors of the means are 0.15 to 0.18 points for the time on 8 threads and 0.24 to 0.25 for the peak. On 24
+threads they are 0.14 and 0.25. The reports were the same. The highest time on 8 threads was +0.85% (0.25), with 5 GB on
+a video of striped groups.
 
-The report beside the count was measured on its own in the same way, with a trial build. The program without
-it already counted the stretches early. The limits for 8 threads were again fixed before:
-
-| | 8 threads | Limit | 24 threads |
-| --- | ---: | ---: | ---: |
-| Time, mean of the six | -0.16% | +0.5% | +0.12% |
-| Time, highest of the six | +0.35% | | +1.36% |
-| Peak memory, mean of the six | +0.11% | +1% | +0.02% |
-| Peak memory, highest of the six | +0.83% | +5% | +1.02% |
-
-The standard error of the mean times is 0.1 points and that of the mean peaks 0.3 to 0.4. The reports were the same.
-Four of these videos have reports of 0.5 to 13 MB, so there is little writing to save. The other two reports were not
-weighed. Why one of them took 1.36% longer with 24 threads on 4 processors is open (standard error 0.45 points).
+The two parts were also measured alone with trial builds, on the same videos with 17 GB. The early count, with several
+stretches at the same time, changed the mean time by -0.62% on 8 threads and -0.52% on 24, and the mean peak by -0.27%
+and +0.63%. The highest peak on 24 threads was +2.6% (standard error 1.1 points). The report beside the count then
+changed the mean time by -0.16% and +0.12%, and the mean peak by +0.11% and +0.02%. One video took 1.36% longer with
+it on 24 threads (0.45), and why is open. The final measurement does not show that again: the same video took 0.77%
+less time (0.49).
 
 A two-hour film in 1080p with a report of 6 GB took 952.6 s on 24 threads with everything decided here, and 960.4 s
 without any of it, one check each. From the end of the replay to the end of the check it was 5.7 s instead of 10.9 s.

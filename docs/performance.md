@@ -3143,7 +3143,8 @@ In a two-hour film in 1080p with all six rule sets on 24 threads, the second cou
 pictures took about 5 s and 55 s of processor time after the replay. Now a stretch of it starts each
 time a worker of the replay has ended, in the place of that worker
 ([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On six made-up
-videos of 54 s that saved 0.6% of the time of the whole check with 8 threads, with the same peak memory.
+videos of 54 s that and the report beside the count saved 0.5% of the time of the whole check with 8 threads, with the
+same peak memory.
 Counting beside the whole replay was tried and raised the peak by up to 26%, see the
 [rejected attempts](#unsuccessful-and-rejected-optimizations).
 
@@ -3246,8 +3247,7 @@ With `--threads` 4 or more the report is written while the marked pixels are sti
 with this and the early count of the marked pixels checked the whole film with all six rule sets and 24 threads in
 952.6 s. The same program without both took 960.4 s, one check each on a machine with little other work. From the end
 of the replay to the end of the check it was 5.7 s instead of 10.9 s. The rest of the difference is spread between two
-checks. On six made-up videos of 54 s with 8 threads the report beside the count alone changed the time by -0.16%
-(standard error 0.09 points) and the peak memory by +0.11% (0.35 points).
+checks.
 
 ### Rectangles near the limit of extended flashing
 
