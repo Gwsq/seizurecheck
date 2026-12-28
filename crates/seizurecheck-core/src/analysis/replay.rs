@@ -11167,9 +11167,8 @@ mod tests {
                 make_yuv8_test_frame(128, 64, pts, level, 128, 128)
             })
             .collect();
-        let mut direct =
-            Analyzer::new(&all_six(), ViewingCondition::Default, *frames[0].format())
-                .expect("direct");
+        let mut direct = Analyzer::new(&all_six(), ViewingCondition::Default, *frames[0].format())
+            .expect("direct");
         for frame in &frames {
             direct.push(frame).expect("direct push");
         }

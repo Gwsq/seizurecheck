@@ -88,6 +88,8 @@ A worker holds up to 6 frames.
 
 ### Batches of 4 frames, as before
 
+A worker holds up to 8 frames.
+
 * Good, because the replay is fastest.
 * Bad, because up to 24 frames are in work at once.
 
