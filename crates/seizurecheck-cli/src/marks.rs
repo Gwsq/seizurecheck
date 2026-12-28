@@ -396,9 +396,8 @@ impl Ended {
     }
 }
 
-/// A count of the marked pixels that starts when a worker of the replay has ended. Few videos gain or
-/// lose a failure for flashes after the first pass, so the ones to mark are mostly known by then.
-/// Dropping it stops the count. Why:
+/// A count of the marked pixels that starts when a worker of the replay has ended. The failures to mark
+/// are known since the first pass, which finishes its counts of flashes. Dropping it stops the count. Why:
 /// `docs/adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md`.
 pub(super) struct CountAhead {
     failures: Vec<ToMark>,

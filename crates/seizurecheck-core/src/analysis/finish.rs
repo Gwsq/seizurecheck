@@ -209,8 +209,8 @@ impl RuleState {
 
 impl Analyzer {
     /// The failures of each rule set's limits on flashes that the frames so far have shown, in the
-    /// order of the states. The end of the video and the areas of red that a replay works out can
-    /// still change them, so a caller compares what it read here with the result.
+    /// order of the states. Frames that wait for later ones and the areas of red that a replay works
+    /// out can still change them.
     pub(super) fn flash_failures_so_far(&self) -> Vec<FlashFailures> {
         let mut states: Vec<&RuleState> = self
             .rules

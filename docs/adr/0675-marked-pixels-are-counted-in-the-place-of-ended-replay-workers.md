@@ -14,10 +14,11 @@ The HTML report marks the pixels over the limit from a second count of the frame
 ([ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)). Failures whose frames overlap
 are counted together, in one stretch. The stretches were counted one after the other, when the analysis was over.
 
-A single stretch does not keep many threads busy. In a two-hour film in 1080p with all six rule sets on 24 threads
-the count took about 6 s, and about 10 threads were busy. Right before it, parts of the film are read again for their
-stripes, the replay. Up to three workers do that on 18 threads or more, and two on 8 to 17. They don't end at the
-same time: in that film the first one was done 3.1 s before the last.
+A single stretch does not keep many threads busy. In a two-hour film in 1080p with all six rule sets on 24 threads the
+count took about 6 s in the build right before this change, and about 10 threads were busy. An older build took 5.2 s.
+Right before the count, parts of the film are read again for their stripes, the replay. Up to three workers do that on
+18 threads or more, and two on 8 to 17. They don't end at the same time: in that film the first one was done 3.1 s
+before the last.
 
 When does the second count start, and how many stretches run at the same time?
 
@@ -56,14 +57,16 @@ replay, because those are counted in the memory of a check. The longest
 stretch goes first, or the others would wait for it at the end. Each gets the share of the threads that a worker has.
 
 **Which failures.** The command asks for the failures for flashes that the first pass found and counts the first three
-of each rule set, as before. After the analysis it compares them with the failures to mark, by all that the count
-reads of a failure. Only when they are the same, in the same order, their pixels are used. Two things can still change
-them: the last frames, which wait for later ones, and the areas of saturated red that the replay works out exactly.
-Then the pixels are counted after the analysis, also as many stretches at once as the replay can have workers. When an
-error left a failure without a result, its stretch is counted again: beside the replay there can be too few free file
-handles, for example. When the second count is only too far from the analysis
-([ADR 0676](0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md)), that is a result, and another count
-would give the same.
+of each rule set, as before. After the analysis it compares them with the failures to mark, by all that the count reads
+of a failure. Only when they are the same, in the same order, their pixels are used. They should always be: the first
+pass finishes its counts, also of the last frames, before the command asks ([ADR
+0712](0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md)), and it gives out no failures
+while the replay has areas of saturated red to work out. The comparison stays as a safety net. When it finds a
+difference, the pixels are counted after the analysis, also as many stretches at once as the replay can have workers.
+When an error left a failure without a result, its stretch is counted again: beside the replay there can be too few free
+file handles, for example. When the second count is only too far from the analysis ([ADR
+0676](0676-pixels-are-marked-when-the-second-count-is-within-2-percent.md)), that is a result, and another count would
+give the same.
 
 **When nothing is counted early.** The video has to be read the same way both times. So the count waits for the end of
 the analysis when the colours, the picture size or the crop change in the video, when its pixels are made square, when
@@ -84,8 +87,15 @@ count costs pictures and never the verdict.
 * The count still reads the file, so the last fingerprint is taken when the count is over, beside the rest of the
   writing. As before, the reports get their names only when that fingerprint is right
   ([ADR 0503](0503-the-analysis-starts-beside-the-first-fingerprint.md)).
-* The still frames that wait in memory leave 400 bytes for each pixel of a frame and each stretch at the same time. A
-  count took up to about 250, measured in 1080p with 8 bits for each sample.
+* The count runs beside the report only when the still frames wait in a file. When no folder takes that file, or the
+  disk is already full, they need the memory, and the count comes first, as with fewer threads. An early count is then
+  dropped. A file in a file system that is memory counts as a file here too, because only still frames outside a file
+  are limited by what the count leaves.
+* A disk can also get full while missing still frames are read. Those that then wait in memory leave 400 bytes for
+  each pixel of a frame and each stretch at the same time. A count took up to about 250, measured in 1080p with 8 bits
+  for each sample. An early count can hold part of that already, and it is taken off all the same, because how much is
+  not known. So with little memory such a report can lose still frames, with the usual warning, that fewer threads
+  keep.
 * When the disk is full, the still frames move into memory
   ([ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md)). That waits for the count, whose memory they may
   then take.
@@ -98,8 +108,8 @@ count costs pictures and never the verdict.
 * Good, because the peak memory stays about the same.
 * Bad, because for up to a few seconds more threads are at work than the processor has. The other workers of the replay
   take over the threads of the one that has ended, and the count uses as many again.
-* Bad, because the whole count runs twice when one failure changes after the first pass. No failure to mark changed in
-  the passages of a feature film and in the made-up videos that were looked at.
+* Bad, because the whole count would run twice if a failure changed after the first pass. No case is known. The random
+  clips named below, the passages of a feature film and the made-up videos that were looked at had none.
 * Bad, because the order of the failures is worked out in two places,
   `ParallelAnalyzer::flash_failures_before_the_replay` and the end of the analysis. When they differ, the count runs
   twice and the report stays right.
@@ -126,9 +136,10 @@ count costs pictures and never the verdict.
   `a_panic_in_the_count_beside_the_report_leaves_the_last_look_at_the_file` and
   `a_report_gets_the_pictures_of_a_count_begun_before`. In `fingerprint.rs`,
   `a_change_during_the_last_reads_is_noticed_at_the_last_look`. `crates/seizurecheck-cli/tests/full_disk.rs` compares
-  reports with marked pictures on a full disk.
-* `crates/seizurecheck-core/tests/agreement` compares the failures known before the replay with the result on random
-  clips, and `crates/seizurecheck-core/tests/flash/marking.rs` on clips for each case that orders them.
+  reports with marked pictures on a full disk, and `pictures_that_left_a_full_disk_do_not_wait_in_a_file` in
+  `waiting.rs` sees when the count has to come first.
+* `crates/seizurecheck-core/tests/agreement` sees on random clips that the failures known before the replay are
+  those of the result, and `crates/seizurecheck-core/tests/flash/marking.rs` on clips for each case that orders them.
 
 ## Pros and Cons of the Options
 
