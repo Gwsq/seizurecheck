@@ -5932,6 +5932,9 @@ impl Analyzer {
             self.ledger = Some(ledger);
             return true;
         }
+        if !self.pass1_flashes_finished {
+            self.release_pass1_buffers();
+        }
         let Some(timeline) = self.timeline.as_ref() else {
             self.ledger = Some(ledger);
             return false;
