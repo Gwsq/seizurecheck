@@ -2157,6 +2157,21 @@ fn different_extrema_soa(a_act: &[i32], a_oth: &[i32], b_act: &[i32], b_oth: &[i
     pack_flags_64(&flags, len)
 }
 
+/// Sets the bit of each pixel in `split` whose turning points differ between `lim` and `all`, and clears
+/// the others. The detectors for both follow a pixel without the bit only in `lim`. So it is needed before
+/// the first of their frames after each detection went by itself, also where that frame changes nothing.
+pub(crate) fn compare_turns(
+    lim: &ExtremaSliceMut<'_>,
+    all: &ExtremaSliceMut<'_>,
+    split: &mut [u64],
+) {
+    let lim = lim.active.chunks(64).zip(lim.other.chunks(64));
+    let all = all.active.chunks(64).zip(all.other.chunks(64));
+    for ((lim, all), different) in lim.zip(all).zip(split) {
+        *different = different_extrema_soa(lim.0, lim.1, all.0, all.1);
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -2183,18 +2198,7 @@ pub(crate) fn detect_turns(
     let [lim, all] = &mut bands;
     let mut found = [(false, false); 2];
     if first {
-        for (block, different) in split.iter_mut().enumerate() {
-            let start = block * 64;
-            let end = (start + 64).min(now.len());
-            if start < end {
-                *different = different_extrema_soa(
-                    &lim.extrema.active[start..end],
-                    &lim.extrema.other[start..end],
-                    &all.extrema.active[start..end],
-                    &all.extrema.other[start..end],
-                );
-            }
-        }
+        compare_turns(&lim.extrema, &all.extrema, split);
     }
     for (block, ((prev, cur), different)) in
         before.chunks(64).zip(now.chunks(64)).zip(split).enumerate()
@@ -2916,16 +2920,7 @@ fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: b
     let out_trace_fall = &mut out_trace_fall[..num_blocks];
     let changed_mask = &changed_mask[..num_blocks];
     if first {
-        for (block, different) in split[..num_blocks].iter_mut().enumerate() {
-            let start = block * 64;
-            let end = (start + 64).min(now.len());
-            *different = different_extrema_soa(
-                &lim.extrema.active[start..end],
-                &lim.extrema.other[start..end],
-                &all.extrema.active[start..end],
-                &all.extrema.other[start..end],
-            );
-        }
+        compare_turns(&lim.extrema, &all.extrema, split);
     }
 
     for (block, ((prev, cur), different)) in before
