@@ -35,18 +35,19 @@ When should these buffers give their memory back?
 
 ## Considered Options
 
-* Drop large lists every 16 frames
-* Drop the lists after every frame, or when a worker runs out of work
+* Drop large lists every 16 frames and when a worker runs out of work
+* Drop them every 16 frames, whether the worker searches or waits
+* Drop the lists after every frame
 * Keep all edges of a direction in one buffer
 
 ## Decision Outcome
 
-Chosen option: "Drop large lists every 16 frames", because it ends the growth and leaves the search
-itself as it is. A worker looks at the size of its lists after every 16th frame. If they have room
-for more than 2 MiB, it drops them, and the next frame starts with empty ones, as the first frame of
-every worker does. The worker that ran out of work last is the first to work again, so that others
-can wait for the rest of the film. A worker that waits while 16 frames come loses its lists too, and
-another thread drops them.
+Chosen option: "Drop large lists every 16 frames and when a worker runs out of work", because it
+ends the growth, had the lowest peak and leaves the search itself as it is. A worker looks at the
+size of its lists after every 16th frame. If they have room for more than 2 MiB, it drops them, and
+the next frame starts with empty ones, as the first frame of every worker does. A worker without
+work does the same at once. The worker that ran out of work last is the first to work again, so that
+others can wait for the rest of the film.
 
 An undo list keeps room for twice the entries of the batch before, and always for 128. Room beyond
 that halves with each batch. The chains of the exact search go after 120 frames in a row without
@@ -55,13 +56,14 @@ one, and the second set of them, which only some of these frames need, after 8.
 ### Consequences
 
 * Good, because the memory of the lists follows the scene.
-* Bad, because in a busy scene each worker fills new lists every 16 frames.
+* Bad, because in a busy scene a worker fills new lists every 16 frames, and more often if it runs
+  out of work in between. FIGURES
 * Neutral, because during a busy scene each worker still holds the lists of its last frames.
 
 ### Confirmation
 
-`a_worker_drops_the_edge_lists_of_a_busy_frame`, `a_worker_that_waits_loses_its_edge_lists` and
-`a_caller_that_searches_between_groups_keeps_its_edge_lists` check when they are dropped.
+`a_worker_drops_the_edge_lists_of_a_busy_frame` and `a_worker_without_work_drops_its_edge_lists`
+check when they are dropped.
 `random_patterns_are_the_same_however_each_scan_reads_them` compares whole checks under all six rule
 sets, half of the drawn ones with lists dropped after every frame.
 `a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
@@ -72,7 +74,7 @@ that keeps its lists and with one that drops them after each frame, and compares
 
 ## Pros and Cons of the Options
 
-### Drop large lists every 16 frames
+### Drop large lists every 16 frames and when a worker runs out of work
 
 A worker replaces its whole set of lists by an empty one, between two frames.
 
@@ -82,13 +84,20 @@ A worker replaces its whole set of lists by an empty one, between two frames.
   workers together took 1 MiB.
 * Bad, because the sizes 16 and 2 MiB are choices that no measurement makes the only right ones.
 
-### Drop the lists after every frame, or when a worker runs out of work
+### Drop them every 16 frames, whether the worker searches or waits
 
-The worker gives everything back as soon as a frame is searched, or as soon as none waits.
+A worker that waits keeps its lists until 16 frames have come, and then another thread drops them.
+
+* Good, because a worker that waits only for a moment fills no new lists.
+* Bad, because the peak was higher. FIGURES
+
+### Drop the lists after every frame
+
+The worker gives everything back as soon as a frame is searched.
 
 * Good, because no list outlives its frame.
-* Bad, because every frame of a busy scene would ask for thousands of blocks again. Workers that
-  keep up with the video run out of work after almost every frame, so for them both are the same.
+* Bad, because every frame of a busy scene would ask for thousands of blocks again, also in a worker
+  that has the next frame waiting.
 
 ### Keep all edges of a direction in one buffer
 
