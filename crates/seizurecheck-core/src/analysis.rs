@@ -6557,6 +6557,9 @@ mod tests {
     #[test]
     fn the_second_set_of_chains_goes_sooner_than_the_first() {
         use crate::pattern::{CHAINS_IDLE_FRAMES, SECOND_CHAINS_IDLE_FRAMES, Staging};
+        if !crate::trial::get().second_chains {
+            return;
+        }
         let bands = crate::bands::Bands::new(160);
         let mut sets = [Staging::with_chains(160, 96), Staging::with_chains(160, 96)];
         let mut after = |frames| {

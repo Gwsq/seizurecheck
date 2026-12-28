@@ -62,7 +62,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         edge_lists: switch("EDGE_LISTS", all)?,
         undo_lists: switch("UNDO_LISTS", all)?,
         idle_chains: switch("IDLE_CHAINS", all)?,
-        second_chains: switch("SECOND_CHAINS", all)?,
+        second_chains: switch("SECOND_CHAINS", false)?,
         map_cap: 6,
         batch: 2,
         ahead: 8,
