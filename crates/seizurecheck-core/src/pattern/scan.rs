@@ -12676,12 +12676,20 @@ pub(crate) struct Staging {
 /// After how many frames in a row without an exact search the chains go. They are about 70 MiB at
 /// 1080p. Few of the frames of a film need one, but those come close together, and new chains cost
 /// as much as a search.
-const CHAINS_IDLE_FRAMES: usize = 120;
+pub(crate) const CHAINS_IDLE_FRAMES: usize = 120;
+
+/// The same for the second set of chains. Only frames on which two groups of rule sets need an exact
+/// search use it, so that it goes much sooner.
+pub(crate) const SECOND_CHAINS_IDLE_FRAMES: usize = 8;
 
 impl Staging {
     /// Counts `frames` more frames of the first pass, and hands out the chains, for the caller to
-    /// drop, once enough frames came without an exact search. The next one makes new chains.
-    pub(crate) fn take_idle_chains(&mut self, frames: usize) -> Option<impl Send + use<>> {
+    /// drop, once `idle` frames came without an exact search. The next one makes new chains.
+    pub(crate) fn take_idle_chains(
+        &mut self,
+        frames: usize,
+        idle: usize,
+    ) -> Option<impl Send + use<>> {
         if !crate::trial::get().idle_chains {
             return None;
         }
@@ -12692,12 +12700,26 @@ impl Staging {
             return None;
         }
         self.frames_without_scan += frames;
-        if self.frames_without_scan < CHAINS_IDLE_FRAMES {
+        if self.frames_without_scan < idle {
             return None;
         }
         self.scans_seen = 0;
         self.frames_without_scan = 0;
         Some((self.chains.take(), std::mem::take(&mut self.samples)))
+    }
+
+    /// With chains that nobody has searched with yet.
+    #[cfg(test)]
+    pub(crate) fn with_chains(width: usize, height: usize) -> Self {
+        Self {
+            chains: Some(Chains::new(width, height)),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_chains(&self) -> bool {
+        self.chains.is_some()
     }
 
     /// Releases large cold fallback buffers (`chains`, `samples`, large `dot_rows`,
@@ -18777,7 +18799,10 @@ pub(crate) mod tests {
             chains.scan(Direction::Columns, &plane, critical, &band, &bands, samples);
             chains.samples.clone()
         };
-        let calm = |staging: &mut Staging, frames| staging.take_idle_chains(frames).is_some();
+        let calm = |staging: &mut Staging, frames| {
+            let chains = staging.take_idle_chains(frames, CHAINS_IDLE_FRAMES);
+            chains.is_some()
+        };
 
         assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES), "nothing to give");
         let found = scan(&mut staging);
