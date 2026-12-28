@@ -1379,17 +1379,19 @@ fn check_using(
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
             let plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
-            // Later readings count in the same file, and the last look at it waits for one count.
+            let has_every_still = pics.finish_and_check_all(&wanted);
+            // Later readings count in the same file, and the last look at it waits for one count. Still
+            // frames in memory get all that is left of it, as with few threads.
             let beside_the_report = plan.reads_the_file()
                 && again.is_empty()
-                && check.threads.get() >= WRITE_BESIDE_THE_MARKS;
-            // A count begun before has no failure left to mark then. It ends before the room for the
-            // still frames is measured.
+                && check.threads.get() >= WRITE_BESIDE_THE_MARKS
+                && waiting.wait_in_a_file();
+            // A count begun before has no failure left to mark then, or would hold memory that the still
+            // frames need. It ends before their room is measured.
             if !beside_the_report && marks_ahead.take().is_some() {
                 options.plane_pool.clear();
             }
-            let no_more_reads =
-                pics.finish_and_check_all(&wanted) && !plan.reads_the_file() && again.is_empty();
+            let no_more_reads = has_every_still && !plan.reads_the_file() && again.is_empty();
             if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1397,6 +1399,7 @@ fn check_using(
             // The analysis is over, so the pictures may take what memory is left.
             let mut left = memory::left(check.most_memory);
             if beside_the_report {
+                // For a disk that gets full while the missing ones are read.
                 left = left.map(|left| left.saturating_sub(marks_source.bytes_to_count()));
             }
             waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
@@ -1582,7 +1585,7 @@ fn check_using(
         }),
         (None, None) => None,
     };
-    // Every read of the input file is complete.
+    // Only a count beside the report still reads the input file, and the last look then waits for it.
     let unchanged = early_unchanged.unwrap_or_else(|| PendingUnchanged::start(path, input));
     let notices = notices(&info, empty_frame_slots, unstated_length)
         .into_iter()

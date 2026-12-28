@@ -203,7 +203,7 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64
     feed(&mut analyzer, frames, 0..frames.len());
     analyzer.replay_recent(None, |_, _| {});
     analyzer.allow_retry();
-    analyzer.release_pass1_buffers_if_ready();
+    let released = analyzer.release_pass1_buffers_if_ready();
     let ahead = analyzer.flash_failures_before_the_replay();
     let read = |(): &mut (),
                 first: u64,
@@ -221,8 +221,12 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64
     if analyzer.replay_parallel(None, 2, || (), read) {
         let analysis = analyzer.finish(None).expect("frames");
         let analysis = analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
+        assert!(
+            released,
+            "a replay side by side begins with the buffers given back"
+        );
         if let Some(ahead) = ahead {
-            *known_ahead += assert_known_ahead(&ahead, &analysis, frames.len());
+            *known_ahead += assert_known_ahead(&ahead, &analysis);
         }
         return analysis;
     }
@@ -230,9 +234,9 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64
 }
 
 /// The command counts the pixels of a failure before the analysis ends when it knows the failure
-/// already. Every failure that begins well before the end of the `frames` is known by then, in the
-/// same place of the list. Gives how many there are.
-fn assert_known_ahead(ahead: &[FlashFailures], analysis: &Analysis, frames: usize) -> u64 {
+/// already. Once the buffers of the first pass are given back, these are all the failures of the result,
+/// in the same order. Gives how many there are.
+fn assert_known_ahead(ahead: &[FlashFailures], analysis: &Analysis) -> u64 {
     assert_eq!(ahead.len(), analysis.results.len());
     let mut known = 0;
     for (ahead, result) in ahead.iter().zip(&analysis.results) {
@@ -253,7 +257,7 @@ fn assert_known_ahead(ahead: &[FlashFailures], analysis: &Analysis, frames: usiz
             .failures
             .iter()
             .filter(|failure| ToMark::counts_each_pixel(failure));
-        for failure in wanted.take_while(|failure| failure.start.frame + 20 < frames as u64) {
+        for failure in wanted {
             let found = found.next().map(&to_mark);
             assert!(
                 found.is_some_and(|found| found.counts_as(&to_mark(failure))),
@@ -262,6 +266,8 @@ fn assert_known_ahead(ahead: &[FlashFailures], analysis: &Analysis, frames: usiz
             );
             known += 1;
         }
+        let more = found.next();
+        assert!(more.is_none(), "{}: {more:?}", result.rule_set.short_name);
     }
     known
 }

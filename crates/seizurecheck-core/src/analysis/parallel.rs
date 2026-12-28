@@ -1336,8 +1336,10 @@ impl ParallelAnalyzer {
     }
 
     /// The failures of the limits on flashes that the first pass has shown, for each rule set in the
-    /// requested order, once that pass is over. The frames that waited for later ones can still change
-    /// them. A pattern can't.
+    /// requested order, once that pass is over. After [`Self::release_pass1_buffers_if_ready`] gave
+    /// `true` they are the failures of the result, in all that
+    /// [`ToMark::counts_as`](super::ToMark::counts_as) reads, because that counts the last frames too.
+    /// Without it the frames that wait for later ones can still change them. A pattern can't.
     ///
     /// `None` when the replay reads frames for the exact areas of saturated red. These can change the
     /// failures too, and the replay makes a reader for them that it drops before any worker starts.

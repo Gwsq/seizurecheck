@@ -3140,7 +3140,8 @@ by the time for one image or for one byte, the 4,717 of the film report above ta
 630 s at the old level and about 20 s at the new one. No feature film was measured.
 
 In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
-pictures took about 5 s and 55 s of processor time after the replay. Now a stretch of it starts each
+pictures took 5.2 s and 55 s of processor time after the replay in the build of the table with all steps
+above, and about 6 s in the build right before the next change. Now a stretch of it starts each
 time a worker of the replay has ended, in the place of that worker
 ([ADR 0675](adr/0675-marked-pixels-are-counted-in-the-place-of-ended-replay-workers.md)). On six made-up
 videos of 54 s that and the report beside the count saved 0.5% of the time of the whole check with 8 threads, with the
