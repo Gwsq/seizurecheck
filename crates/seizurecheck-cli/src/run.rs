@@ -198,12 +198,20 @@ impl Checked {
         self.frames_read_from_memory
     }
 
+    /// The count of the marked pixels holds memory, and what is left is measured after it.
+    fn wait_for_the_marks(&self) {
+        for mark in &self.marks {
+            let _ = mark.picture.wait();
+        }
+    }
+
     /// Moves the still frames from the disk into memory, for a report that could not be written, and
     /// says whether that gave room back. When the memory has no room for them, they stay where they
     /// are. Ask for [`Self::html`] again afterwards.
     #[doc(hidden)]
     #[must_use]
     pub fn move_pictures_into_memory(&self) -> bool {
+        self.wait_for_the_marks();
         self.waiting
             .move_into_memory(memory::left(self.most_memory))
     }
@@ -213,6 +221,7 @@ impl Checked {
     #[doc(hidden)]
     #[must_use]
     pub fn take_pictures_off_the_disk(&self) -> bool {
+        self.wait_for_the_marks();
         self.waiting.leave_the_disk(memory::left(self.most_memory))
     }
 
@@ -1377,8 +1386,13 @@ fn check_using(
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
             let mut plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
+            // With the switch the report is written while the marked pixels are counted.
+            let beside = seizurecheck_core::trial::get().report_beside_marks
+                && again.is_empty()
+                && plan.reads_the_file()
+                && check.threads.get() > 3;
             // Before the room for the still frames is measured, because the count takes memory.
-            if let Some(ahead) = marks_ahead.take() {
+            if !beside && let Some(ahead) = marks_ahead.take() {
                 progress.step("counting the marked pixels", 92);
                 plan.use_the_count(ahead, analysis.format);
                 options.plane_pool.clear();
@@ -1390,7 +1404,14 @@ fn check_using(
             }
             progress.step("reading still frames", 93);
             // The analysis is over, so the pictures may take what memory is left.
-            let left = memory::left(check.most_memory);
+            let mut left = memory::left(check.most_memory);
+            if beside {
+                // Generous room for a count that may already run: 400 bytes for each pixel of a
+                // frame and each stretch at the same time.
+                let pixels = u64::from(analysis.format.width) * u64::from(analysis.format.height);
+                let stretches = u64::try_from(marks_at_once.get()).unwrap_or(1).max(3);
+                left = left.map(|left| left.saturating_sub(400 * pixels * stretches));
+            }
             waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
             let mut stills = stills::read_encoded_with_cache(
                 path,
@@ -1401,7 +1422,31 @@ fn check_using(
                 pics,
                 check.threads,
             )?;
-            marks = plan.carry_out(&marks_source, progress);
+            seizurecheck_core::trial::note("still frames are there");
+            if beside {
+                let (later, count) = plan.later(marks_ahead.take());
+                marks = later;
+                let (theirs, their_options) = (path.clone(), options.clone());
+                let (first, threads, at_once) =
+                    (marks_source.first, marks_source.threads, marks_source.at_once);
+                let (format, viewing_condition) = (analysis.format, analysis.viewing_condition);
+                early_unchanged = Some(PendingUnchanged::start_after(path, input, move |stop| {
+                    let source = marks::Source {
+                        path: &theirs,
+                        options: &their_options,
+                        first,
+                        threads,
+                        at_once,
+                        format,
+                        viewing_condition,
+                    };
+                    count.carry_out(&source, &|| stop.load(Ordering::Relaxed));
+                    their_options.plane_pool.clear();
+                }));
+            } else {
+                marks = plan.carry_out(&marks_source, progress);
+                seizurecheck_core::trial::note("marks are there");
+            }
             let (read_again, any_wanted) =
                 stills_read_again(&again, &marks_source, &waiting, progress)?;
             wants_stills |= any_wanted;
@@ -1413,7 +1458,7 @@ fn check_using(
                 progress,
             ));
             preloaded_stills = Some(stills);
-            if !no_more_reads {
+            if !no_more_reads && !beside {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
         } else {

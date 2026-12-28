@@ -12,9 +12,10 @@ use std::cmp::Reverse;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use seizurecheck_core::analysis::{
     Analysis, Bounds, Failure, FlashFailures, FrameArea, Limit, MarkedPixels, Marker, SecondCount,
@@ -24,7 +25,7 @@ use seizurecheck_core::frame::{Frame, FrameFormat, Timestamp};
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{Options, Presentation, PresentedVideo};
-use seizurecheck_report::{Mark, MarkedPicture, NotMarked, TwoAreas};
+use seizurecheck_report::{Mark, MarkPicture, MarkedPicture, NotMarked, TwoAreas};
 
 use crate::mapping::Entry;
 use crate::steps::Progress;
@@ -130,7 +131,7 @@ pub(super) fn plan(
             marks.push(Mark {
                 rule_set: entry.result.id.clone(),
                 failure: before + index,
-                picture: Err(reason),
+                picture: Err(reason).into(),
             });
         }
     }
@@ -171,36 +172,112 @@ impl Plan {
     fn draw(&mut self, counted: Vec<Counted>, format: FrameFormat) {
         let mut png_scratch = Vec::new();
         for (wanted, found) in self.wanted.drain(..).zip(counted) {
-            let failure = &wanted.failure.failure;
-            let check = failure.at_start;
-            let areas = |found: FrameArea| TwoAreas {
-                check: check.area_pixels,
-                second_count: found.area_pixels,
-                in_window: failure.window.is_some(),
-            };
-            let mark = &mut self.marks[wanted.mark].picture;
-            match found {
-                Counted::Pixels(pixels, picture) => {
-                    let area = pixels.area();
-                    let areas = (area != check).then(|| areas(area));
-                    let picture = draw(
-                        format,
-                        wanted.outline,
-                        &pixels,
-                        areas,
-                        &picture,
-                        &mut png_scratch,
-                    );
-                    if let Some(picture) = picture {
-                        *mark = Ok(picture);
-                    }
-                }
-                Counted::Differs(area) => {
-                    *mark = Err(NotMarked::NotCountedAgain(area.map(areas)));
-                }
-                Counted::Incomplete => {}
+            if let Some(picture) = drawn(&wanted, found, format, &mut png_scratch) {
+                self.marks[wanted.mark].picture = picture.into();
             }
         }
+    }
+
+    /// The marks, of which the counted ones get their pictures from [`LateCount::carry_out`], and
+    /// that count. `ahead` is a count that was begun before the analysis ended.
+    pub(super) fn later(mut self, ahead: Option<CountAhead>) -> (Vec<Mark>, LateCount) {
+        let wanted = self
+            .wanted
+            .into_iter()
+            .map(|wanted| {
+                let picture = MarkPicture::default();
+                self.marks[wanted.mark].picture = picture.clone();
+                (wanted, picture)
+            })
+            .collect();
+        (self.marks, LateCount { wanted, ahead })
+    }
+}
+
+/// A count of the marked pixels that runs while the report is written. However it ends, every mark
+/// gets its picture or the reason why it has none, so that the writer never waits for ever.
+pub(super) struct LateCount {
+    wanted: Vec<(Wanted, MarkPicture)>,
+    ahead: Option<CountAhead>,
+}
+
+impl LateCount {
+    /// Counts and draws until `stop` says to give up.
+    pub(super) fn carry_out(mut self, source: &Source<'_>, stop: &(dyn Fn() -> bool + Sync)) {
+        let failures: Vec<ToMark> = self.wanted.iter().map(|(wanted, _)| wanted.failure).collect();
+        let ahead = self.ahead.take().filter(|ahead| ahead.is_of(&failures));
+        note(if ahead.is_some() { "late marks: the early count goes on" } else { "late marks: counted now" });
+        let wanted = &self.wanted;
+        let draw = |place: usize, counted: Counted| {
+            let Some((wanted, picture)) = wanted.get(place) else {
+                return;
+            };
+            if picture.get().is_none()
+                && let Some(drawn) = drawn(wanted, counted, source.format, &mut Vec::new())
+            {
+                picture.set(drawn);
+                note(&format!("late marks: picture {place} is there"));
+            }
+        };
+        let draw = &draw;
+        thread::scope(|scope| {
+            if let Some(mut ahead) = ahead {
+                while !stop() {
+                    match ahead.counted.recv_timeout(Duration::from_millis(50)) {
+                        Ok((place, counted)) => {
+                            scope.spawn(move || draw(place, counted));
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+                if stop() {
+                    return;
+                }
+                let failed = ahead.thread.take().is_none_or(|thread| thread.join().is_err());
+                if !failed && ahead.gave_all.load(Ordering::Acquire) {
+                    return;
+                }
+                note("late marks: the early count was not whole, counted again");
+            }
+            // A picture that is there already stays.
+            count_each(source, &failures, stop, &|_| (), draw);
+        });
+        note("late marks: over");
+    }
+}
+
+impl Drop for LateCount {
+    fn drop(&mut self) {
+        for (_, picture) in &self.wanted {
+            picture.set(Err(NotMarked::NotCountedAgain(None)));
+        }
+    }
+}
+
+/// The marked picture of `wanted` in frames of `format`, or how far apart the counts are. `None`
+/// when its frames were not all counted.
+fn drawn(
+    wanted: &Wanted,
+    found: Counted,
+    format: FrameFormat,
+    png_scratch: &mut Vec<u8>,
+) -> Option<Result<MarkedPicture, NotMarked>> {
+    let failure = &wanted.failure.failure;
+    let check = failure.at_start;
+    let areas = |found: FrameArea| TwoAreas {
+        check: check.area_pixels,
+        second_count: found.area_pixels,
+        in_window: failure.window.is_some(),
+    };
+    match found {
+        Counted::Pixels(pixels, picture) => {
+            let area = pixels.area();
+            let areas = (area != check).then(|| areas(area));
+            draw(format, wanted.outline, &pixels, areas, &picture, png_scratch).map(Ok)
+        }
+        Counted::Differs(area) => Some(Err(NotMarked::NotCountedAgain(area.map(areas)))),
+        Counted::Incomplete => None,
     }
 }
 
@@ -244,7 +321,11 @@ pub(super) struct CountAhead {
     failures: Vec<ToMark>,
     stop: Arc<AtomicBool>,
     ended: Arc<Ended>,
-    thread: Option<JoinHandle<Vec<Counted>>>,
+    /// What was counted, each with the place of its failure.
+    counted: mpsc::Receiver<(usize, Counted)>,
+    /// Whether every failure was counted.
+    gave_all: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl CountAhead {
@@ -273,6 +354,9 @@ impl CountAhead {
             ..
         } = source;
         let stopped = Arc::clone(&stop);
+        let (give, results) = mpsc::channel();
+        let gave_all = Arc::new(AtomicBool::new(false));
+        let all = Arc::clone(&gave_all);
         let thread = thread::Builder::new()
             .name("marks".to_owned())
             .spawn(move || {
@@ -294,23 +378,32 @@ impl CountAhead {
                         );
                     }
                 };
-                let counted = count_until(
+                let given = AtomicUsize::new(0);
+                count_each(
                     &source,
                     &wanted,
                     &|| stopped.load(Ordering::Relaxed),
                     &begin,
+                    &|place, counted| {
+                        if !matches!(counted, Counted::Incomplete) {
+                            given.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = give.send((place, counted));
+                    },
                 );
+                all.store(given.into_inner() == wanted.len(), Ordering::Release);
                 eprintln!(
                     "TRIAL marks: early count over {:.2} s after the replay began",
                     began.elapsed().as_secs_f64()
                 );
-                counted
             })
             .ok()?;
         Some(Self {
             failures,
             stop,
             ended: Arc::clone(ended),
+            counted: results,
+            gave_all,
             thread: Some(thread),
         })
     }
@@ -318,20 +411,30 @@ impl CountAhead {
     /// Waits for the count and gives what it found. `None` when it is not of `failures` in this
     /// order or an error ended it, which a count at the end may not meet.
     fn finish(mut self, failures: &[ToMark]) -> Option<Vec<Counted>> {
-        let same = self.failures.len() == failures.len()
-            && self
-                .failures
-                .iter()
-                .zip(failures)
-                .all(|(counted, wanted)| counted.counts_as(wanted));
-        if !same {
+        if !self.is_of(failures) {
             return None;
         }
-        let counted = self.thread.take()?.join().ok()?;
+        self.thread.take()?.join().ok()?;
+        let mut counted: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
+        for (place, found) in self.counted.try_iter() {
+            counted[place] = found;
+        }
         let whole = !counted
             .iter()
             .any(|counted| matches!(counted, Counted::Incomplete));
         whole.then_some(counted)
+    }
+}
+
+impl CountAhead {
+    /// Whether the count is of `failures`, in this order.
+    fn is_of(&self, failures: &[ToMark]) -> bool {
+        self.failures.len() == failures.len()
+            && self
+                .failures
+                .iter()
+                .zip(failures)
+                .all(|(counted, wanted)| counted.counts_as(wanted))
     }
 }
 
@@ -373,7 +476,7 @@ pub(super) fn of_fields(fields: &[Entry], frames: &[Entry]) -> Vec<Mark> {
             (0..fields.result.failures.len()).map(move |index| Mark {
                 rule_set: fields.result.id.clone(),
                 failure: before + index,
-                picture: Err(NotMarked::FoundInFields),
+                picture: Err(NotMarked::FoundInFields).into(),
             })
         })
         .collect()
@@ -441,7 +544,9 @@ pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
 /// Counts the frames before `failures` once more, one stretch after the other. `counted` hears of
 /// every frame.
 fn count(source: &Source<'_>, failures: &[ToMark], counted: &(dyn Fn() + Sync)) -> Vec<Counted> {
-    count_until(
+    let found: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
+    let found = Mutex::new(found);
+    count_each(
         source,
         failures,
         &|| {
@@ -449,18 +554,23 @@ fn count(source: &Source<'_>, failures: &[ToMark], counted: &(dyn Fn() + Sync)) 
             false
         },
         &|_| (),
-    )
+        &|place, counted| {
+            found.lock().unwrap_or_else(PoisonError::into_inner)[place] = counted;
+        },
+    );
+    found.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// As [`count`], and asks `stop` after every frame whether to give up. Each of the stretches counted
-/// at the same time has a number from 0 and calls `begin` with it before its first one.
-fn count_until(
+/// at the same time has a number from 0 and calls `begin` with it before its first one. `give` gets
+/// what was counted for a failure and its place as soon as its stretch is over.
+fn count_each(
     source: &Source<'_>,
     failures: &[ToMark],
     stop: &(dyn Fn() -> bool + Sync),
     begin: &(dyn Fn(usize) + Sync),
-) -> Vec<Counted> {
-    let mut found: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
+    give: &(dyn Fn(usize, Counted) + Sync),
+) {
     let mut stretches = stretches(failures, source.first);
     let lanes = source.at_once.get().min(stretches.len()).max(1);
     if lanes > 1 {
@@ -477,16 +587,16 @@ fn count_until(
     let next = AtomicUsize::new(0);
     let lane = |number| {
         begin(number);
-        let mut ours = Vec::new();
         while let Some(stretch) = stretches.get(next.fetch_add(1, Ordering::Relaxed)) {
             let Some(counted) = count_again(&share, stretch, stop) else {
                 break;
             };
-            ours.extend(stretch.wanted.iter().map(|&(place, _)| place).zip(counted));
+            for (&(place, _), counted) in stretch.wanted.iter().zip(counted) {
+                give(place, counted);
+            }
         }
-        ours
     };
-    let counted = thread::scope(|scope| {
+    thread::scope(|scope| {
         // Without a thread the others count its stretches too.
         let others: Vec<_> = (1..lanes)
             .map_while(|number| {
@@ -496,21 +606,16 @@ fn count_until(
                     .ok()
             })
             .collect();
-        let mut counted = lane(0);
+        lane(0);
         for other in others {
-            counted.extend(
-                other
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            );
+            other
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         }
-        counted
     });
-    for (place, counted) in counted {
-        found[place] = counted;
-    }
-    found
 }
+
+use seizurecheck_core::trial::note;
 
 /// Counts the frames of `stretch` once more and gives what that found for each of its failures, in
 /// their order, or nothing when they can't be read. Whatever goes wrong here costs a picture and no
@@ -744,11 +849,18 @@ mod tests {
     ) -> CountAhead {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let (give, results) = std::sync::mpsc::channel();
         CountAhead {
             failures: failures.to_vec(),
             stop,
             ended: Arc::default(),
-            thread: Some(thread::spawn(move || gives(&stopped))),
+            counted: results,
+            gave_all: Arc::new(AtomicBool::new(true)),
+            thread: Some(thread::spawn(move || {
+                for found in gives(&stopped).into_iter().enumerate() {
+                    let _ = give.send(found);
+                }
+            })),
         }
     }
 

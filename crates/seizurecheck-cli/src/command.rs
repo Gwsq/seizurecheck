@@ -248,7 +248,9 @@ fn build_reports<'a>(
         progress.step("rendering and writing reports", 96);
         let (mut json, html) = thread::scope(|scope| {
             let json = check.json.is_some().then(|| scope.spawn(build_json));
+            seizurecheck_core::trial::note("report begins");
             let html = build_html(check, &checked);
+            seizurecheck_core::trial::note("report is written beside its place");
             let json = json.and_then(|json| {
                 json.join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

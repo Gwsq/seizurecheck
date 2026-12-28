@@ -6,7 +6,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered,
+    Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkPicture, MarkedPicture, NotCovered,
     NotCoveredId, NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult,
     SolidAngle, StartLeftOut, Still, Time, TwoAreas, UnstatedLength, Verdict, ViewingCondition,
     WarningKind, WindowSize,
@@ -48,7 +48,7 @@ fn marks() -> Vec<Mark> {
     let mark = |rule_set: &str, failure, picture| Mark {
         rule_set: rule_set.to_owned(),
         failure,
-        picture,
+        picture: MarkPicture::from(picture),
     };
     vec![
         mark("wcag-2-3-1", 0, Ok(marked_picture())),
@@ -518,7 +518,7 @@ fn a_marked_picture_from_a_count_that_differs_gives_both_counts() {
         let mark = Mark {
             rule_set: "wcag-2-3-1".to_owned(),
             failure: 0,
-            picture: Ok(marked),
+            picture: Ok(marked).into(),
         };
         let html = example()
             .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
@@ -605,7 +605,7 @@ fn a_failure_without_a_marked_picture_says_why() {
         let mark = Mark {
             rule_set: "wcag-2-3-1".to_owned(),
             failure: 0,
-            picture: Err(reason),
+            picture: Err(reason).into(),
         };
         let html = example()
             .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
