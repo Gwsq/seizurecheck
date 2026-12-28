@@ -21,6 +21,11 @@ pub struct Settings {
     /// After how many frames a waiting pattern worker loses large lists of edges. 0, which no variable
     /// can say, is as soon as it runs out of work.
     pub edge_wait: usize,
+    /// How many of the pattern workers that wait keep their lists of edges, those that waited
+    /// least. 0, which no variable can say, is none.
+    pub edge_keep: usize,
+    /// The room for edges, in MiB, that always stays with a worker.
+    pub edge_kept_mib: usize,
     pub undo_lists: bool,
     pub idle_chains: bool,
     pub second_chains: bool,
@@ -74,6 +79,8 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         sets: 0,
         at_once: 0,
         edge_wait: 0,
+        edge_keep: 0,
+        edge_kept_mib: 2,
     };
     let mut number = |name: &str, most: usize, into: &mut usize| match take(name) {
         None => Ok(()),
@@ -93,6 +100,8 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
     number("SETS", 64, &mut settings.sets)?;
     number("AT_ONCE", 16, &mut settings.at_once)?;
     number("EDGE_WAIT", 64, &mut settings.edge_wait)?;
+    number("EDGE_KEEP", 8, &mut settings.edge_keep)?;
+    number("EDGE_KEPT_MIB", 64, &mut settings.edge_kept_mib)?;
     match vars.first() {
         Some((name, _)) => Err(format!("{name}: no such switch")),
         None => Ok(settings),

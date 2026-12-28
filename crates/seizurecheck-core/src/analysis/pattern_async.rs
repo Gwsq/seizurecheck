@@ -1097,6 +1097,25 @@ struct Work {
     burst_created: usize,
 }
 
+impl Work {
+    /// Lets the buffers of a worker without work wait. They are the first to work again. Hands out
+    /// the lists of edges of the worker that now waits behind as many as may keep theirs.
+    fn wait_with(&mut self, mut scratch: WorkerScratch) -> Option<impl Send + use<>> {
+        let trial = crate::trial::get();
+        scratch.prescan.trim_cold();
+        if trial.edge_wait > 0 {
+            self.idle.push(scratch);
+            return None;
+        }
+        if trial.edge_keep == 0 {
+            scratch.edge_lists_frames = 0;
+        }
+        self.idle.push(scratch);
+        let behind = self.idle.len().checked_sub(trial.edge_keep + 1)?;
+        self.idle[behind].prescan.take_large_edge_lists()
+    }
+}
+
 /// Shared quantized-luminance spare pool for one photometry stage, paired with its pixel count.
 pub(super) type LumQPool = (Arc<Mutex<Vec<Vec<i16>>>>, usize);
 
@@ -1775,8 +1794,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            _lists = scratch.go_idle();
-            work.idle.push(scratch);
+            _lists = work.wait_with(scratch);
             return;
         };
         job
@@ -1790,8 +1808,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            _lists = scratch.go_idle();
-            work.idle.push(scratch);
+            _lists = work.wait_with(scratch);
             return;
         }
         true

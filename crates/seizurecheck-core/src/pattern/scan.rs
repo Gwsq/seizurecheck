@@ -1413,6 +1413,7 @@ pub(crate) struct BoundLines {
 
 /// The room for edges, in bytes, that a worker keeps from one frame to the next. At 1080p that is
 /// room for 29 edges in each row, column and diagonal.
+#[cfg(test)]
 const EDGE_LISTS_KEPT_BYTES: usize = 2 * 1024 * 1024;
 
 impl BoundLines {
@@ -1420,8 +1421,9 @@ impl BoundLines {
     /// next scan then starts as in a new `BoundLines`. Call it between two frames only. See
     /// `docs/adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md`.
     pub(crate) fn take_large_edge_lists(&mut self) -> Option<impl Send + use<>> {
-        (crate::trial::get().edge_lists && self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES)
-            .then(|| self.take_edge_lists())
+        let trial = crate::trial::get();
+        let kept = trial.edge_kept_mib * 1024 * 1024;
+        (trial.edge_lists && self.rm_q.edge_list_bytes() > kept).then(|| self.take_edge_lists())
     }
 
     fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {
