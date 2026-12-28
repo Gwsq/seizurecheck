@@ -10,9 +10,8 @@ concurrency:
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  SEIZURECHECK_CONTAINER_TARGET: core-checks
-  A: 220565591561c958b632e9b92da92473c46f5820
-  B: 680096c4d2976c7a9a8b79935147ed8d515b81b0
+  A: 7328907af51b587a74565322c41a8b12dd99573a
+  B: 3f3193f3c815a8976969d0935bdf5b107ce5af6b
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -21,11 +20,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 1176 format, ref: A, run: "cargo fmt --all --check" }
-          - { name: 1177 format, ref: B, run: "cargo fmt --all --check" }
-          - { name: 1176 red, ref: A, run: "cargo test --locked -p seizurecheck-core --test agreement --no-fail-fast -- step_down wide_stripes" }
-          - { name: 1177 red clips, ref: B, run: "cargo test --locked -p seizurecheck-core --test agreement -- soft_edges" }
-          - { name: 1177 red lines, ref: B, run: "cargo test --locked -p seizurecheck-core --lib -- each_of_two_rules" }
+          - { name: "1176 text", ref: A, part: "text", image: "" }
+          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
+          - { name: "1176 lib", ref: A, part: "lib", image: "core-checks" }
+          - { name: "1176 pattern", ref: A, part: "pattern", image: "core-checks" }
+          - { name: "1176 agreement", ref: A, part: "agreement", image: "core-checks" }
+          - { name: "1176 plants-1176", ref: A, part: "plants-1176", image: "core-checks" }
+          - { name: "1176 footage", ref: A, part: "footage", image: "" }
+          - { name: "1176 speed", ref: A, part: "speed", image: "" }
+          - { name: "1177 text", ref: B, part: "text", image: "" }
+          - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
+          - { name: "1177 lib", ref: B, part: "lib", image: "core-checks" }
+          - { name: "1177 pattern", ref: B, part: "pattern", image: "core-checks" }
+          - { name: "1177 agreement", ref: B, part: "agreement", image: "core-checks" }
+          - { name: "1177 plants-1177", ref: B, part: "plants-1177", image: "core-checks" }
+          - { name: "1177 footage", ref: B, part: "footage", image: "" }
+          - { name: "1177 speed", ref: B, part: "speed", image: "" }
+          - { name: "1176 red random", ref: A, part: "red-random", image: "core-checks" }
+          - { name: "1176 many wide", ref: A, part: "many many_wide_stripes", image: "core-checks" }
+          - { name: "1176 many pulsing", ref: A, part: "many many_pulsing", image: "core-checks" }
+          - { name: "1177 many", ref: B, part: "many many_stripes", image: "core-checks" }
+          - { name: "1176 cost", ref: A, part: "cost", image: "" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,8 +48,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - env:
-          PART: ${{ matrix.run }}
+          PART: ${{ matrix.part }}
           REF: ${{ matrix.ref }}
+          SEIZURECHECK_CONTAINER_TARGET: ${{ matrix.image }}
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
+          mkdir -p "$SEIZURECHECK_FOOTAGE"
+          cp trial.sh "$RUNNER_TEMP/trial.sh"
           git checkout -q --detach "${!REF}"
-          ci/run bash -c "git config --global --add safe.directory /work; $PART"
+          cp "$RUNNER_TEMP/trial.sh" trial.sh
+          ci/run bash -c "bash trial.sh $PART"
