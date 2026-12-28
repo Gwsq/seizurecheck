@@ -64,8 +64,9 @@ whole. The lists and the chains go only in such a check. In any other, both stay
 * Bad, because in a busy scene a worker fills new lists every 16 frames, and more often if it runs
   out of work in between. With 4 and 8 threads on four processors, whole films took between 0.7%
   less and 1.0% more time. With 24 threads there, and musl's own allocator, they took 3.0% more.
-* Bad, because with glibc's allocator and many more threads than processors, the peak of a clip full
-  of stripes rises by 3% to 7%. This was found only after the change had been approved. See
+* Bad, because with glibc's allocator and 24 threads on four processors, the peak of a clip full of
+  stripes rises by 3% to 7%. This was found only after the change had been approved. Nobody measured
+  as many threads as processors with glibc, or these clips with musl's own allocator. See
   [More threads than processors](#more-threads-than-processors).
 * Bad, because each worker can keep 8 MiB for the rest of the film. With 24 threads up to 17 sets of
   lists exist during a busy scene. Of the 8 helpers' sets only two wait for the next one, so 11 sets
@@ -136,8 +137,10 @@ A worker that waits keeps its lists until 16 frames have come, and then another 
 One, two or four workers keep them, and those that waited longer drop them at once.
 
 * Good, because the workers that kept their lists are the first to work again.
-* Bad, because *Tears of Steel* with 24 threads on four processors took 9.0% more with one such
-  worker, 5.6% with two and 2.7% with four. The chosen way took 2.1% and 3.4% more there.
+* Bad, because it still costs time. All these forms were tried with lists above 2 MiB. *Tears of
+  Steel* with 24 threads on four processors took 9.0% more with one such worker, 5.6% with two and
+  2.7% with four. Lists above 2 MiB dropped at once took 7.1% more in the same run. Above 8 MiB, the
+  chosen way took 2.1% and 3.4% more on this film in two other runs.
 * Bad, because the passage of 580 seconds with 24 processors took 1.6% longer with four such workers
   than with lists dropped at once above 2 MiB.
 * Neutral, because with 4 threads there are only two workers, so that a limit of two or four lets
@@ -177,9 +180,7 @@ each, showed 0.3% less in user mode, 7% more in the system and 9% more page faul
 chains given back it was 4,126 MiB, so that the edge lists make the difference there.
 
 *Tears of Steel* and *Sintel* in 1080p, all six rule sets, both reports, on hosted runners with four
-processors and `--memory 17GB`. The film and its passage above and the runs with 4 and 8 threads
-here used musl programs with mimalloc 3.7.2, the runs with 24 threads musl's own allocator. Time is
-the mean change of the pairs, peak the mean of the runs:
+processors and `--memory 17GB`. Time is the mean change of the pairs, peak the mean of the runs:
 
 | Film | Threads | Allocator | Pairs | Time | Peak before | Peak after |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
@@ -189,6 +190,11 @@ the mean change of the pairs, peak the mean of the runs:
 | *Sintel* | 4 | mimalloc | 4 | -0.7% | 2,496 MiB | 2,361 MiB |
 | *Sintel* | 8 | mimalloc | 4 | +0.4% | 2,707 MiB | 2,542 MiB |
 | *Sintel* | 24 | musl's own | 4 | +2.5% | 2,997 MiB | 2,923 MiB |
+
+The feature film, its passage and the rows with mimalloc were measured with trial builds (musl,
+mimalloc 3.7.2). This revision doesn't have that allocator: a program for Linux released from it
+uses musl's own. The rows with musl's own allocator come from an earlier state of the code than
+those with mimalloc, so only the two programs within a row compare.
 
 The first 4 pairs of *Tears of Steel* with 4 threads gave +2.2%. One of their two runners gave +4.6%,
 and there the same program differed by 6% from one run to the next. Eight more pairs followed. How
@@ -213,7 +219,8 @@ isn't in the repository.
 
 The clips of `ci/measure-memory.sh together` are stripes in 1080p that change with every frame, 2
 seconds long, and `joints` three times that. Peaks with all six rule sets and 24 threads on four
-processors, medians of three runs, or of two where a job ran out of time:
+processors, medians of three runs, or of two where a job ran out of time. The programs with mimalloc
+are trial builds here too:
 
 | Clip | `--memory` | glibc, before | glibc, after | mimalloc, before | mimalloc, after |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -222,11 +229,15 @@ processors, medians of three runs, or of two where a job ran out of time:
 | uneven | 6 GB | 3.38 GB | 3.53 GB (+4.5%) | 3.58 GB | 3.56 GB (-0.6%) |
 | uneven | 17 GB | 4.02 GB | 4.14 GB (+3.1%) | 4.21 GB | 4.20 GB (-0.3%) |
 | joints | 6 GB | 3.07 GB | 3.28 GB (+6.8%) | 3.22 GB | 3.22 GB (+0.1%) |
-| joints | 17 GB | 3.76 GB | 3.97 GB (+5.6%) | 3.93 GB | 3.93 GB (-0.1%) |
+| joints | 17 GB | 3.76 GB | 3.97 GB (+5.5%) | 3.93 GB | 3.93 GB (-0.1%) |
 
 Compare only before and after: the programs with glibc and with mimalloc differ in more than the
 allocator. The reports were the same, and no run went over its `--memory`. With glibc, the checks
-were 2% to 4% faster after the change. With 8 threads the peak rose by 0.6%.
+were 2% to 4% faster after the change.
+
+With glibc and 8 threads on four processors, the peaks of the three clips rose by 0.0% to 1.3%, 0.6%
+on the mean of 12 pairs: four values of `--memory`, one run each. That run compared two states of
+the code with other changes between them, so the rise may not come from this change alone.
 
 The rise comes from the edge lists alone. With one part switched off at a time, in one to three runs
 each, it was gone on all three clips without that part and stayed without the undo lists or the
@@ -235,12 +246,14 @@ chains. It is also gone when glibc may use only one arena
 course is that a worker moves from thread to thread and fills its new lists in another arena each
 time, while the old arena keeps the freed room.
 
-The installed programs for Linux are linked with musl. A program that someone builds for glibc is
-affected. The allocators of macOS and Windows were not measured.
+A program that someone builds for glibc is affected. The released programs for Linux are linked with
+musl, and these clips were not measured with musl's own allocator, so whether their peak rises is
+unknown. The allocators of macOS and Windows were not measured either. Nor was glibc with as many
+threads as processors, such as 24 on 24, so a rise there isn't ruled out.
 
-Anyone who asks for more threads than processors can get there. On Linux nobody else does, because
-the default follows the affinity mask and the processor limit of the control group. On Windows the
-default is the number of processors of the computer. So a check there starts with too many threads
-where an affinity mask, or a limit of a job or of a container with process isolation, allows fewer.
-That was read from the source, not measured
-([#1204](https://github.com/martinfrancois/seizurecheck/issues/1204)).
+Anyone who asks for more threads than processors gets into the measured case. On Linux nobody else
+has more threads than processors, because the default follows the affinity mask and the processor
+limit of the control group. On Windows the default is the number of processors of the computer. So a
+check there starts with too many threads where an affinity mask, or a limit of a job or of a
+container with process isolation, allows fewer. That was read from the source, not measured. See the
+[issue about these limits on Windows](https://github.com/martinfrancois/seizurecheck/issues/1204).
