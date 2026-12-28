@@ -388,9 +388,9 @@ With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with 
 tightens Pass-1 and parallel replay bounds. An intermediate build lowered the peak of the whole 1080p
 *Dominion* film from `7.28` GiB to `4.34` GiB with musl (`40%` less, all six rule sets, 24 threads, JSON
 and HTML reports enabled). The target of `4.13` GiB was not reached in that run, and its elapsed time is
-not known because other programs ran beside it. The film has not been measured with today's limits. That
-build replayed on 2 workers with batches of 6 frames, where the replay now has
-[3 workers and batches of 2](#workers-and-batches-of-the-replay). The Pass-1 and full-film
+not known because other programs ran beside it. That build replayed on 2 workers with batches of 6
+frames. The replay now has [3 workers and batches of 2](#workers-and-batches-of-the-replay), and a table
+there has the film with them, measured with a trial build. The Pass-1 and full-film
 peaks listed below were also measured under the tighter Pass-1 pattern queue (`20..=24`) and
 burst-worker (`1`/`0`) limits before those limits were restored to recover `+18.9%` first-pass elapsed time and paired with early
 `lum_q` return (`OracleOnly`) and `MAX_LUM_Q_SPARES = 20` (see the rejected attempt below). Parity
@@ -4923,9 +4923,10 @@ future work does not repeat dead ends unless the listed assumptions change.
     reallocated scratch sets.
   * *Root cause:* Under all six rule sets, the replay batch pool must keep a scratch set for each
     frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here. The
-    3 workers of today measure 6 frames at the same time in batches of 2. With two photometric models
-    a frame can split into two jobs, so up to 12. A smaller cap churns multi-megabyte scratch
-    allocations on every batch.
+    3 workers of today usually measure 6 frames at the same time in batches of 2. With two photometric
+    models a frame can split into two jobs, so up to 12. For a moment a worker can measure two batches
+    ([ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md)), so twice as many. Sets above
+    the cap are freed after use. A smaller cap churns multi-megabyte scratch allocations on every batch.
   * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
     (`max_worker_pool = 12` for 3 workers with batches of 2 frames under two photometric models).
 
