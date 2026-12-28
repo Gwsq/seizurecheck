@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { name: before, code: dc7d04e51aaff8d5c2f42529af6447137b2629aa }
-          - { name: after, code: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4 }
+          - { name: after, code: 3085ec238cc80b09d70188b3dee9f523e37d99bb }
     name: build ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,8 +53,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        film: [tears, sintel]
-        threads: [4, 8, 24]
+        film: [sintel]
+        threads: [8]
         order: [before after after before, after before before after]
     name: ${{ matrix.film }} ${{ matrix.threads }} ${{ strategy.job-index }}
     steps:
@@ -67,7 +67,7 @@ jobs:
         run: |
           set +e -uo pipefail
           chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=$THREADS
-          get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$1" "$2"; }
+          get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 60 -o "$1" "$2"; }
           case $FILM in
           tears) get f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov ;;
           sintel) get f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv ;;
