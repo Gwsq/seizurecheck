@@ -614,12 +614,12 @@ fn marks_that_come_while_the_report_is_written_change_no_byte() {
         }
         written.join().expect("the writer ends")
     });
-    assert!(String::from_utf8(written).expect("text") == early);
+    assert!(written == early.as_bytes(), "late marks changed the report");
 
     // After a full disk the report is written again.
     let mut again = Vec::new();
     write(&mut again).expect("a vector takes every byte");
-    assert!(String::from_utf8(again).expect("text") == early);
+    assert!(again == early.as_bytes(), "the second report differs");
 }
 
 /// Holds what is written and says when that begins.
@@ -660,12 +660,7 @@ fn a_late_mark_with_an_outline_outside_its_picture_ends_the_report_with_an_error
     let write = writer_with(std::slice::from_ref(&late));
     late.picture
         .set(Ok(marked_picture_with_its_outline_outside()));
-    let error = write(&mut Vec::new()).expect_err("no report");
-    let expected = ReportError::OutlineOutsideStill {
-        rule_set: "wcag-2-3-1".to_owned(),
-        failure: 0,
-    };
-    assert_eq!(error.to_string(), expected.to_string());
+    write(&mut Vec::new()).expect_err("no report");
 }
 
 #[test]

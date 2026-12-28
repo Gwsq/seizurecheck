@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::OnceLock;
 
@@ -17,7 +17,6 @@ use super::format;
 use super::map::{self, MapFrame, MapView};
 use super::marks::{self, Mark, MarkPicture};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
-use crate::ReportError;
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
     EmptyFrameSlots, Failure, FailureKind, FoundIn, Interpretation, LargestFlashArea, Limit,
@@ -187,8 +186,6 @@ struct FailureView {
 /// What the page says of the pixels over the limit of one failure, which can come after the page was
 /// made.
 struct MarkView {
-    rule_set: String,
-    index: usize,
     failure: Failure,
     picture: MarkPicture,
     /// The marked picture as the page shows it, once it was asked for.
@@ -196,16 +193,14 @@ struct MarkView {
 }
 
 impl MarkView {
-    /// Waits for the marked picture. `None` when there is none.
-    fn still(&self) -> Result<Option<&StillView>, ReportError> {
+    /// Waits for the marked picture. `None` when there is none. An error when it came after the
+    /// report was accepted and its outline is outside it.
+    fn still(&self) -> Result<Option<&StillView>, fmt::Error> {
         let Ok(marked) = self.picture.wait() else {
             return Ok(None);
         };
         if !marked.holds_its_outline() {
-            return Err(ReportError::OutlineOutsideStill {
-                rule_set: self.rule_set.clone(),
-                failure: self.index,
-            });
+            return Err(fmt::Error);
         }
         let view = || marks::view(marked, &self.failure);
         Ok(Some(self.still.get_or_init(view)))
@@ -214,10 +209,10 @@ impl MarkView {
 
 impl FailureView {
     /// The still frames and the marked picture in the order of the page. Waits for the marked one.
-    fn pictures(&self) -> askama::Result<Vec<&StillView>> {
+    fn pictures(&self) -> Result<Vec<&StillView>, fmt::Error> {
         let mut pictures: Vec<&StillView> = self.stills.iter().collect();
-        let marked = self.mark.as_ref().map(MarkView::still).transpose();
-        if let Some(marked) = marked.map_err(askama::Error::custom)?.flatten() {
+        let marked = self.mark.as_ref().map(MarkView::still).transpose()?;
+        if let Some(marked) = marked.flatten() {
             // Beside the still of the same frame, which comes first.
             pictures.insert(pictures.len().min(1), marked);
         }
@@ -1364,8 +1359,6 @@ fn failure_view(
     let mark = marks
         .get(&(rule_set.id.as_str(), index))
         .map(|mark| MarkView {
-            rule_set: rule_set.id.clone(),
-            index,
             failure: failure.clone(),
             picture: mark.picture.clone(),
             still: OnceLock::new(),
