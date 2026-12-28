@@ -2069,6 +2069,7 @@ mod tests {
         undo.clear();
         fill(&mut undo, 70);
         undo.clear();
+        assert_eq!(undo.entries.capacity(), 140, "twice the last batch");
         undo.clear();
         assert_eq!(undo.entries.capacity(), StrengthUndo::ROOM_KEPT);
     }

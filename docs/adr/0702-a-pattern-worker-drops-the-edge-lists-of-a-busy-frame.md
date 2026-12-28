@@ -45,8 +45,8 @@ Chosen option: "Drop large lists every 16 frames", because it ends the growth an
 itself as it is. A worker looks at the size of its lists after every 16th frame. If they have room
 for more than 2 MiB, it drops them, and the next frame starts with empty ones, as the first frame of
 every worker does. The worker that ran out of work last is the first to work again, so that others
-can wait for the rest of the film. Once 16 frames came since the last one a worker searched, its
-lists go too, and another thread drops them.
+can wait for the rest of the film. A worker that waits while 16 frames come loses its lists too, and
+another thread drops them.
 
 An undo list keeps room for twice the entries of the batch before, and always for 128. Room beyond
 that halves with each batch. The chains of the exact search go after 120 frames in a row without
@@ -60,9 +60,10 @@ one, and the second set of them, which only some of these frames need, after 8.
 
 ### Confirmation
 
-`a_worker_drops_the_edge_lists_of_a_busy_frame` and `a_worker_that_waits_loses_its_edge_lists` check
-when they are dropped. `random_patterns_are_the_same_however_each_scan_reads_them` compares whole
-checks under all six rule sets, half of the drawn ones with lists dropped after every frame.
+`a_worker_drops_the_edge_lists_of_a_busy_frame`, `a_worker_that_waits_loses_its_edge_lists` and
+`a_caller_that_searches_between_groups_keeps_its_edge_lists` check when they are dropped.
+`random_patterns_are_the_same_however_each_scan_reads_them` compares whole checks under all six rule
+sets, half of the drawn ones with lists dropped after every frame.
 `a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
 that keeps its lists and with one that drops them after each frame, and compares what they find.
 `the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it` checks the undo lists, and
