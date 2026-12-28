@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: 680a76c2abb3442fc082d66277aa1292c2946017}
+          - {issue: 702, what: "lint", ref: 7c2eb11616d261ecb4a5ef6c948d567fa9699f21}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
