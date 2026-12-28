@@ -12,6 +12,8 @@ pub struct Settings {
     pub marks_at_once: bool,
     /// Whether a stretch of the marked pixels is counted as soon as a worker of the replay has ended.
     pub marks_early: bool,
+    /// The HTML report is written while the marked pixels are counted.
+    pub report_beside_marks: bool,
     pub replay_at_once: bool,
     pub shared_pool: bool,
     pub map_cap: usize,
@@ -60,6 +62,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         e4: switch("E4", false)?,
         marks_at_once: switch("MARKS_AT_ONCE", false)?,
         marks_early: switch("MARKS_EARLY", false)?,
+        report_beside_marks: switch("REPORT_BESIDE_MARKS", false)?,
         replay_at_once: switch("REPLAY_AT_ONCE", true)?,
         shared_pool: switch("SHARED_POOL", all)?,
         no_spare: switch("NO_SPARE", false)?,
@@ -122,6 +125,14 @@ pub fn get() -> &'static Settings {
 pub fn check() -> Result<Settings, String> {
     let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
     read(std::env::vars_os().map(|(name, value)| (text(name), text(value))))
+}
+
+/// Says on standard error what happened now, when any variable of the trial is set.
+pub fn note(what: &str) {
+    if asked() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        eprintln!("TRIAL at {:.3}: {what}", now.map_or(0.0, |now| now.as_secs_f64()));
+    }
 }
 
 /// Whether any variable of the trial is set.

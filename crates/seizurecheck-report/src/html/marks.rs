@@ -3,6 +3,7 @@
 //! `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md`.
 
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::{Arc, OnceLock};
 
 use super::ahead::Picture;
 use super::format;
@@ -19,7 +20,39 @@ pub struct Mark {
     /// The failure's position in the rule set's list of failures, from 0.
     pub failure: usize,
     /// The marked picture, or why there is none.
-    pub picture: Result<MarkedPicture, NotMarked>,
+    pub picture: MarkPicture,
+}
+
+/// A marked picture or why there is none, which can come while the report is written already. Its
+/// copies all get the same.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkPicture(Arc<OnceLock<Result<MarkedPicture, NotMarked>>>);
+
+impl From<Result<MarkedPicture, NotMarked>> for MarkPicture {
+    fn from(picture: Result<MarkedPicture, NotMarked>) -> Self {
+        let later = Self::default();
+        later.set(picture);
+        later
+    }
+}
+
+impl MarkPicture {
+    /// Gives the picture. Only the first one counts.
+    pub fn set(&self, picture: Result<MarkedPicture, NotMarked>) {
+        let _ = self.0.set(picture);
+    }
+
+    /// The picture, if it is there.
+    #[must_use]
+    pub fn get(&self) -> Option<&Result<MarkedPicture, NotMarked>> {
+        self.0.get()
+    }
+
+    /// The picture, once it is there. Whoever made this one has to [`Self::set`] it.
+    #[must_use]
+    pub fn wait(&self) -> &Result<MarkedPicture, NotMarked> {
+        self.0.wait()
+    }
 }
 
 /// The first frame of a failure with the pixels over the limit marked.

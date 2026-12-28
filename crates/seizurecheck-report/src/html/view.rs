@@ -14,7 +14,7 @@ use super::ahead::Picture;
 use super::brief;
 use super::format;
 use super::map::{self, MapFrame, MapView};
-use super::marks::{self, Mark};
+use super::marks::{self, Mark, MarkPicture};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
@@ -179,8 +179,37 @@ struct FailureView {
     /// What the failure relies on besides what its rule set relies on for every failure.
     relies_on: Option<String>,
     stills: Vec<StillView>,
-    /// Why no picture marks the pixels over the limit.
-    not_marked: Option<String>,
+    mark: Option<MarkView>,
+}
+
+/// The mark of a failure, which can come after the page was made.
+struct MarkView {
+    picture: MarkPicture,
+    failure: Failure,
+    still: std::sync::OnceLock<Option<StillView>>,
+}
+
+impl FailureView {
+    /// The pictures of the failure. Waits for the marked one.
+    fn pictures(&self) -> Vec<&StillView> {
+        let mut pictures: Vec<&StillView> = self.stills.iter().collect();
+        if let Some(mark) = &self.mark
+            && let Some(marked) = mark.still.get_or_init(|| {
+                let marked = mark.picture.wait().as_ref().ok()?;
+                Some(marks::view(marked, &mark.failure))
+            })
+        {
+            // Beside the still of the same frame, which comes first.
+            pictures.insert(pictures.len().min(1), marked);
+        }
+        pictures
+    }
+
+    /// Why no picture marks the pixels over the limit. Waits for the marked picture.
+    fn not_marked(&self) -> Option<String> {
+        let reason = self.mark.as_ref()?.picture.wait().as_ref().err()?;
+        Some(reason.in_words())
+    }
 }
 
 pub(super) struct StillView {
@@ -1305,23 +1334,20 @@ fn failure_view(
                 .map(|interpretation| in_this_report(&interpretation.title))
         })
         .collect();
-    let mut stills: Vec<StillView> = stills_by_failure
+    let stills: Vec<StillView> = stills_by_failure
         .get(&(rule_set.id.as_str(), index))
         .map_or_default(|list| {
             list.iter()
                 .map(|encoded| still_view(encoded, failure))
                 .collect()
         });
-    let mut not_marked = None;
-    match marks
+    let mark = marks
         .get(&(rule_set.id.as_str(), index))
-        .map(|mark| &mark.picture)
-    {
-        // Beside the still of the same frame, which comes first.
-        Some(Ok(marked)) => stills.insert(stills.len().min(1), marks::view(marked, failure)),
-        Some(Err(reason)) => not_marked = Some(reason.in_words()),
-        None => {}
-    }
+        .map(|mark| MarkView {
+            picture: mark.picture.clone(),
+            failure: failure.clone(),
+            still: std::sync::OnceLock::new(),
+        });
     FailureView {
         heading: format!(
             "{}, {} to {}{}",
@@ -1350,7 +1376,7 @@ fn failure_view(
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills,
-        not_marked,
+        mark,
     }
 }
 
