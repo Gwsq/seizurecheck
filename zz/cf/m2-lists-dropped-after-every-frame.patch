@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 496bfb8..970fcd0 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1820,7 +1820,7 @@ fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerS
+         }
+     }
+     scratch.edge_lists_frames += 1;
+-    if scratch.edge_lists_frames >= EDGE_LISTS_FRAMES {
++    if scratch.edge_lists_frames >= EDGE_LISTS_FRAMES / 16 {
+         drop(scratch.prescan.take_large_edge_lists());
+         scratch.edge_lists_frames = 0;
+     }

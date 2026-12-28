@@ -15,10 +15,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: 0e0543dde4ea717529f40aa2ddb621e3bd0edbf8}
-          - {issue: 702, what: "core-analysis", ref: 0e0543dde4ea717529f40aa2ddb621e3bd0edbf8}
-          - {issue: 702, what: "core-pattern", ref: 0e0543dde4ea717529f40aa2ddb621e3bd0edbf8}
-          - {issue: 702, what: "agreement", ref: 0e0543dde4ea717529f40aa2ddb621e3bd0edbf8}
+          - {issue: 702, what: "lint", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "core-analysis", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "core-pattern", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "lib", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "agreement", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "mem-faults,m1,m2,m3,m4", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
+          - {issue: 702, what: "mem-faults,m5,m6,m7,m8", ref: 41fc9005558b7ec29050300038bd0960ee9b2cf2}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

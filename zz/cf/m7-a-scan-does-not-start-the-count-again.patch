@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index 3508c82..014ebd6 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -12683,7 +12683,6 @@ impl Staging {
+         let scans = self.chains.as_ref()?.scans;
+         if scans != self.scans_seen {
+             self.scans_seen = scans;
+-            self.frames_without_scan = 0;
+             return None;
+         }
+         self.frames_without_scan += frames;

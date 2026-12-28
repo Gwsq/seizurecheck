@@ -1,0 +1,23 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index 3508c82..9a25fbe 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -1424,8 +1424,16 @@ impl BoundLines {
+     }
+ 
+     fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {
+-        self.invalidate_rm_q();
+-        std::mem::take(&mut self.rm_q)
++        let q = &self.rm_q;
++        let fresh = super::scan_q::FastRowMajorQ {
++            valid_plane_ptr: q.valid_plane_ptr, valid_plane_is_q: q.valid_plane_is_q,
++            valid_plane_len: q.valid_plane_len, valid_width: q.valid_width,
++            valid_change: q.valid_change, valid_wide_dark: q.valid_wide_dark,
++            valid_has_peer: q.valid_has_peer, valid_peer_dark: q.valid_peer_dark,
++            valid_groups: q.valid_groups.clone(),
++            ..Default::default()
++        };
++        std::mem::replace(&mut self.rm_q, fresh)
+     }
+ 
+     #[cfg(test)]

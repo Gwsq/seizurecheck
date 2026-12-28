@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index 3508c82..a443a97 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -13149,7 +13149,6 @@ impl Chains {
+ 
+     /// Every scan of a direction starts here, so that it counts as one.
+     fn start(&mut self, direction: Direction) {
+-        self.scans += 1;
+         self.direction = direction;
+     }
+ 

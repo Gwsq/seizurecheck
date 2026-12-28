@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index 3508c82..6acd80e 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -12687,7 +12687,7 @@ impl Staging {
+             return None;
+         }
+         self.frames_without_scan += frames;
+-        if self.frames_without_scan < CHAINS_IDLE_FRAMES {
++        if self.frames_without_scan <= CHAINS_IDLE_FRAMES {
+             return None;
+         }
+         self.scans_seen = 0;
