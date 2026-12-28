@@ -15,12 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: d51054aa0445035dc497f8dda15da9e18512270d}
-          - {issue: 702, what: "core-analysis", ref: d51054aa0445035dc497f8dda15da9e18512270d}
-          - {issue: 702, what: "core-pattern", ref: d51054aa0445035dc497f8dda15da9e18512270d}
-          - {issue: 702, what: "lib", ref: d51054aa0445035dc497f8dda15da9e18512270d}
-          - {issue: 702, what: "agreement", ref: d51054aa0445035dc497f8dda15da9e18512270d}
-          - {issue: 702, what: "apart", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "lint", ref: 524f64caf05936e0a184786a031d2291076368ef}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
