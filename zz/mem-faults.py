@@ -35,5 +35,7 @@ F={
         std::mem::take(&mut self.rm_q)
 ''','''        std::mem::take(&mut self.rm_q)
 '''),
+13:('a search does not end the wait',A,'    scratch.waits_since = None;\n',''),
+14:('undo room halves without looking at the need',T,'kept.max(room / 2)','room / 2'),
 }
 name,p,a,b=F[n]; s=open(p).read(); assert s.count(a)==1,(name,s.count(a)); open(p,'w').write(s.replace(a,b)); print(name)

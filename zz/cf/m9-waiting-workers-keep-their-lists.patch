@@ -1,13 +1,13 @@
 diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-index 0577e29..5a8748c 100644
+index 3f787a3..b681b9e 100644
 --- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
 +++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-@@ -979,7 +979,7 @@ impl WorkerScratch {
-     /// [`EDGE_LISTS_FRAMES`] after the last one searched with these buffers.
+@@ -980,7 +980,7 @@ impl WorkerScratch {
      fn lists_after_a_wait(&mut self, newest: u32) -> Option<impl Send + use<>> {
-         let waited = newest.saturating_sub(self.waits_since?);
+         let since = *self.waits_since.get_or_insert(newest);
+         let waited = newest.saturating_sub(since);
 -        if waited < EDGE_LISTS_FRAMES {
 +        if waited < EDGE_LISTS_FRAMES << 20 {
              return None;
          }
-         self.waits_since = None;
+         self.waits_since = Some(newest);

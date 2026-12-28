@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/flash/tier.rs b/crates/seizurecheck-core/src/flash/tier.rs
+index 45ad5ef..cbfac65 100644
+--- a/crates/seizurecheck-core/src/flash/tier.rs
++++ b/crates/seizurecheck-core/src/flash/tier.rs
+@@ -157,7 +157,7 @@ impl StrengthUndo {
+         let room = self.entries.capacity();
+         let kept = (2 * used).max(Self::ROOM_KEPT);
+         if room > kept {
+-            self.entries = Vec::with_capacity(kept.max(room / 2));
++            self.entries = Vec::with_capacity(room / 2);
+         }
+     }
+ 

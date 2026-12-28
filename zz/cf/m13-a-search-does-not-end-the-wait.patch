@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 3f787a3..cf7f0d8 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1832,7 +1832,6 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+ }
+ 
+ fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
+-    scratch.waits_since = None;
+     let uses_before = scratch.prescan.compact_uses();
+     pre_scan_job(shared, job, scratch);
+     if scratch.prescan.compact_uses() != uses_before {
