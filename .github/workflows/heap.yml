@@ -1,0 +1,50 @@
+# Which places hold the memory of the first pass. Diagnosis only, never merged.
+name: Memory by place
+on:
+  push:
+    branches: ['tmp/first-pass-heap*']
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p programs && chmod 777 programs
+          gcc -O2 -fno-omit-frame-pointer -shared -fPIC -o programs/live.so zz/live.c -lpthread
+          ci/run bash -c 'set -euo pipefail; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS="-C force-frame-pointers=yes"; cargo xtask fetch-ffmpeg; cargo build --locked --release -p seizurecheck-cli; cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/programs/sc'
+          cp zz/live.py programs/; ls -l programs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs, path: programs, retention-days: 7 }
+  heap:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        film: [tears, sintel]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: programs, path: programs }
+      - env:
+          FILM: ${{ matrix.film }}
+        run: |
+          set -uo pipefail
+          chmod 755 programs/sc; mkdir out
+          case $FILM in
+            tears) curl -sSfL -o f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov;;
+            sintel) curl -sSfL -o film.mkv https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv;;
+          esac
+          ls -l; f=$(ls film.*)
+          ZZ_OUT=out/live.txt ZZ_EVERY=30 LD_PRELOAD=$PWD/programs/live.so /usr/bin/time -f "RESULT %e s, %M KiB, exit %x" programs/sc --threads 24 --memory 17GB --json r.json --html r.html $f > out/log.txt 2>&1; tail -3 out/log.txt; ls -l r.*
+          python3 programs/live.py programs/sc out/live.txt 40 | tee out/table.txt | cut -c1-330
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "live-${{ matrix.film }}", path: out, retention-days: 7 }
