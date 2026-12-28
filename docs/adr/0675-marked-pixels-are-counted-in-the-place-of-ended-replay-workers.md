@@ -21,6 +21,9 @@ same time: in that film the first one was done 3.1 s before the last.
 
 When does the second count start, and how many stretches run at the same time?
 
+The HTML report was written when the count was over. In the same film it has 6 GB, mostly still frames, and writing it
+took another 4 s with one to four threads busy. Does the report have to wait for the count?
+
 ## Decision Drivers
 
 * The marks and every other part of the reports stay the same.
@@ -34,6 +37,11 @@ When does the second count start, and how many stretches run at the same time?
 * As many stretches as workers, after the analysis
 * One count beside the whole replay
 * One stretch after the other, after the analysis
+
+For the report:
+
+* Written while the pixels are counted
+* Written when the count is over
 
 ## Decision Outcome
 
@@ -60,6 +68,22 @@ the analysis when there is a second reading for other colours, picture sizes or 
 also does when no parallel replay runs: with fewer than 8 threads, and in a video without stripes to read again. The
 stretches are then counted one after the other, because no worker has left room for a second one.
 
+**The report.** Chosen option: "Written while the pixels are counted", because the marked pictures are few and small
+beside the still frames. With `--threads` 4 or more, each mark starts without its picture. The report is written in its
+order, and the writing stops only at a mark whose picture has not come. However the count ends, it gives each mark a
+picture or the reason why there is none, so the writing never waits for ever.
+
+* The count still reads the file, so the last fingerprint is taken when the count is over, beside the rest of the
+  writing. As before, the reports get their names only when that fingerprint is right
+  ([ADR 0503](0503-the-analysis-starts-beside-the-first-fingerprint.md)).
+* The still frames that wait in memory leave 400 bytes for each pixel of a frame and each stretch at the same time. A
+  count took up to about 250, measured in 1080p with 8 bits for each sample.
+* When the disk is full, the still frames move into memory
+  ([ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md)). That waits for the count, whose memory they may
+  then take.
+* With fewer than 4 threads, for interlaced frames and when the file is read in more than one way, the count comes
+  first, as it did.
+
 ### Consequences
 
 * Good, because a check with a replay ends sooner. The table below has the figures.
@@ -71,6 +95,9 @@ stretches are then counted one after the other, because no worker has left room 
 * Bad, because the order of the failures is worked out in two places, `Analyzer::flash_failures_so_far` and the end
   of the analysis. When they differ, the count runs twice and the report stays right.
 * Bad, because a single stretch gets only the threads of one worker, also when the replay is over.
+* Good, because the count and the writing of a long report take the time of the longer one, not of both.
+* Bad, because a mark in the wrong place of its picture is only noticed while the report is written. The run then ends
+  without a report and without a verdict.
 
 ### Confirmation
 
@@ -81,6 +108,12 @@ stretches are then counted one after the other, because no worker has left room 
   `as_many_stretches_are_counted_at_once_as_asked_for`, `a_panic_beside_other_stretches_reaches_the_caller`,
   `a_count_ahead_is_used_only_for_the_failures_it_is_of`, `a_count_ahead_that_failed_gives_nothing`,
   `a_count_ahead_that_differs_is_not_repeated` and `a_count_that_an_error_ends_is_not_one_that_differs`.
+* For the report beside the count, the first of these tests also runs on 4 threads, and on 8 with 300 MB of memory.
+  `marks_that_come_while_the_report_is_written_change_no_byte` in `crates/seizurecheck-report/tests/html.rs` gives the
+  marks to a report that is being written. In `marks.rs`, `a_mark_never_stays_open_however_its_count_ends` and
+  `a_report_gets_the_pictures_of_a_count_begun_before`. In `fingerprint.rs`,
+  `a_change_during_the_last_reads_is_noticed_at_the_last_look`. `crates/seizurecheck-cli/tests/full_disk.rs` compares
+  reports with marked pictures on a full disk.
 * `crates/seizurecheck-core/tests/agreement` compares the failures known before the replay with the result on random
   clips, and `crates/seizurecheck-core/tests/flash/marking.rs` on clips for each case that orders them.
 
@@ -116,6 +149,20 @@ Each stretch gets all threads and starts when the one before it has ended.
 * Good, because it holds the least memory.
 * Bad, because more than half of 24 threads wait, and nothing else is left to run beside it.
 
+### Written while the pixels are counted
+
+The pictures of the marks come one by one while the still frames are written.
+
+* Good, because most of the threads wait while the report is written.
+* Bad, because the writer needs a way to wait for a picture and to go on without one.
+
+### Written when the count is over
+
+The report has everything when its writing starts.
+
+* Good, because it is simple, and stays for the cases above.
+* Bad, because one thread after the other is busy at the end of a long film.
+
 ## More Information
 
 Measured on 2026-12-28 against the same program with the count after the analysis, one stretch after the other. Six
@@ -131,5 +178,21 @@ reports, on 4 processors, 8 pairs of checks each. The limits for 8 threads were 
 
 The standard error of each mean is between 0.1 and 0.4 points, and that of the highest peak on 24 threads 1.1. The
 reports were the same.
+
+The report beside the count was measured on its own in the same way, with a trial build. The program without
+it already counted the stretches early. The limits for 8 threads were again fixed before:
+
+| | 8 threads | Limit | 24 threads |
+| --- | ---: | ---: | ---: |
+| Time, mean of the six | -0.16% | +0.5% | +0.12% |
+| Time, highest of the six | +0.35% | | +1.36% |
+| Peak memory, mean of the six | +0.11% | +1% | +0.02% |
+| Peak memory, highest of the six | +0.83% | +5% | +1.02% |
+
+The standard error of the mean times is 0.1 points and that of the mean peaks 0.3 to 0.4. The reports were the same.
+Four of these videos have reports of 0.5 to 13 MB, so there is little writing to save. The other two reports were not
+weighed. Why one of them took 1.36% longer with
+24 threads on 4 processors is open (standard error 0.45 points). A two-hour film in 1080p with a report of 6 GB took
+952.6 s on 24 threads instead of 960.4, one check each.
 
 Look at this again when the replay gets another number of workers, or when a count holds more than a replay worker.
