@@ -2805,9 +2805,10 @@ fn replay_into_parts(
     Some(())
 }
 
-/// The frames a replay worker measures in one batch. A worker holds two batches, one being measured
-/// and one being put together, so this bounds the memory of the replay. Why 2:
-/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`.
+/// The frames a replay worker measures in one batch. A worker never holds more than two batches, so
+/// this bounds the memory of the replay. Why 2:
+/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`, and why two batches:
+/// `docs/adr/0713-a-replay-worker-reads-on-while-it-measures.md`.
 const REPLAY_BATCH_FRAMES: usize = 2;
 
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from

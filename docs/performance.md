@@ -508,7 +508,7 @@ prove a gain on the film.
 Batches of 2, 3 and 4 frames with three workers, measured 2026-12-28 on GitHub's runners with 4 processors: two
 made-up videos of 106 seconds with four open stretches, 24 program threads, all six rule sets, both reports, a trial
 build (musl, mimalloc 3.7.2) that reads the size from the environment. All checks of a video gave the same reports. The
-order was not alternated, and the figures say nothing about the time on 24 processors:
+order was not alternated, and the figures say nothing about the time on 24 processors, which follows below:
 
 | Video | Batch | Highest peak RSS of the replay | Replay |
 | --- | ---: | ---: | ---: |
@@ -534,6 +534,30 @@ file, so all its peaks may be too low:
 | 4 | 4,755 MiB | 4,014 MiB | 4,721 MiB | 2,435 s | 27.1 M |
 | **2** | 4,125 MiB | 4,065 MiB | 4,124 MiB | 2,456 s | 21.7 M |
 | 2, 4 decoded frames waiting instead of 8 | 4,166 MiB | 4,011 MiB | 4,063 MiB | 2,434 s | 22.2 M |
+
+With batches of 2 the replay of the whole film took 99.2 s, and only 11.7 threads were busy, because a worker started
+nothing new until its threads had measured one batch and its detectors had taken over the other. Since
+[ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md) it reads on instead. Measured on 2026-12-28 with
+trial builds (musl, mimalloc 3.7.2) that hold the other changes planned for 1.0.0 and take the number of batches at once
+from the environment: 24 threads, all six rule sets, both reports, `--memory 32GB`, almost nothing else running, one check
+each. All checks of a video ended with exit code `1` and wrote the same two reports. The peaks of the replay were read
+about five times a second on the passage and once a second on the film. The 580-second passage:
+
+| Batch | Batches at once | Replay | Threads busy | Peak of the replay | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 2, waiting for both | 35.1 s | 11.5 | 3,583 MiB | 3,632 MiB |
+| **2** | **2, reading on** | 29.8 s | 15.1 | 3,899 MiB | 3,967 MiB |
+| 2 | 3 | 30.8 s | 14.6 | 3,923 MiB | 4,013 MiB |
+| 2 | 4 | 30.8 s | 14.6 | 4,375 MiB | 4,463 MiB |
+| 1 | 3 | 31.9 s | 13.1 | 3,706 MiB | 3,785 MiB |
+| 1 | 4 | 30.6 s | 14.4 | 3,772 MiB | 3,860 MiB |
+
+The whole film:
+
+| Batch | Batches at once | Replay | Peak of the replay | Peak RSS | Whole check |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 2, waiting for both | 99.2 s | 3,851 MiB | 4,007 MiB | 965.0 s |
+| **2** | **2, reading on** | 85.7 s | 3,894 MiB | 4,052 MiB | 960.4 s |
 
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The replay measures two frames at a time
 
+Narrowed by [ADR 0713](0713-a-replay-worker-reads-on-while-it-measures.md): a worker reads on while its threads measure a
+batch, so the two halves of a step no longer wait for each other.
+
 ## Context and Problem Statement
 
 After the full parallel pass, up to three workers read the open stretches of a video again. Each measures its frames
@@ -61,9 +64,9 @@ stays too.
   pass, so less memory in the replay alone would hardly have lowered the peak of that check further.
 * Bad, because the replay took 1 to 2 s longer on the made-up videos, 3 to 5%. A batch of 2 gives the threads
   of a worker fewer frames to share, and the two halves of a step wait for each other twice as often.
-* Bad, because the time on 24 processors is not known. 24 threads on 4 processors hardly show it when a batch has less
-  to share. The passage ran on 24 processors, but beside other programs that kept them busy. Its processor time, 2,456 and
-  2,434 s with batches of 2 against 2,435 s with 4, shows no clear difference.
+* Bad, because the replay of a whole film takes longer on 24 processors: 99.2 s against 83.7 s, in trial builds
+  that also differ in other changes. ADR 0713 takes this back. The checks below don't show it: 24 threads on 4 processors
+  hardly do when a batch has less to share, and the passage ran beside other programs that kept the processors busy.
 * Neutral, because 18 to 23 threads were not measured. Workers with fewer than 8 threads measure the two photometric models
   one after the other while all three are busy. Those are all three with equal pools, and the two smaller ones when one
   stretch looks much longer. A batch then has 2 jobs at once for them, not 4.
@@ -71,9 +74,9 @@ stays too.
 
 ### Confirmation
 
-`a_replay_worker_measures_a_frame_as_soon_as_the_next_one_arrives` in the tests of `analysis/replay.rs` counts the
-frames that a worker keeps for the next one, and compares the results with an analysis in one pass. It fails with batches
-of 1, 3 or 4.
+`a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames` in the tests of `analysis/replay.rs`
+counts the frames that a worker holds when it asks for the next one, and compares the results with an analysis in one
+pass. It fails with batches of 3 or 4.
 
 ## Pros and Cons of the Options
 
