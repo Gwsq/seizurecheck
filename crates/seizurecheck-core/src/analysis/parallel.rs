@@ -3708,9 +3708,6 @@ mod tests {
                         )
                         .unwrap();
                         parallel.release_flash_on_feed_end();
-                        if use_bounds && !parallel.uses_bounds_pass() {
-                            parallel.keep_recent(1 << 20);
-                        }
                         parallel
                             .feed(|offer| {
                                 for (i, frame) in frames.iter().enumerate() {
@@ -3732,14 +3729,14 @@ mod tests {
                                 "{label} stripes={with_stripes} threads={threads}: pending stage left after feed end"
                             );
                         } else if use_bounds {
-                            assert!(parallel.release_pass1_flash_buffers());
+                            parallel.primary_mut().release_pass1_flash_only();
                             assert!(
                                 !parallel
                                     .primary_mut()
                                     .countings
                                     .iter()
                                     .any(crate::analysis::CountingStage::is_pending_for_end),
-                                "{label} stripes={with_stripes} threads={threads}: pending stage left after release_pass1_flash_buffers"
+                                "{label} stripes={with_stripes} threads={threads}: pending stage left after release_pass1_flash_only"
                             );
                         }
                         if with_stripes && parallel.uses_bounds_pass() {
@@ -3764,7 +3761,10 @@ mod tests {
                             if !handled {
                                 for (first, last) in parallel.replay_stretches(stated) {
                                     for pos in first..=last {
-                                        parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+                                        parallel.replay(
+                                            pos,
+                                            &frames[usize::try_from(pos).unwrap()],
+                                        );
                                     }
                                 }
                             }

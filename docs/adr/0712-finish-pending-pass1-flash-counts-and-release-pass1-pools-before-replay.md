@@ -148,7 +148,7 @@ replay rather than after).
   verifies `SynchronyGate::release_pass1_buffers`, asserts that pending `SynchronyGate` counting
   stages are cleared at feed end (which fails without this change), and verifies bit-exact parity
   against single-pass `Analyzer` on luminance and saturated-red failures ending on the last frame
-  after a timestamp gap (Trace 2024 alone via `release_pass1_flash_buffers`, Trace 2024 paired with
+  after a timestamp gap (Trace 2024 alone via `release_pass1_flash_only`, Trace 2024 paired with
   Ofcom, WCAG 2.3.1, Ofcom, and all six rule sets; on 1, 4 and 24 threads; with and without
   parallel replay; with single-frame fallback; and with both `stated = None` and
   `stated = Some(...)`).
