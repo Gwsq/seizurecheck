@@ -1,0 +1,49 @@
+name: Reports of 0.7.1 and of this commit
+on: push
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    env: { FFMPEG_DIR: /tmp/ffmpeg }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          python3 - > pin <<'X'
+          import tomllib
+          p=tomllib.load(open('crates/seizurecheck-decode/ffmpeg-pin.toml','rb')); t='x86_64-unknown-linux-gnu'
+          print(p['url'].replace('{release}',p['release']).replace('{target}',t), p['sha3-256'][t])
+          X
+          read -r url sum < pin; curl -sSfL --retry 5 -o ff.tar.xz "$url"
+          [ "$(openssl dgst -sha3-256 -r ff.tar.xz | cut -d' ' -f1)" = "$sum" ]
+          mkdir /tmp/ffmpeg; tar xJf ff.tar.xz -C /tmp/ffmpeg; [ -d /tmp/ffmpeg/include ] || { d=$(dirname "$(find /tmp/ffmpeg -type d -name include | head -1)"); mv "$d"/* /tmp/ffmpeg/; }
+          rustup toolchain install
+          cargo build --locked --release -p seizurecheck-cli
+          cp "$(find target -path '*release/seizurecheck' -type f | head -1)" new
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: new, path: new }
+  compare:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: new, path: /tmp/dl }
+      - run: |
+          mkdir /tmp/o; cd /tmp/o; u=https://github.com/martinfrancois/seizurecheck/releases/download/v0.7.1
+          a=seizurecheck-0.7.1-x86_64-unknown-linux-musl.tar.gz; curl -sSfL --retry 5 -O $u/$a -O $u/checksums.txt
+          want=$(grep -F "SHA256 ($a)" checksums.txt | grep -oE '[0-9a-f]{64}' | head -1); [ "$(sha256sum < $a | cut -d' ' -f1)" = "$want" ]; tar xzf $a
+          cp "$(find . -name seizurecheck -type f | head -1)" /tmp/old; cp /tmp/dl/new /tmp/new; chmod +x /tmp/old /tmp/new; /tmp/old --version; /tmp/new --version
+      - run: |
+          python3 -m venv /tmp/v; /tmp/v/bin/pip -q install jsonschema
+          git show v0.7.1:crates/seizurecheck-report/schema/report.schema.json > /tmp/old.schema.json
+          mkdir -p /tmp/r/old /tmp/r/new; cat > /tmp/one <<'X'
+          #!/bin/bash
+          n=$(tr / _ <<<"$1")
+          for w in old new; do timeout 180 /tmp/$w --threads 1 --no-html --json "/tmp/r/$w/$n.json" "$1" >/dev/null 2>"/tmp/r/$w/$n.err"; echo $? > "/tmp/r/$w/$n.code"; done
+          X
+          chmod +x /tmp/one; git ls-files crates docs | grep -vE '\.(rs|md|toml|json|html|txt|sh|py|yaml|yml|lock)$' | grep -E 'media/|self-test/|pse-test-media/|demo/' | xargs -d '\n' -P4 -n1 /tmp/one || true
+          /tmp/v/bin/python .github/compare.py
