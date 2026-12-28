@@ -471,16 +471,18 @@ impl Progress for CountedAfterwards {
     }
 }
 
-/// The flashes are so far apart that the frames before each are counted on their own. With 8 threads
-/// or more a part of the video is read again for its stripes. The count then starts when a worker is
-/// done with that. On one thread it starts after the analysis, and the report is written when it is
-/// over. On four it runs while the report is written.
+/// The flashes are so far apart that the frames before each are counted on their own. All of them come
+/// before the stripes: a flash between the two bursts would let the replay start there, and the
+/// frames from there on are few enough to be still in memory. With 8 threads or more a part of the
+/// video is read again for its stripes. The count then starts when a worker is done with that. On one
+/// thread it starts after the analysis, and the report is written when it is over. On four it runs
+/// while the report is written.
 #[test]
 fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
     let path = scratch("library-marks-when-a-worker-has-ended").join("flashes-and-stripes.apng");
-    let mut first = vec![Picture::filled(128, 64, GREY); 800];
+    let mut first = vec![Picture::filled(128, 64, GREY); 300];
     // Each of another size, so that a picture at the place of another one shows.
-    for (at, width) in [(100, 128), (450, 112), (700, 96)] {
+    for (at, width) in [(10, 128), (110, 112), (210, 96)] {
         let flash = [BLACK, WHITE]
             .map(|colour| Picture::filled(128, 64, GREY).with_rectangle((0, 0, width, 64), colour));
         for (index, picture) in first[at..at + 12].iter_mut().enumerate() {
