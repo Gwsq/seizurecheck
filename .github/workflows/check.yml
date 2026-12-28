@@ -1,0 +1,14 @@
+name: Report crate
+on: { push: { branches: [exp/late-marks-check] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install && rustup component add rustfmt clippy
+      - run: cargo fmt --check -p seizurecheck-report -p seizurecheck-cli
+        continue-on-error: true
+      - run: set +e; F=0; cargo test --locked -p seizurecheck-report || F=1; cargo clippy --locked -p seizurecheck-report --all-targets -- -D warnings || F=1; exit $F
