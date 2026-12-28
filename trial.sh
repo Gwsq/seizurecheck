@@ -45,13 +45,13 @@ case $1 in
             self.mark_pulse(tile, number);
         }
         if read_marks {''', '        if read_marks {')" agreement --release --test agreement -- wide_stripes_that_pulse step_down
-    plant "no reading" $core/pattern/motion.rs "s.replace('        if read_marks {', '        if read_marks && number == u32::MAX {')" agreement --release --test agreement -- wide_stripes_that_pulse step_down
+    plant "no reading" $core/pattern/motion.rs "'if read_marks && number == u32::MAX {'.join(s.rsplit('if read_marks {', 1))" agreement --release --test agreement -- wide_stripes_that_pulse step_down
     plant "classes never changed" $core/pattern/detector.rs "s.replace('if pending.classes_changed {', 'if pending.classes_changed && self.history_only {')" agreement --release --test agreement -- stripes
     ;;
   plants-1177)
     mark="(PAIR && !lane.synced) || "
     plant "first loop" $core/pattern/scan_fast.rs "s.replace('$mark', '', 1)" cargo test --locked -p seizurecheck-core --lib each_of_two_rules
-    plant "second loop" $core/pattern/scan_fast.rs "'$mark'.join(s.rsplit('$mark', 1)[0:1]) + s.rsplit('$mark', 1)[1]" cargo test --locked -p seizurecheck-core --lib each_of_two_rules
+    plant "second loop" $core/pattern/scan_fast.rs "''.join(s.rsplit('$mark', 1))" cargo test --locked -p seizurecheck-core --lib each_of_two_rules
     git checkout $base -- $core/pattern/scan_fast.rs
     sed -i '/(16_400, bt709, /d' crates/seizurecheck-core/tests/agreement.rs
     git reset -q
