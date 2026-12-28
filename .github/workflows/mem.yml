@@ -1,0 +1,33 @@
+# Experiment: tests of a memory change. Never merged.
+name: Memory tests
+on:
+  push:
+    branches: [tmp/900-mem-test]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+  SEIZURECHECK_TEST_MEMORY_MB: 1800
+jobs:
+  part:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: old code, run: "cp .github/tier-testonly.rs.txt crates/seizurecheck-core/src/flash/tier.rs; if ci/run cargo test --locked -p seizurecheck-core --lib a_tier_holds; then echo 'RESULT the test passes on the old code'; exit 1; else echo 'RESULT the test fails on the old code'; fi" }
+          - { name: core lib, run: "ci/run cargo test --locked --release -p seizurecheck-core --lib" }
+          - { name: core tests, run: "ci/run cargo test --locked --release -p seizurecheck-core --tests" }
+          - { name: cli tests, run: "ci/run cargo test --locked --release -p seizurecheck-cli" }
+          - { name: lints, run: "ci/run cargo fmt --all --check; ci/run cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          set -e
+          ${{ matrix.run }}
