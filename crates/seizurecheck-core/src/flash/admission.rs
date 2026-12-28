@@ -2104,6 +2104,13 @@ impl<T: Copy> SynchronyGate<T> {
         core::mem::take(&mut self.retired_packed)
     }
 
+    /// Releases all frame and spare buffers once Pass-1 flash counting has finished.
+    pub(crate) fn release_pass1_buffers(&mut self) {
+        self.frames = VecDeque::new();
+        self.spare = Vec::new();
+        self.retired_packed = Vec::new();
+    }
+
     /// The payload of the oldest frame still to decide.
     pub(crate) fn oldest_undecided(&self) -> Option<T> {
         self.frames.iter().find(|f| !f.decided).map(|f| f.payload)

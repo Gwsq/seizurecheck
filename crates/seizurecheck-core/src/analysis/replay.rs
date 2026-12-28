@@ -5936,6 +5936,9 @@ impl Analyzer {
             self.ledger = Some(ledger);
             return true;
         }
+        if super::trial_flush_flash() && !self.pass1_flashes_finished {
+            self.release_pass1_buffers();
+        }
         let Some(timeline) = self.timeline.as_ref() else {
             self.ledger = Some(ledger);
             return false;
@@ -5949,9 +5952,11 @@ impl Analyzer {
         let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
-        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(
-            SHARED_REPLAY_MAP_POOL_CAP,
-        ));
+        let map_pool_cap = std::env::var("SC_TRIAL_MAP_CAP")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(SHARED_REPLAY_MAP_POOL_CAP);
+        let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(map_pool_cap));
         let witness_groups = build_witness_photo_groups(&self.patterns, &self.photometries);
         let split_restart = Arc::new(Restart {
             photometries: self

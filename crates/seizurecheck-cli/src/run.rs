@@ -946,6 +946,9 @@ fn check_using(
     gives_back_at_once.first_pass_is_over();
     progress.step("checking recent frames", 65);
     if analyzer.release_pass1_flash_buffers() {
+        if std::env::var("SC_TRIAL_FLUSH_FLASH").is_ok_and(|v| v == "1") {
+            options.plane_pool.clear();
+        }
         memory::reclaim_heap();
     }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
@@ -1148,10 +1151,15 @@ fn check_using(
                     return;
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
+                let replay_ahead = std::env::var("SC_TRIAL_AHEAD")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&n| n >= 1)
+                    .unwrap_or(REPLAY_FRAMES_AHEAD);
                 let ahead = if reader.live_readers.load(Ordering::Acquire) <= 1 {
                     16
                 } else {
-                    REPLAY_FRAMES_AHEAD
+                    replay_ahead
                 };
                 let (frame_tx, frame_rx) = mpsc::sync_channel(ahead);
                 if req_tx

@@ -333,6 +333,11 @@ impl PatternStage {
     }
 }
 
+pub(super) fn trial_flush_flash() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_FLUSH_FLASH").is_ok_and(|v| v == "1"))
+}
+
 /// Checks the frames of one video against the selected rule sets.
 #[expect(
     clippy::struct_excessive_bools,
@@ -345,6 +350,7 @@ pub struct Analyzer {
     /// Set once Pass-1 buffers have been released so offering further frames returns
     /// [`AnalysisError::Pass1BuffersReleased`] instead of silently recounting on emptied state.
     pub(super) pass1_released: bool,
+    pub(super) pass1_flashes_finished: bool,
     offered_end: Option<Timestamp>,
     format: FrameFormat,
     frame: FrameSize,
@@ -2662,8 +2668,36 @@ impl Analyzer {
     /// Releases dead Pass-1 flash, detection, counting, tier, and batch buffers before
     /// `flush_async_pattern_bounds` runs at end-of-stream so draining in-flight pattern frames
     /// does not peak on top of dead Pass-1 flash state.
+    fn flush_pending_flashes_for_release(&mut self) {
+        if !trial_flush_flash() || self.frames == 0 || self.pass1_flashes_finished {
+            return;
+        }
+        let counting_for = self.countings_for();
+        let lazy_unresolved = self
+            .lazy_red_share
+            .as_deref()
+            .is_some_and(|l| !l.is_settled())
+            || self
+                .lazy_red_share_extra
+                .as_deref()
+                .is_some_and(|l| !l.is_settled());
+        let pending_needs_lazy = lazy_unresolved
+            && self.rules.iter().any(|rule| {
+                rule.window.is_none()
+                    && !rule.kinds[1].cohorts.is_empty()
+                    && rule.kinds.iter().any(|k| {
+                        self.countings[counting_for[k.counting]].is_pending_for_end()
+                    })
+            });
+        if !pending_needs_lazy {
+            self.count_runs(true);
+            self.pass1_flashes_finished = true;
+        }
+    }
+
     pub(super) fn release_pass1_flash_only(&mut self) {
         self.pass1_released = true;
+        self.flush_pending_flashes_for_release();
         for history in &mut self.tier_red {
             history.release();
         }
@@ -2748,6 +2782,10 @@ impl Analyzer {
     )]
     pub(super) fn release_pass1_buffers(&mut self) {
         self.pass1_released = true;
+        self.flush_pending_flashes_for_release();
+        if trial_flush_flash() {
+            self.map_pool.trim(0);
+        }
         for history in &mut self.tier_red {
             history.release();
         }
