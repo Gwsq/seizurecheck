@@ -2,15 +2,15 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-1177-trial']
+    branches: ['tmp/1176-1177-text']
 permissions:
   contents: read
 concurrency:
-  group: trial-1176-1177
-  cancel-in-progress: false
+  group: text-1176-1177
+  cancel-in-progress: true
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  A: 25532da00f055a9e86265b118e1507cf4d9ec63b
+  A: e5d4437615752e524f0735dfaf24b09403e1f7ec
   B: 4fef247350cbe5904ce2d8a7a2639aa3fa9a3f33
 jobs:
   part:
@@ -21,26 +21,7 @@ jobs:
       matrix:
         include:
           - { name: "1176 text", ref: A, part: "text", image: "" }
-          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
-          - { name: "1176 lib", ref: A, part: "lib", image: "core-checks" }
-          - { name: "1176 pattern", ref: A, part: "pattern", image: "core-checks" }
-          - { name: "1176 agreement", ref: A, part: "agreement", image: "core-checks" }
-          - { name: "1176 plants-1176", ref: A, part: "plants-1176", image: "core-checks" }
-          - { name: "1176 footage", ref: A, part: "footage", image: "" }
-          - { name: "1176 speed", ref: A, part: "speed", image: "" }
           - { name: "1177 text", ref: B, part: "text", image: "" }
-          - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
-          - { name: "1177 lib", ref: B, part: "lib", image: "core-checks" }
-          - { name: "1177 pattern", ref: B, part: "pattern", image: "core-checks" }
-          - { name: "1177 agreement", ref: B, part: "agreement", image: "core-checks" }
-          - { name: "1177 plants-1177", ref: B, part: "plants-1177", image: "core-checks" }
-          - { name: "1177 footage", ref: B, part: "footage", image: "" }
-          - { name: "1177 speed", ref: B, part: "speed", image: "" }
-          - { name: "1176 red random", ref: A, part: "red-random", image: "core-checks" }
-          - { name: "1176 many wide", ref: A, part: "many many_wide_stripes", image: "core-checks" }
-          - { name: "1176 many pulsing", ref: A, part: "many many_pulsing", image: "core-checks" }
-          - { name: "1177 many", ref: B, part: "many many_stripes", image: "core-checks" }
-          - { name: "1176 cost", ref: A, part: "cost", image: "" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

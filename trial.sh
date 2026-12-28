@@ -21,11 +21,13 @@ P
   git checkout -q -- "$file"
 }
 case $1 in
-  text) set -e
-    cargo fmt --all --check
-    cargo xtask check-adr
-    cargo xtask check-wording
-    openspec validate --all --strict --no-interactive
+  text)
+    bad=0
+    cargo fmt --all --check || bad=1
+    openspec validate --all --strict --no-interactive | tail -5; [ "${PIPESTATUS[0]}" = 0 ] || bad=1
+    cargo xtask check-adr || bad=1
+    cargo xtask check-wording || bad=1
+    exit $bad
     ;;
   clippy) RUSTFLAGS="-D warnings" cargo clippy --locked -p seizurecheck-core --all-targets ;;
   lib) cargo test --locked -p seizurecheck-core --lib ;;
