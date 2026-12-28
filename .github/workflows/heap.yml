@@ -15,22 +15,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        film: [sintel]
+        film: [short, tears, sintel]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: programs, path: programs, run-id: 52196534580, github-token: '${{ github.token }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: src }
       - env:
           FILM: ${{ matrix.film }}
         run: |
           set -uo pipefail
-          chmod 755 programs/sc; mkdir out
+          chmod 755 programs/sc; mkdir out; EVERY=30; [ $FILM = short ] && EVERY=2
+          gcc -O2 -fno-omit-frame-pointer -shared -fPIC -o programs/live.so src/zz/live.c -lpthread; cp programs/live.so out/
           case $FILM in
             tears) curl -sSfL -o f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov;;
-            sintel) curl -sSfL -o f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip && rm f.zip && mv *.mkv film.mkv;;
+            sintel) curl -sSfL -o f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv;;
+            short) curl -sSfL -o film.mov https://media.githubusercontent.com/media/martinfrancois/pse-reference-media/a1ab926f7aacd25b6dd6dbc56ee6f3f7aff886e9/clips/tears-of-steel-robots-bridge-1080p.mov;;
           esac
           ls -l; f=$(ls film.*)
-          ZZ_OUT=out/live.txt ZZ_EVERY=30 LD_PRELOAD=$PWD/programs/live.so /usr/bin/time -f "RESULT %e s, %M KiB, exit %x" programs/sc --threads 24 --memory 17GB --json r.json --html r.html $f > out/log.txt 2>&1; tail -3 out/log.txt; ls -l r.*
-          python3 programs/live.py programs/sc out/live.txt 40 | tee out/table.txt | cut -c1-330
+          ZZ_OUT=out/live.txt ZZ_EVERY=$EVERY LD_PRELOAD=$PWD/programs/live.so /usr/bin/time -f "RESULT %e s, %M KiB, exit %x" programs/sc --threads 24 --memory 17GB --json r.json --html r.html $f > out/log.txt 2>&1; tail -3 out/log.txt; ls -l r.*
+          python3 src/zz/live.py programs/sc out/live.txt 40 | tee out/table.txt | cut -c1-330
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "live-${{ matrix.film }}", path: out, retention-days: 7 }

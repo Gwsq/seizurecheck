@@ -97,7 +97,9 @@ static void *watch(void *x) {
   }
 }
 __attribute__((constructor)) static void start(void) {
-  if (!getenv("ZZ_OUT")) return; unsetenv("LD_PRELOAD");
+  /* A wrapper such as time or env only passes the settings on. */
+  if (!getenv("ZZ_OUT") || strcmp(program_invocation_short_name, getenv("ZZ_PROG") ? getenv("ZZ_PROG") : "sc")) return;
+  unsetenv("LD_PRELOAD");
   int p = PROT_READ | PROT_WRITE, k = MAP_PRIVATE | MAP_ANONYMOUS; sites = mmap(0, SITES * sizeof(Site), p, k, -1, 0);
   for (int i = 0; i < SHARDS; i++) { pthread_mutex_init(&shards[i].m, 0); shards[i].s = mmap(0, SLOTS * sizeof(Slot), p, k, -1, 0); }
   atomic_store(&on, 1); pthread_t t; pthread_create(&t, 0, watch, 0); pthread_detach(t);
