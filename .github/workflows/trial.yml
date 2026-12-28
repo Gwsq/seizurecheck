@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  A: e5d4437615752e524f0735dfaf24b09403e1f7ec
-  B: 3f7976d6e46ebebafe0bbabc171e67c8d8dac07e
+  A: c08854516476049c47387718f87fff5b4fd55b08
+  B: 829a9727cb0e7eb54bc8024b1c6a900f9af917de
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -20,8 +20,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: "1176 new", ref: A, part: "new", image: "core-checks" }
+          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
+          - { name: "1176 text", ref: A, part: "text", image: "" }
+          - { name: "1177 text", ref: B, part: "text", image: "" }
+          - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
+          - { name: "1176 red", ref: A, part: "red-1176", image: "core-checks" }
           - { name: "1176 plants", ref: A, part: "plants-1176", image: "core-checks" }
           - { name: "1177 plants", ref: B, part: "plants-1177", image: "core-checks" }
+          - { name: "1176 lib", ref: A, part: "test --lib", image: "core-checks" }
+          - { name: "1176 pattern", ref: A, part: "test --test pattern", image: "core-checks" }
+          - { name: "1176 agreement", ref: A, part: "test --test agreement", image: "core-checks" }
+          - { name: "1176 many wide", ref: A, part: "many many_wide_stripes 761000..762500", image: "core-checks" }
+          - { name: "1176 many pulsing", ref: A, part: "many many_pulsing 763000..764000", image: "core-checks" }
+          - { name: "1176 footage", ref: A, part: "footage", image: "" }
           - { name: "1176 cost", ref: A, part: "cost", image: "" }
     name: ${{ matrix.name }}
     steps:
@@ -39,4 +51,4 @@ jobs:
           cp -r trial trial.sh "$RUNNER_TEMP/"
           git checkout -q --detach "${!REF}"
           cp -r "$RUNNER_TEMP/trial" "$RUNNER_TEMP/trial.sh" .
-          ci/run bash -c "bash trial.sh $PART"
+          bash trial.sh $PART

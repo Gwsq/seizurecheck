@@ -1,8 +1,6 @@
-diff --git a/crates/seizurecheck-core/src/pattern/detector.rs b/crates/seizurecheck-core/src/pattern/detector.rs
-index 74fd9305f..1c96e6a19 100644
 --- a/crates/seizurecheck-core/src/pattern/detector.rs
 +++ b/crates/seizurecheck-core/src/pattern/detector.rs
-@@ -4210,7 +4210,7 @@ impl PatternDetector {
+@@ -4210,7 +4210,7 @@
          } else if self.area_cutoff.is_some_and(|previous| {
              previous <= on_screen_from && on_screen_from < self.area.next_onset
          }) {

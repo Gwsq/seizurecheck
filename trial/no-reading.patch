@@ -1,11 +1,9 @@
-diff --git a/crates/seizurecheck-core/src/pattern/motion.rs b/crates/seizurecheck-core/src/pattern/motion.rs
-index 9419feba2..d5547b9f4 100644
 --- a/crates/seizurecheck-core/src/pattern/motion.rs
 +++ b/crates/seizurecheck-core/src/pattern/motion.rs
-@@ -2423,7 +2423,7 @@ impl MotionWindow {
-         for tile in 0..self.tiles.count() {
-             self.mark_pulse(tile, number);
+@@ -2425,7 +2425,7 @@
+             self.marked = marked;
          }
+         self.mark_pulses(number);
 -        if read_marks {
 +        if read_marks && number == u32::MAX {
              self.read_completed(

@@ -1,0 +1,11 @@
+--- a/crates/seizurecheck-core/src/pattern/motion.rs
++++ b/crates/seizurecheck-core/src/pattern/motion.rs
+@@ -2422,7 +2422,7 @@
+             return;
+         }
+         if let MotionPeerDiverge::CountBand(marked) = diverged {
+-            self.marked = marked;
++            drop(marked);
+         }
+         self.mark_pulses(number);
+         if read_marks {
