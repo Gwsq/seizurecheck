@@ -16,10 +16,18 @@ worker holds two batches at once: while the detectors take over one, the next is
 workers that is up to 24 frames in work.
 
 The replay sets the peak memory of a whole film under all six rule sets, about 5 GiB. A recording of every allocation
-by place, on two made-up videos of 1080p with four open stretches, showed what is live at the highest moment of the
-replay. The largest group belongs to the frames in work: their brightness for the two photometric models (380 and
-396 MiB of 2,167 and 2,557 MiB), their pattern maps (364 and 206 MiB), the direction planes measured from them (190 and
-253 MiB) and their grey codes (89 and 111 MiB). How many frames should a batch have?
+by place showed what is live at the highest moment of the replay, on two made-up videos of 1080p with four open
+stretches. The largest group belongs to the frames in work:
+
+| Live memory | Still background | Moving test picture |
+| --- | ---: | ---: |
+| Brightness for the two photometric models | 380 MiB | 396 MiB |
+| Pattern maps | 364 MiB | 206 MiB |
+| Direction planes measured from the frames | 190 MiB | 253 MiB |
+| Grey codes | 89 MiB | 111 MiB |
+| All live memory | 2,167 MiB | 2,557 MiB |
+
+How many frames should a batch have?
 
 ## Decision Drivers
 
@@ -42,20 +50,25 @@ Chosen option: "Batches of 2 frames", because it is the only one that lowered th
 and workers. Videos whose frames are measured one at a time, those with more than 8 bits per sample or more than
 2,100,000 pixels, are not affected. The conditions for equal pools
 ([ADR 0678](0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md)) don't depend
-on the size of a batch and stay.
+on the size of a batch and stay. The replay from memory during the first pass has its own size of 2 to 4 frames, which
+stays too.
 
 ### Consequences
 
 * Good, because the peak of the replay fell by 235 MiB (11%) and by 378 MiB (23%) on the two videos.
 * Bad, because the replay took 1 to 2 s longer there, 3 to 5%. A batch of 2 gives the threads of a worker fewer
   frames to share, and the two halves of a step wait for each other twice as often.
+* Bad, because the time on 24 processors is not in these figures. 24 threads on 4 processors hardly show it when a batch
+  has less to share.
+* Neutral, because 18 to 23 threads were not measured. Three workers have 6 or 7 threads each there and measure the two
+  photometric models one after the other while all three are busy. A batch then has 2 jobs at once for them, not 4.
 * Neutral, because after the small parallel pass the replay uses the same batches, and it wasn't measured there.
 
 ### Confirmation
 
 `a_replay_worker_measures_a_frame_as_soon_as_the_next_one_arrives` in the tests of `analysis/replay.rs` counts the
 frames that a worker keeps for the next one, and compares the results with an analysis in one pass. It fails with batches
-of 3 or 4.
+of 1, 3 or 4.
 
 ## Pros and Cons of the Options
 
@@ -70,7 +83,7 @@ A worker measures as soon as it has two frames and holds up to 4.
 
 A worker holds up to 6 frames.
 
-* Bad, because the peak stayed within 33 MiB of that of batches of 4 on both videos, and the replay took 2 to 3 s
+* Bad, because the peak stayed within 36 MiB of that of batches of 4 on both videos, and the replay took 2 to 3 s
   longer. Why 3 saves so little is not known.
 
 ### Batches of 4 frames, as before
@@ -82,15 +95,16 @@ A worker holds up to 6 frames.
 
 At most 4 decoded frames wait for each worker instead of 8.
 
-* Neutral, because time and peak didn't change on the two videos: 2,233 and 1,641 MiB against 2,235 and 1,635 MiB.
+* Neutral, because the peak didn't change: 2,233 against 2,231 MiB and 1,641 against 1,635 MiB. The replay took 44.2
+  against 43.0 s and 34.8 against 35.4 s, one check each.
 
 ## More Information
 
 Measured on 2026-12-28 on GitHub's runners with 4 processors: 24 program threads, all six rule sets, both reports, a
 trial build (musl, mimalloc 3.7.2) that reads the size of a batch from the environment and also holds other changes
 planned for 1.0.0. The videos last 106 seconds. One has a still background of blocks with stripes, the other a moving
-test picture, and stripes move over both in four stretches. Peak memory was read five times a second. All checks of
-a video gave the same reports. The order was not alternated.
+test picture, and stripes move over both in four stretches. Peak memory was read about five times a second, and the time of the replay is counted from these readings, so
+it is a little too low. All checks of a video gave the same reports. The order was not alternated.
 
 | Video | Batch | Highest peak of the replay | Replay |
 | --- | ---: | ---: | ---: |
@@ -100,5 +114,8 @@ a video gave the same reports. The order was not alternated.
 | Still background | 4 | 1,618 / 1,640 MiB | 29.4 / 29.2 s |
 | | 3 | 1,623 / 1,625 MiB | 31.6 / 32.0 s |
 | | **2** | 1,251 MiB | 30.4 s |
+
+The live memory by place comes from other checks of the same videos on the same day, recorded with heaptrack: a glibc
+build with batches of 4 and without the switch, 24 program threads on 4 processors.
 
 Look at it again when the number of workers changes or when the memory a frame takes in the replay changes much.

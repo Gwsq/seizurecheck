@@ -455,7 +455,7 @@ After the full parallel pass the replay runs on 3 workers from 18 threads on, af
 on 2, and each measures batches of 2 frames
 ([ADR 0710](adr/0710-the-replay-measures-two-frames-at-a-time.md)). Batches had 4 frames until 2026-12-28.
 
-That size came from seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
+The size of 4 came from seven combinations on the 580-second passage above, all six rule sets, 24 program threads on
 16 reserved processors, both reports, `--memory 20GB`, two rounds in opposite order. Measured
 2026-12-27 with a trial build (musl, mimalloc 3.7.2) that also holds other speed changes planned for
 1.0.0. Only the two numbers differ between the programs. All 14 checks ended with exit code `1` and
@@ -519,7 +519,8 @@ order was not alternated, and the figures say nothing about the time on 24 proce
 | | 3 | 1,623 / 1,625 MiB | 31.6 / 32.0 s |
 | | **2** | 1,251 MiB | 30.4 s |
 
-With 4 decoded frames waiting for each worker instead of 8, time and peak stayed the same.
+With 4 decoded frames waiting for each worker instead of 8, the peak stayed the same (2,233 against 2,231 MiB, 1,641
+against 1,635 MiB). The replay took 44.2 against 43.0 s and 34.8 against 35.4 s, one check each.
 
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
@@ -4805,7 +4806,8 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Under all six rule sets, the replay batch pool must keep a scratch set for each
     frame measured at the same time: 12 with 2 replay workers and batches of 6 frames, as here. The
     3 workers of today measure 6 frames at the same time in batches of 2. With two photometric models
-    those are 12 jobs, and a frame can split into more. A smaller cap churns multi-megabyte scratch allocations on every batch.
+    a frame can split into two jobs, so up to 12. A smaller cap churns multi-megabyte scratch
+    allocations on every batch.
   * *Revisit criteria:* Size `shared_worker_pool` to active replay batch concurrency
     (`max_worker_pool = 12` for 3 workers with batches of 2 frames under two photometric models).
 
