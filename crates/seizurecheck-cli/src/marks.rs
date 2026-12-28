@@ -11,9 +11,10 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use seizurecheck_core::analysis::{
     Analysis, Bounds, Failure, FlashFailures, FrameArea, Limit, MarkedPixels, Marker, SecondCount,
@@ -203,29 +204,70 @@ impl Plan {
     }
 }
 
+/// How many workers of the replay have ended and given back their memory. Each makes room for one
+/// stretch of the count.
+#[derive(Debug, Default)]
+pub(super) struct Ended {
+    workers: Mutex<usize>,
+    another: Condvar,
+}
+
+impl Ended {
+    /// One more worker has ended.
+    pub(super) fn one_more(&self) {
+        let mut workers = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        *workers = workers.saturating_add(1);
+        self.another.notify_all();
+    }
+
+    /// The replay is over, however many workers it had.
+    pub(super) fn all(&self) {
+        *self.workers.lock().unwrap_or_else(PoisonError::into_inner) = usize::MAX;
+        self.another.notify_all();
+    }
+
+    /// Waits until more than `workers` have ended.
+    fn wait_for_more_than(&self, workers: usize) {
+        let ended = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.another
+                .wait_while(ended, |ended| *ended <= workers)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
 /// A count of the marked pixels that runs beside the replay. Few videos gain or lose a failure for
 /// flashes after the first pass, so the ones to mark are mostly known by then. Dropping it stops
 /// the count. Why: `docs/adr/0675-the-marked-pixels-are-counted-beside-the-replay.md`.
 pub(super) struct CountAhead {
     failures: Vec<ToMark>,
     stop: Arc<AtomicBool>,
+    ended: Arc<Ended>,
     thread: Option<JoinHandle<Vec<Counted>>>,
 }
 
 impl CountAhead {
     /// Starts to count the pixels of the failures to mark among `found`, or gives `None` when there
-    /// is nothing to mark or no thread for it.
-    pub(super) fn start(source: &Source<'_>, found: &[FlashFailures]) -> Option<Self> {
+    /// is nothing to mark or no thread for it. Each stretch counted at the same time waits for one
+    /// more worker in `ended`.
+    pub(super) fn start(
+        source: &Source<'_>,
+        found: &[FlashFailures],
+        ended: &Arc<Ended>,
+    ) -> Option<Self> {
         let failures: Vec<ToMark> = found.iter().flat_map(first_to_mark).collect();
-        if failures.is_empty() || !seizurecheck_core::trial::get().e4 {
+        if failures.is_empty() {
             return None;
         }
+        let (began, room) = (Instant::now(), Arc::clone(ended));
         let stop = Arc::new(AtomicBool::new(false));
         let (path, options) = (source.path.to_owned(), source.options.clone());
         let (source, wanted) = (*source, failures.clone());
         let Source {
             first,
             threads,
+            at_once,
             format,
             viewing_condition,
             ..
@@ -239,16 +281,36 @@ impl CountAhead {
                     options: &options,
                     first,
                     threads,
-                    at_once: NonZeroUsize::MIN,
+                    at_once,
                     format,
                     viewing_condition,
                 };
-                count_until(&source, &wanted, &|| stopped.load(Ordering::Relaxed))
+                let begin = |lane| {
+                    room.wait_for_more_than(lane);
+                    if !stopped.load(Ordering::Relaxed) {
+                        eprintln!(
+                            "TRIAL marks: lane {lane} began {:.2} s after the replay did",
+                            began.elapsed().as_secs_f64()
+                        );
+                    }
+                };
+                let counted = count_until(
+                    &source,
+                    &wanted,
+                    &|| stopped.load(Ordering::Relaxed),
+                    &begin,
+                );
+                eprintln!(
+                    "TRIAL marks: early count over {:.2} s after the replay began",
+                    began.elapsed().as_secs_f64()
+                );
+                counted
             })
             .ok()?;
         Some(Self {
             failures,
             stop,
+            ended: Arc::clone(ended),
             thread: Some(thread),
         })
     }
@@ -276,6 +338,7 @@ impl CountAhead {
 impl Drop for CountAhead {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.ended.all();
         if let Some(thread) = self.thread.take() {
             // A count that failed costs nothing: the marks are counted again.
             drop(thread.join());
@@ -378,17 +441,24 @@ pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
 /// Counts the frames before `failures` once more, one stretch after the other. `counted` hears of
 /// every frame.
 fn count(source: &Source<'_>, failures: &[ToMark], counted: &(dyn Fn() + Sync)) -> Vec<Counted> {
-    count_until(source, failures, &|| {
-        counted();
-        false
-    })
+    count_until(
+        source,
+        failures,
+        &|| {
+            counted();
+            false
+        },
+        &|_| (),
+    )
 }
 
-/// As [`count`], and asks `stop` after every frame whether to give up.
+/// As [`count`], and asks `stop` after every frame whether to give up. Each of the stretches counted
+/// at the same time has a number from 0 and calls `begin` with it before its first one.
 fn count_until(
     source: &Source<'_>,
     failures: &[ToMark],
     stop: &(dyn Fn() -> bool + Sync),
+    begin: &(dyn Fn(usize) + Sync),
 ) -> Vec<Counted> {
     let mut found: Vec<Counted> = failures.iter().map(|_| Counted::Incomplete).collect();
     let mut stretches = stretches(failures, source.first);
@@ -397,12 +467,16 @@ fn count_until(
         // The longest first, or the others would wait for it at the end.
         stretches.sort_by_key(|stretch| Reverse(stretch.to.pts - stretch.from.pts));
     }
+    // Beside the replay a stretch takes no more threads than the worker that has ended.
+    let early = seizurecheck_core::trial::get().marks_early;
+    let parts = if early { source.at_once.get() } else { lanes };
     let share = Source {
-        threads: NonZeroUsize::new(source.threads.get() / lanes).unwrap_or(NonZeroUsize::MIN),
+        threads: NonZeroUsize::new(source.threads.get() / parts).unwrap_or(NonZeroUsize::MIN),
         ..*source
     };
     let next = AtomicUsize::new(0);
-    let lane = || {
+    let lane = |number| {
+        begin(number);
         let mut ours = Vec::new();
         while let Some(stretch) = stretches.get(next.fetch_add(1, Ordering::Relaxed)) {
             let Some(counted) = count_again(&share, stretch, stop) else {
@@ -415,9 +489,14 @@ fn count_until(
     let counted = thread::scope(|scope| {
         // Without a thread the others count its stretches too.
         let others: Vec<_> = (1..lanes)
-            .map_while(|_| thread::Builder::new().spawn_scoped(scope, &lane).ok())
+            .map_while(|number| {
+                let lane = &lane;
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || lane(number))
+                    .ok()
+            })
             .collect();
-        let mut counted = lane();
+        let mut counted = lane(0);
         for other in others {
             counted.extend(
                 other
@@ -561,7 +640,9 @@ fn frames_from(
 
 #[cfg(test)]
 mod tests {
-    use super::{CountAhead, Counted, Source, Stretch, count, scaled, stretches, ticks_at_least};
+    use super::{
+        CountAhead, Counted, Ended, Source, Stretch, count, scaled, stretches, ticks_at_least,
+    };
     use seizurecheck_core::analysis::{Analyzer, Limit, Marker, SecondCount, ToMark};
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
@@ -666,8 +747,33 @@ mod tests {
         CountAhead {
             failures: failures.to_vec(),
             stop,
+            ended: Arc::default(),
             thread: Some(thread::spawn(move || gives(&stopped))),
         }
+    }
+
+    #[test]
+    fn a_wait_ends_when_enough_workers_have_ended_or_the_replay_is_over() {
+        let ended = Arc::new(Ended::default());
+        let (sender, went_on) = std::sync::mpsc::channel();
+        for lane in 0..3 {
+            let (ended, sender) = (Arc::clone(&ended), sender.clone());
+            thread::spawn(move || {
+                ended.wait_for_more_than(lane);
+                sender.send(lane)
+            });
+        }
+        let soon = std::time::Duration::from_millis(50);
+        assert!(went_on.recv_timeout(soon).is_err(), "no worker has ended");
+        for lane in 0..2 {
+            ended.one_more();
+            assert_eq!(went_on.recv(), Ok(lane));
+            assert!(went_on.recv_timeout(soon).is_err(), "{lane}: too many");
+        }
+        ended.all();
+        assert_eq!(went_on.recv(), Ok(2));
+        ended.one_more();
+        ended.wait_for_more_than(9);
     }
 
     #[test]
