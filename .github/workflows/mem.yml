@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  NEW: 8239dc5fa5bb9505832f9106b3cf61f9050127f1
+  NEW: 2d3b020a866b228b3030f3d67d2083e3b4c11f87
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -16,12 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tests today, run: "cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
-          - { name: tests 1 at once, run: "export SC_TRIAL_AT_ONCE=1; cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
-          - { name: tests 2 at once, run: "export SC_TRIAL_AT_ONCE=2; cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
-          - { name: tests 3 at once, run: "export SC_TRIAL_AT_ONCE=3; cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
-          - { name: tests 4 at once, run: "export SC_TRIAL_AT_ONCE=4; cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
-          - { name: tests 3 at once batches of 4, run: "export SC_TRIAL_AT_ONCE=3 SC_TRIAL_BATCH=4; cargo test --locked -p seizurecheck-core --lib -- analysis::replay analysis::parallel analysis::tests trial" }
+          - { name: red, run: "git checkout -q e604ce3f9850cf0a24bb818e524a52c79ce1eb30 && cargo test --locked -p seizurecheck-core --lib -- reads_on_while_it_measures" }
+          - { name: tests, run: "cargo test --locked -p seizurecheck-core --lib -- analysis:: trial" }
+          - { name: all core tests, run: "cargo test --locked -p seizurecheck-core" }
+          - { name: lint, run: "cargo xtask fetch-ffmpeg && cargo clippy --locked --workspace --all-targets -- -D warnings" }
+          - { name: fmt, run: "cargo fmt --all && git diff" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
