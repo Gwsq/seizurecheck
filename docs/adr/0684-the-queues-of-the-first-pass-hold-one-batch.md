@@ -83,7 +83,7 @@ The decoder waits as soon as all decoded frames together, also those in the anal
 * Bad, because the analysis itself keeps frames, for its history and for the replay. How many depends on the video.
   If it kept as many as the limit allows, no new frame would come, so a rule is needed that always lets the
   next batch through.
-* Bad, because it needs a new count that every owner of a frame has to keep right.
+* Bad, because it needs a new count that has to be kept right wherever a frame is held.
 
 ## More Information
 
