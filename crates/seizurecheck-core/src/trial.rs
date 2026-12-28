@@ -59,7 +59,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         idle_chains: switch("IDLE_CHAINS", all)?,
         second_chains: switch("SECOND_CHAINS", all)?,
         map_cap: 6,
-        batch: 4,
+        batch: 2,
         ahead: 8,
         planes_mib: 512,
         helpers: 8,
