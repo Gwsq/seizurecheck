@@ -3683,9 +3683,9 @@ mod tests {
                         );
                         assert!(
                             expected.results.iter().any(|r| {
-                                r.failures.iter().any(|f| {
-                                    f.kind == FlashKind::Red && f.end.frame == last_frame
-                                })
+                                r.failures
+                                    .iter()
+                                    .any(|f| f.kind == FlashKind::Red && f.end.frame == last_frame)
                             }),
                             "with_stripes={with_stripes}: expected red failure ending on last frame"
                         );
@@ -3761,10 +3761,8 @@ mod tests {
                             if !handled {
                                 for (first, last) in parallel.replay_stretches(stated) {
                                     for pos in first..=last {
-                                        parallel.replay(
-                                            pos,
-                                            &frames[usize::try_from(pos).unwrap()],
-                                        );
+                                        parallel
+                                            .replay(pos, &frames[usize::try_from(pos).unwrap()]);
                                     }
                                 }
                             }
