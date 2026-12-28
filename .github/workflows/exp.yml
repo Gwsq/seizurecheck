@@ -1,125 +1,19 @@
-# Experiment for issue 1175. Never merged.
-name: Late first batches
-on:
-  push:
-    branches: [exp/1175]
-permissions:
-  contents: read
-  actions: read
-env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+# Experiment. Never merged.
+name: Order of the rule sets
+on: { push: { branches: [exp/1175-order] } }
+permissions: { contents: read }
 jobs:
-  tests:
-    name: tests ${{ matrix.v }} ${{ matrix.p }}
+  order:
+    name: ${{ matrix.v }} ${{ matrix.s }}
     strategy:
       fail-fast: false
-      matrix:
-        v: [before, after, halffault]
-        p: [release, dev]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - name: Change
-        run: |
-          case ${{ matrix.v }} in
-            before) git checkout -q 2d98807690a2967071576f25fc14c6512d8785a7 -- crates/seizurecheck-core/src ;;
-            halffault) sed -i 's/(a_act\[k\] != b_act\[k\]) | (a_oth\[k\] != b_oth\[k\])/a_act[k] != b_act[k]/' crates/seizurecheck-core/src/flash/detection.rs; git diff --stat; ! git diff --quiet ;;
-          esac
-          rustup toolchain install
-      - run: |
-          cargo test --profile ${{ matrix.p }} --locked -p seizurecheck-core --test agreement --no-run 2>&1 | tee out
-          mkdir -p bin; cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' out)" bin/agreement
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'agreement-${{ matrix.v }}-${{ matrix.p }}', path: bin, retention-days: 5 }
-      - run: bin/agreement --nocapture bright_changes first_batch_starts_late
-  random:
-    needs: tests
-    if: always()
-    name: random ${{ matrix.r }}
-    strategy:
-      fail-fast: false
-      matrix:
-        r:
-          - after release many_late_first_batches 100000..105000
-          - after release many_late_first_batches 105000..110000
-          - after release many_late_first_batches 110000..115000
-          - after release many_late_first_batches 115000..120000
-          - after dev many_late_first_batches 120000..120500
-          - after dev many_late_first_batches 120500..121000
-          - before release many_late_first_batches 100000..105000
-          - before dev many_late_first_batches 120000..120500
-          - halffault release many_late_first_batches 100000..105000
-          - after release exp_choices 200000..203000
-          - after release exp_choices 203000..206000
-          - after dev exp_choices 206000..206300
-          - before release exp_choices 200000..203000
-          - after release many_random_scenes 300000..302000
-          - after release many_varied_scenes 300000..302000
-          - after release many_moving_flashes 300000..302000
-          - after release many_quick_flashes 300000..302000
-          - after release many_flashes_around_a_limit 300000..304000
-    runs-on: ubuntu-26.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: bins }
-      - run: |
-          set -- ${{ matrix.r }}
-          b=bins/agreement-$1-$2/agreement; chmod +x $b
-          SEIZURECHECK_SEEDS=$4 $b --ignored --nocapture $3
-  core:
-    name: ${{ matrix.c }}
-    strategy:
-      fail-fast: false
-      matrix:
-        c:
-          - cargo fmt --all --check
-          - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
-          - cargo test --locked -p seizurecheck-core --lib -- analysis flash
-          - cargo test --locked -p seizurecheck-core --test agreement
-          - cargo test --release --locked -p seizurecheck-core --lib -- analysis flash
+      matrix: { v: [after], s: ['1..400', '400..800', '800..1200'], include: [{ v: v0.7.1, s: '1..400' }] }
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - *checkout
-      - run: git checkout -q 32f07fa7bb82c8bb105d4b9761f871464e17fe10 && rustup toolchain install
-      - run: ${{ matrix.c }}
-  programs:
-    name: program ${{ matrix.n }}
-    strategy:
-      matrix:
-        include: [{ n: OLD, ref: 2d98807690a2967071576f25fc14c6512d8785a7 }, { n: NEW, ref: 32f07fa7bb82c8bb105d4b9761f871464e17fe10 }]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - run: git checkout -q ${{ matrix.ref }} && ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-      - run: mkdir -p p && tar xzf dist/*.tar.gz -C p --strip-components 1 && mkdir programs && cp p/seizurecheck programs/${{ matrix.n }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'program-${{ matrix.n }}', path: programs, retention-days: 5 }
-  reports:
-    needs: programs
-    name: reports ${{ matrix.part }}
-    strategy:
-      fail-fast: false
-      matrix: { part: [speed, videos, 0, 1, 2, 3, 4, 5] }
-    runs-on: ubuntu-26.04
-    timeout-minutes: 180
-    steps:
-      - *checkout
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: 'program-*', path: programs, merge-multiple: true }
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg time
-      - env: { PART: '${{ matrix.part }}' }
-        run: |
-          chmod +x programs/*; sha256sum programs/*
-          case $PART in
-            speed) gate/speed.sh; exit ;;
-            videos) find crates/seizurecheck-decode/tests/fixtures/media -type f | sort > list; jobs=4 ;;
-            *)
-              git init -q footage && git -C footage fetch -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media 8f5c995de318c056ac6cce935b03034dd3fdb193 && git -C footage checkout -q FETCH_HEAD
-              find footage/clips -type f \( -name '*.mp4' -o -name '*.mov' -o -name '*.mkv' -o -name '*.webm' -o -name '*.avi' -o -name '*.mxf' \) | sort | awk -v p="$PART" 'NR % 6 == p' > list; jobs=1 ;;
-          esac
-          wc -l list; python3 gate/compare.py $jobs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          if [ ${{ matrix.v }} != after ]; then git checkout -q ${{ matrix.v }} -- crates/seizurecheck-core/src crates/seizurecheck-core/Cargo.toml Cargo.lock Cargo.toml; fi
+          rustup toolchain install
+      - run: SEIZURECHECK_SEEDS=${{ matrix.s }} cargo test --release -p seizurecheck-core --test agreement -- --ignored --nocapture exp_orders

@@ -316,3 +316,34 @@ fn exp_choices() {
     println!("{wrong} of {} clips differ", seeds.end - seeds.start);
     assert_eq!(wrong, 0);
 }
+
+/// Throwaway.
+#[test]
+#[ignore = "throwaway"]
+fn exp_orders() {
+    let one = first_batch::clip(205_470);
+    println!("ONE {}\n    {}", one.name, ways::compare_orders(&one).join("\n    "));
+    let seeds = many_seeds();
+    let next = AtomicU64::new(seeds.start);
+    let wrong = AtomicU64::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= seeds.end {
+                        break;
+                    }
+                    for clip in [stripes::random(seed), stripes::pulsing(seed), first_batch::clip(seed)] {
+                        let differences = ways::compare_orders(&clip);
+                        if !differences.is_empty() {
+                            wrong.fetch_add(1, Ordering::Relaxed);
+                            println!("DIFFERS {}\n    {}", clip.name, differences.join("\n    "));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    println!("{} of {} clips differ", wrong.into_inner(), 3 * (seeds.end - seeds.start));
+}

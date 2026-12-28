@@ -325,3 +325,29 @@ pub fn compare_choices(clip: &super::Clip, seed: u64) -> Vec<String> {
     }
     differences
 }
+
+/// Throwaway: rule sets in other orders, against each alone.
+pub fn compare_orders(clip: &super::Clip) -> Vec<String> {
+    let (frames, ranges) = (&clip.frames, &clip.ranges);
+    let alone: Vec<Analysis> = RULE_SETS.iter().map(|rule_set| one_at_a_time(&[*rule_set], frames, 1)).collect();
+    let mut differences = Vec::new();
+    let orders: [&[usize]; 6] = [&[3, 5], &[5, 3], &[2, 4], &[4, 2], &[0, 1, 2, 3, 4, 5], &[5, 4, 3, 2, 1, 0]];
+    for chosen in orders {
+        let rule_sets: Vec<RuleSet> = chosen.iter().map(|&at| RULE_SETS[at]).collect();
+        let single = caught(|| one_at_a_time(&rule_sets, frames, 1));
+        let batched = caught(|| in_batches(&rule_sets, frames, ranges));
+        for (way, analysis) in [("one at a time", single), ("batched", batched)] {
+            match analysis {
+                Ok(analysis) => for (result, &at) in analysis.results.iter().zip(chosen) {
+                    let wanted = &alone[at].results[0];
+                    if result != wanted {
+                        let verdict = if result.verdict == wanted.verdict { "same verdict" } else { "OTHER VERDICT" };
+                        differences.push(format!("ORDER {chosen:?} {way} {}: {verdict}: {}", RULE_SETS[at].short_name, first_difference(result, wanted)));
+                    }
+                },
+                Err(message) => differences.push(format!("ORDER {chosen:?} {way}: {message}")),
+            }
+        }
+    }
+    differences
+}
