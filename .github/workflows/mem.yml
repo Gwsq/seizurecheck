@@ -1,0 +1,33 @@
+# Experiment: what holds the memory of the first pass. Never merged.
+name: Memory trial
+on:
+  push:
+    branches: [tmp/900-mem-ci]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  heap:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          cargo xtask fetch-ffmpeg
+          cargo build --locked --release --target x86_64-unknown-linux-gnu -p seizurecheck-cli
+          mkdir out; cp target/x86_64-unknown-linux-gnu/release/seizurecheck out/heap
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: program-heap, path: out, retention-days: 7 }
+      - run: |
+          nproc; free -m | sed -n 2p
+          for clip in tears-of-steel-dark-interior.mov tears-of-steel-street-pan.mov big-buck-bunny-fast-cuts-1080p30.mp4; do
+            curl -sSfL --retry 5 -o "$clip" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips/$clip"
+            echo "##### $clip"
+            SC_HEAP=dump SC_HEAP_EVERY=5 /usr/bin/time -f '%e s %M KiB' out/heap --threads 24 --html r.html --json r.json "$clip" > /dev/null || true
+            python3 .github/heap.py out/heap dump
+          done

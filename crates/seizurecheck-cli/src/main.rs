@@ -11,6 +11,7 @@
 mod allocator;
 mod arguments;
 mod command;
+mod heap;
 mod progress;
 mod self_test;
 mod summary;
@@ -22,9 +23,13 @@ use std::process::ExitCode;
 
 use seizurecheck::EXIT_UNFINISHED;
 
+#[global_allocator]
+static HEAP: heap::Counted = heap::Counted;
+
 fn main() -> ExitCode {
     #[cfg(target_env = "musl")]
     allocator::configure();
+    heap::start();
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     guarded(|| command::main(&arguments))
 }
