@@ -1,0 +1,59 @@
+# Time and peak of the film program with each way to give the edge lists back. Never merged.
+name: Reports, time and peak with the shipped build
+on:
+  push:
+    branches: ['tmp/first-pass-measure*']
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { name: before, code: ae2c2e09e86fc0c4daf06bff7118f29df48012c6 }
+          - { name: keep1, code: 84147733a4bbec29c7e6108bd1f0b3db37385f6b }
+    name: build ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.code }}
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+      - run: mkdir out programs && tar xzf dist/*.tar.gz -C out && install -m 755 "$(find out -name seizurecheck -type f)" programs/${{ matrix.name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "program-${{ matrix.name }}", path: programs, retention-days: 7 }
+  time:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        film: [tears, sintel]
+        order: [before keep1 keep1 before, keep1 before before keep1]
+    name: time ${{ strategy.job-index }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: program-*, merge-multiple: true, path: programs }
+      - env:
+          FILM: ${{ matrix.film }}
+          ORDER: ${{ matrix.order }}
+        run: |
+          set +e -uo pipefail
+          chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=24
+          get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$1" "$2"; }
+          case $FILM in
+          tears) get f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov ;;
+          sintel) get f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv ;;
+          meadow) git clone -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media media && cp media/clips/big-buck-bunny-meadow-1080p60.mp4 film.mp4; threads=4 ;;
+          esac || exit 3
+          f=$(ls film.*); programs/before --threads 4 $f > /dev/null 2>&1 & w=$!; sleep 60; kill $w; wait $w 2> /dev/null
+          for o in $ORDER; do
+            /usr/bin/time -f "RESULT $FILM $o %e s wall, %U user, %S sys, %M KiB, %R faults, exit %x" programs/$o --threads $threads --memory 17GB --json r.json --html r.html $f > log.txt 2>&1; grep RESULT log.txt || { tail log.txt; bad=1; }
+            [ -s first.json ] || { cp r.json first.json; cp r.html first.html; }; cmp r.json first.json && cmp r.html first.html || { echo "RESULT $o DIFFERENT"; bad=1; }
+          done; [ $bad = 0 ] && echo "RESULT all reports the same"; exit $bad
