@@ -975,11 +975,23 @@ impl WorkerScratch {
         }
     }
 
+    /// Gives up what only a rare frame needs before the buffers wait for the next one. Whoever holds
+    /// the lock on the work gives it back before dropping the lists, which are thousands of blocks.
+    fn go_idle(&mut self) -> Option<impl Send + use<>> {
+        self.prescan.trim_cold();
+        if crate::trial::get().edge_wait > 0 {
+            return None;
+        }
+        self.edge_lists_frames = 0;
+        self.prescan.take_large_edge_lists()
+    }
+
     /// Hands out large lists of edges, for the caller to drop, once the frame `newest` is
     /// [`EDGE_LISTS_FRAMES`] after the last one searched with these buffers.
     fn lists_after_a_wait(&mut self, newest: u32) -> Option<impl Send + use<>> {
+        let wait = crate::trial::get().edge_wait;
         let waited = newest.saturating_sub(self.waits_since?);
-        if waited < EDGE_LISTS_FRAMES {
+        if wait == 0 || (waited as usize) < wait {
             return None;
         }
         self.waits_since = None;
@@ -1691,7 +1703,7 @@ impl AsyncPatternBounds {
                     self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
                 }
                 if self.in_flight == 0 {
-                    self.caller_scratch.prescan.trim_cold();
+                    drop(self.caller_scratch.go_idle());
                 }
                 return Some(ready);
             }
@@ -1756,12 +1768,14 @@ impl Drop for AsyncPatternBounds {
 
 fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            scratch.prescan.trim_cold();
+            _lists = scratch.go_idle();
             work.idle.push(scratch);
             return;
         };
@@ -1769,12 +1783,14 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            scratch.prescan.trim_cold();
+            _lists = scratch.go_idle();
             work.idle.push(scratch);
             return;
         }
@@ -1794,11 +1810,14 @@ const MAX_BURST_IDLE: usize = 2;
 /// returns its warm scratch to `work.burst_idle` so subsequent bursts avoid cold allocations.
 fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
+            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -1813,11 +1832,14 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
+            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -2929,6 +2951,14 @@ mod tests {
         let last = job_for_plane(EDGE_LISTS_FRAMES, &calm);
         run_pre_scan_job(&pool.shared, last, &mut scratch);
         assert!(!large(&scratch));
+
+        if crate::trial::get().edge_wait == 0 {
+            run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
+            assert!(large(&scratch));
+            assert!(scratch.go_idle().is_some());
+            assert!(!large(&scratch));
+            assert!(scratch.go_idle().is_none());
+        }
     }
 
     /// Two workers, of which only one has work after the first frames. The other may wait for the
@@ -2936,6 +2966,9 @@ mod tests {
     #[test]
     fn a_worker_that_waits_loses_its_edge_lists() {
         use super::{EDGE_LISTS_FRAMES, SharedState, run_pre_scan_job};
+        if crate::trial::get().edge_wait != 16 {
+            return;
+        }
         let busy = drawn_plane(2, &mut random_numbers(702));
         let mut pool = AsyncPatternBounds::new(2, 640, Arc::new(Bands::new(640)), Vec::new());
         // How many workers have large lists. None of them reaches the frame after which it looks at
