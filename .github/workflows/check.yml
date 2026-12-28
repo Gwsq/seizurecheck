@@ -1,0 +1,23 @@
+name: Compile check of the trial
+on: { push: { branches: [exp/end-of-film-trial, exp/end-of-film-check] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env: { RUSTFLAGS: --cap-lints=warn, FFMPEG_DIR: /tmp/ffmpeg }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          python3 - > pin <<'X'
+          import tomllib
+          p=tomllib.load(open('crates/seizurecheck-decode/ffmpeg-pin.toml','rb')); t='x86_64-unknown-linux-gnu'
+          print(p['url'].replace('{release}',p['release']).replace('{target}',t), p['sha3-256'][t])
+          X
+          read -r url sum < pin; curl -sSfL --retry 5 -o ff.tar.xz "$url"
+          [ "$(openssl dgst -sha3-256 -r ff.tar.xz | cut -d' ' -f1)" = "$sum" ]
+          mkdir /tmp/ffmpeg; tar xJf ff.tar.xz -C /tmp/ffmpeg; [ -d /tmp/ffmpeg/include ] || { d=$(dirname "$(find /tmp/ffmpeg -type d -name include | head -1)"); mv "$d"/* /tmp/ffmpeg/; }
+          ls /tmp/ffmpeg
+          rustup toolchain install
+          cargo check --locked -p seizurecheck-cli -p seizurecheck-report --all-targets
