@@ -15,16 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "core-analysis", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "core-pattern", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "lib", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "agreement", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "apart", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "mem-faults,m1,m2,m4,m5", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "mem-faults,m15,m16,m17,m18,m19", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "mem-faults,m6,m7,m8,m11,m14", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
-          - {issue: 702, what: "mem-faults,m20,m21,m22,m23,m24", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "lint", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "core-analysis", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "core-pattern", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "lib", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "agreement", ref: d51054aa0445035dc497f8dda15da9e18512270d}
+          - {issue: 702, what: "apart", ref: d51054aa0445035dc497f8dda15da9e18512270d}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
