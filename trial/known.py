@@ -19,8 +19,8 @@ if sys.argv[1] == "write":
         return bytes([light[r % 4 - 2] if r % 4 >= 2 and r < 160 else 16]) * 480
     write("steps-down", 960, 540, 50, columns)
     write("rows-that-part", 480, 270, 25, lambda n, r: rows(n, r) if r < 80 else bytes([16]) * 480)
-    open("trial/runs.txt", "w").write("".join(f"{c} {o}\n" for c in ("steps-down.mkv", "rows-that-part.mkv")
-        for o in ("", "--rule-set nhk-jba")))
+    ways = ["", "--rule-set itu-r-bt1702 --rule-set nhk-jba"] + [f"--threads {t}" for t in (1, 2, 3, 8, 16)]
+    open("trial/runs.txt", "w").write("".join(f"rows-that-part.mkv {o}\n" for o in ways))
 else:
     for n, run in enumerate(open("trial/runs.txt").read().splitlines(), 1):
         for p in ("base", "head"):

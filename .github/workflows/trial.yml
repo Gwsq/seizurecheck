@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-control']
+    branches: ['tmp/1176-ways']
 permissions:
   contents: read
 concurrency:
-  group: 1176-control
+  group: 1176-ways
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -48,3 +48,5 @@ jobs:
           cmp -s trial/bin/base trial/bin/head && { echo "both programs are the same file"; exit 1; }
           ci/run bash trial/reports.sh
           python3 trial/known.py read; python3 trial/compare.py || true
+          git checkout -q "$BASE" -- crates/seizurecheck-core/src
+          ci/run bash -c "cargo test --locked -p seizurecheck-core --release --test agreement -- --nocapture light_rows" 2>&1 | grep -A2 -E "^assertion|^test |test result|^ +(left|right)" || true
