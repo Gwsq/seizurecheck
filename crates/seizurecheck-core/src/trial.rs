@@ -48,7 +48,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         take(name).map_or(Ok(default), |value| on_off(name, &value))
     };
     let mut settings = Settings {
-        e4: switch("E4", all)?,
+        e4: switch("E4", false)?,
         replay_at_once: switch("REPLAY_AT_ONCE", true)?,
         shared_pool: switch("SHARED_POOL", all)?,
         no_spare: switch("NO_SPARE", false)?,
