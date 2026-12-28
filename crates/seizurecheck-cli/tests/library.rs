@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -417,12 +417,11 @@ fn a_panic_of_the_progress_reaches_the_caller() {
     assert_panic_reaches_the_caller(path, Panics::AtFrameOf("analysing"));
 }
 
-/// The grey frames are all the same, so the replay has to read from the first frame through the
-/// second burst of stripes in one stretch. The gap between the bursts is longer than the 200 frames
-/// from which a worker tries to skip it. That worker calls the progress while the other one waits.
-#[test]
-fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
-    let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
+/// Writes a video whose two bursts of stripes are further apart than the analysis keeps frames, with
+/// the pictures `first` ahead of them. The grey frames are all the same, so the replay has to read
+/// through the second burst in one stretch. The gap between the bursts is longer than the 200 frames
+/// from which a worker tries to skip it.
+fn stripes_far_apart(path: &Path, first: &[Picture]) {
     let still = Picture::filled(128, 64, GREY);
     let stripes: Vec<Picture> = (0..6)
         .map(|step| {
@@ -436,14 +435,82 @@ fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
     let pictures: Vec<&Picture> = (0..950)
         .map(|frame| match frame {
             300..355 | 875..930 => &stripes[frame % 6],
-            _ => &still,
+            _ => first.get(frame).unwrap_or(&still),
         })
         .collect();
-    write_apng(&path, 24, pictures.into_iter());
+    write_apng(path, 24, pictures.into_iter());
+}
+
+/// One worker calls the progress while the other one waits.
+#[test]
+fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
+    let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
+    stripes_far_apart(&path, &[]);
 
     let replay = "parallel replay including retries";
     assert_panic_reaches_the_caller(path.clone(), Panics::AtPass(replay));
     assert_panic_reaches_the_caller(path, Panics::AtFrameOf(replay));
+}
+
+/// The frames read by a pass that counts the marked pixels after the analysis.
+#[derive(Default)]
+struct CountedAfterwards {
+    counting: AtomicBool,
+    frames: AtomicU64,
+}
+
+impl Progress for CountedAfterwards {
+    fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
+        let counting = stage == "counting the marked pixels";
+        self.counting.store(counting, Ordering::Relaxed);
+    }
+
+    fn frame(&self) {
+        let counting = u64::from(self.counting.load(Ordering::Relaxed));
+        self.frames.fetch_add(counting, Ordering::Relaxed);
+    }
+}
+
+/// The flashes are so far apart that the frames before each are counted on their own. With 8 threads
+/// or more a part of the video is read again for its stripes. The count then starts when a worker is
+/// done with that, and on one thread after the analysis.
+#[test]
+fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
+    let path = scratch("library-marks-when-a-worker-has-ended").join("flashes-and-stripes.apng");
+    let mut first = vec![Picture::filled(128, 64, GREY); 800];
+    // Each of another size, so that a picture at the place of another one shows.
+    for (at, width) in [(100, 128), (450, 112), (700, 96)] {
+        let flash = [BLACK, WHITE]
+            .map(|colour| Picture::filled(128, 64, GREY).with_rectangle((0, 0, width, 64), colour));
+        for (index, picture) in first[at..at + 12].iter_mut().enumerate() {
+            picture.clone_from(&flash[index % 2]);
+        }
+    }
+    stripes_far_apart(&path, &first);
+    let report = |threads| {
+        let mut options = CheckOptions::default();
+        options.threads = NonZeroUsize::new(threads).expect("at least one thread");
+        options.memory = Some(4_000_000_000);
+        let counted = CountedAfterwards::default();
+        let reports = check_with(&path, &options, &counted, |checked| {
+            let mut html = Vec::new();
+            checked.html().expect("a report")(&mut html).expect("it is written");
+            let html = String::from_utf8(html).expect("text");
+            (checked.report.to_json(), html)
+        })
+        .expect("a verdict");
+        (reports, counted.frames.into_inner())
+    };
+
+    let (alone, counted) = report(1);
+    let marked = alone.1.matches("in white: ").count();
+    assert!(marked >= 3, "{marked} marked pictures");
+    assert!(counted > 0);
+    for threads in [8, 24] {
+        let (other, counted) = report(threads);
+        assert!(alone == other, "{threads} threads: another report");
+        assert_eq!(counted, 0, "{threads} threads: frames counted afterwards");
+    }
 }
 
 #[test]
