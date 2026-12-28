@@ -1,0 +1,13 @@
+name: Docs check
+on: push
+permissions: { contents: read }
+jobs:
+  docs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          set +e; F=0; rustup toolchain install
+          cargo xtask check-adr || F=1; cargo xtask check-wording || F=1; exit $F
