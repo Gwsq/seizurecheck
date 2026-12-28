@@ -4594,7 +4594,7 @@ fn apply_prescanned_group(
     (results, recycled_all)
 }
 
-/// Drops the chains that no exact scan used during the last frames, `frames` of them new, beside the
+/// Drops the chains that no exact search used during the last frames, `frames` of them new, beside the
 /// analysis: giving that much memory back takes a while.
 fn drop_idle_chains(stagings: [&mut Staging; 2], frames: usize, bands: &Bands) {
     for staging in stagings {
@@ -6701,7 +6701,8 @@ mod tests {
     }
 
     /// Compares all rule sets in groups with one frame at a time, whichever scans the analysis sees
-    /// early and however each scan reads its frame. Returns what they find.
+    /// early, however each scan reads its frame, and also when each drops its lists of edges
+    /// afterwards. Returns what they find.
     fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) -> String {
         use super::pattern_async::ScansSeen;
         use crate::analysis::{ParallelAnalyzer, ParallelOptions};

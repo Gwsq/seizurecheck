@@ -1411,8 +1411,8 @@ pub(crate) struct BoundLines {
     pub(super) part_was_too_little: bool,
 }
 
-/// The room for edges, in bytes, that a worker keeps from one frame to the next. The lists of a
-/// calm 1080p frame take about 0.6 MiB, those of a frame full of fine stripes up to 30 MiB.
+/// The room for edges, in bytes, that a worker keeps from one frame to the next. At 1080p that is
+/// room for 29 edges in each row, column and diagonal.
 const EDGE_LISTS_KEPT_BYTES: usize = 2 * 1024 * 1024;
 
 impl BoundLines {
@@ -12638,7 +12638,7 @@ pub(crate) struct Chains {
     changed: Option<[Vec<bool>; 4]>,
     /// Per pixel, what the frame map keeps between directions.
     pub(super) partial: Vec<super::frame_map::Partial>,
-    /// How many directions were scanned with these chains.
+    /// Grows with every search that uses these chains. How far depends on the search.
     scans: u64,
 }
 
@@ -12667,19 +12667,20 @@ pub(crate) struct Staging {
     pub(crate) witness_blocks: Vec<(u32, u32)>,
     /// Reusable fallback pre-scan scratch for pre-trial / async reference witnessing.
     pub(super) witness_scratch: Option<Box<super::detector::PreScanScratch>>,
-    /// The scans of `chains` when they were last looked at, and the frames without one since then.
+    /// What `chains` had counted when they were last looked at, and the frames without a search
+    /// since then.
     scans_seen: u64,
     frames_without_scan: usize,
 }
 
-/// After how many frames in a row without an exact scan the chains go. They are about 70 MiB at
+/// After how many frames in a row without an exact search the chains go. They are about 70 MiB at
 /// 1080p. Few of the frames of a film need one, but those come close together, and new chains cost
-/// as much as a scan.
+/// as much as a search.
 const CHAINS_IDLE_FRAMES: usize = 120;
 
 impl Staging {
     /// Counts `frames` more frames of the first pass, and hands out the chains, for the caller to
-    /// drop, once enough frames came without a scan. The next scan makes new ones.
+    /// drop, once enough frames came without an exact search. The next one makes new chains.
     pub(crate) fn take_idle_chains(&mut self, frames: usize) -> Option<impl Send + use<>> {
         if !crate::trial::get().idle_chains {
             return None;
@@ -12703,6 +12704,8 @@ impl Staging {
     /// `witness_scratch`) while keeping hot `bound_lines` and `tracks` warm for replay.
     pub(crate) fn trim_cold(&mut self) {
         self.chains = None;
+        self.scans_seen = 0;
+        self.frames_without_scan = 0;
         self.samples = Vec::new();
         if self.dot_rows.capacity() > 65_536 {
             self.dot_rows = Vec::new();
@@ -13151,7 +13154,7 @@ impl Chains {
         }
     }
 
-    /// Every scan of a direction starts here, so that it counts as one.
+    /// Every search comes here at least once, so that somebody can tell whether there was one.
     fn start(&mut self, direction: Direction) {
         self.scans += 1;
         self.direction = direction;

@@ -1591,10 +1591,11 @@ pub(super) fn edges_inside(edges: &[EdgeQ], line_length: usize) -> usize {
 }
 
 impl FastRowMajorQ {
-    /// About how many bytes the lists of edges have room for. It asks one lane in eight: lines next
-    /// to each other cross the same stripes, so that their lists are of about the same length.
+    /// About how many bytes the lists of edges have room for. It asks one lane in seven: lines next
+    /// to each other mostly cross the same stripes. A scan of part of the lines leaves out every
+    /// second or third one, so the step must not be a multiple of either.
     pub(super) fn edge_list_bytes(&self) -> usize {
-        const SHARE: usize = 8;
+        const SHARE: usize = 7;
         let lanes = [
             &self.row_lanes,
             &self.col_lanes,
