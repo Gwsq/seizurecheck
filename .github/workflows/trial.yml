@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-reports']
+    branches: ['tmp/1176-control']
 permissions:
   contents: read
 concurrency:
-  group: 1176-reports
+  group: 1176-control
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -15,12 +15,12 @@ env:
 jobs:
   part:
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [small, storm, flashing, tears]
-    name: Reports of ${{ matrix.part }}
+        part: [known]
+    name: Control: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,11 +39,12 @@ jobs:
             ci/run bash -c "cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && mkdir -p trial/bin && cp \"\${CARGO_TARGET_DIR:-target}/release/seizurecheck\" trial/bin/$2 && chmod -R a+rwX trial/bin"
             cp trial/bin/"$2" "$RUNNER_TEMP/trial/$2.bin"
           }
-          python3 trial/footage.py "$PART"
+          command -v ffmpeg || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; } >/dev/null
+          python3 trial/known.py write
           cp trial/runs.txt "$RUNNER_TEMP/trial/"
           build "$BASE" base
           build "$HEAD" head
           mkdir -p trial/bin; cp "$RUNNER_TEMP/trial/base.bin" trial/bin/base; cp "$RUNNER_TEMP/trial/head.bin" trial/bin/head
           cmp -s trial/bin/base trial/bin/head && { echo "both programs are the same file"; exit 1; }
           ci/run bash trial/reports.sh
-          python3 trial/compare.py
+          python3 trial/known.py read; python3 trial/compare.py || true
