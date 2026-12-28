@@ -1250,6 +1250,7 @@ pub(super) const MAX_DEFAULT_IN_FLIGHT: usize = super::batch_all6::ALL6_MAX_BATC
 /// All-6 SDR (`4` bytes/pixel for two quantized `i16` planes) at the queue length used before the
 /// memory change of ADR 0685 (`64` frames on 8 workers, `48` on 4 to 6 workers) while scaling
 /// larger pictures, exact-`u32` fallback paths, and mixed queues strictly within the byte budget.
+#[allow(dead_code)]
 const MAX_IN_FLIGHT_LUM_BYTES: usize = 512 * 1024 * 1024;
 
 /// Default frame-count cap for `max_concurrent` workers (`48` on 4 to 6 workers, `64` on 8

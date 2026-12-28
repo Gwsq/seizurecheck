@@ -1,5 +1,5 @@
 //! Throwaway: which code holds which bytes. Never merged.
-#![allow(unsafe_code, clippy::all, clippy::pedantic, missing_docs)]
+#![allow(warnings, unsafe_code, clippy::all, clippy::pedantic, missing_docs)]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;

@@ -1,5 +1,5 @@
 //! Throwaway: switches from `SC_MEM` ("ahead=8,queue=24") and waiting times. Never merged.
-#![allow(missing_docs, clippy::all, clippy::pedantic)]
+#![allow(warnings, missing_docs, clippy::all, clippy::pedantic)]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
