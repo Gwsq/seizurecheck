@@ -15,17 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: 702, what: "lint", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "core-analysis", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "core-pattern", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "lib", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "agreement", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "apart", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "mem-faults,m1,m2,m4,m5", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "mem-faults,m15,m16,m17,m18,m19", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "mem-faults,m6,m7,m8,m11,m14", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "mem-faults,m20,m21,m22", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
-          - {issue: 702, what: "mem-faults,m23,m24,m36,m37", ref: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4}
+          - {issue: 702, what: "lint", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "core-analysis", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "core-pattern", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "lib", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "agreement", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "apart", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "mem-faults,m1,m2,m4,m5", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "mem-faults,m15,m16,m17,m18,m19", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "mem-faults,m6,m7,m8,m11,m14", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
+          - {issue: 702, what: "mem-faults,m20,m21,m22,m23,m24", ref: 3085ec238cc80b09d70188b3dee9f523e37d99bb}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

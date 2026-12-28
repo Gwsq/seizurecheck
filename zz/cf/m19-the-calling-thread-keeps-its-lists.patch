@@ -1,12 +1,12 @@
 diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-index ec906da..c107efe 100644
+index dbde2518d..4d5036873 100644
 --- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
 +++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-@@ -1659,7 +1659,7 @@ impl AsyncPatternBounds {
+@@ -1651,7 +1651,7 @@ impl AsyncPatternBounds {
                      self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
                  }
                  if self.in_flight == 0 {
--                    drop(self.caller_scratch.go_idle(self.shared.edge_lists_kept));
+-                    drop(self.caller_scratch.go_idle());
 +                    self.caller_scratch.prescan.trim_cold();
                  }
                  return Some(ready);
