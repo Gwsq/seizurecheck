@@ -107,7 +107,8 @@ than 8.
 The longest stretch keeps its 12 threads, and the pools of 6 split their work as well.
 
 * Good, because the replay took 28.6 s in one check, about as long as with equal pools. In that check each worker also
-  had four more threads for its detectors. The option was not measured without them.
+  had four more threads for its detectors. Without them it was only measured on the whole film, where the replay took
+  82.9 s and equal pools took 82.0 s.
 * Bad, because it brought nothing beyond equal pools.
 * Bad, because two divisions stay, and the choice between them still flips.
 
@@ -132,10 +133,18 @@ alternating which division came first. All 12 checks gave the same reports and e
 The whole check was faster by 4.2% with a standard error of 0.2%. Without a forced division, 8 of 14 checks of the
 passage had chosen the unequal one. The other thread counts in the table were not measured.
 
-The gain is measured on this passage only. The whole film ran once with this change and four other speed changes
-together. Its replay took 83.7 s with equal pools, against 84.5 s with unequal ones in one run without the five changes.
-That is too small a difference for one run of each. One of the other changes does extra work beside the replay, so
-these two runs do not show what this change does on the film.
+The whole film gains much less than the passage. One run of each in the night to 2026-12-28, with the same trial build,
+rule sets and reports. A log confirmed each division, and the reports were the same:
+
+| Division | Replay | Whole check | Peak memory |
+| --- | ---: | ---: | ---: |
+| 12 + 6 + 6 | 84.2 s | 968.6 s | 5,248 MiB |
+| 8 + 8 + 8 | 82.0 s | 962.7 s | 5,152 MiB |
+| 12 + 6 + 6, both models always side by side | 82.9 s | 963.9 s | 5,257 MiB |
+
+The limit fixed before these runs was a replay at least 2 s faster. Only equal pools met it, with 2.2 s. That is little
+more than the spread: two runs with 8 + 8 + 8 and four other speed changes took 83.7 s and 85.6 s. One run of each
+therefore does not prove a gain on the film.
 
 Look at it again when the number of workers changes, when a measurement with one model shows that equal pools help there
 too, or when a video turns up whose replay is mostly one stretch.

@@ -456,8 +456,8 @@ sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc)
 reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
 about 15 s. That is an estimate: the film was not measured with these numbers.
 
-With all six rule sets, 8-bit SDR video and pictures of up to 2,100,000 pixels, the three workers get
-equal pools on 24 to 30 threads
+With rule sets of both photometric models, such as all six, 8-bit SDR video and pictures of up to
+2,100,000 pixels, the three workers get equal pools on 24 to 30 threads
 ([ADR 0678](adr/0678-replay-workers-get-equal-pools-when-smaller-ones-cannot-measure-two-models-at-once.md)).
 Before, a stretch that looked much longer than the others got 12 of 24 threads, and the pools of 6
 measured the patterns for the two photometric models one after the other. The same passage, 24 program
@@ -474,12 +474,12 @@ Before this change the first pass left 55 or 67 frames open in one stretch of th
 division. Two checks with the same program could therefore differ by 5 s and several hundred MiB. Look at the division
 before comparing older numbers of this passage.
 
-The gain is measured on this passage only. The whole film ran once with this change and four other speed
-changes together. Its replay took 83.7 s with equal pools, against 84.5 s with unequal ones in one run
-without the five changes. That is too small a difference for one run of each. One of the other changes
-does extra work beside the replay, so these two runs do not show what this change does on the film.
+The whole film gains much less. One run of each in the night to 2026-12-28 with the same trial build, all
+six rule sets and both reports on 24 threads: the replay took 84.2 s with 12 + 6 + 6 and 82.0 s with
+8 + 8 + 8, and the peak was 5,248 and 5,152 MiB. Two runs with 8 + 8 + 8 and four other speed changes took
+83.7 s and 85.6 s, so 2 s are little more than the spread between runs.
 
-Two other changes to the replay were tried on this passage and dropped: see
+Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
 
 #### Full Dominion before version 1.0.0
@@ -4281,19 +4281,21 @@ future work does not repeat dead ends unless the listed assumptions change.
     [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
     caps replay at 3 workers with 4-frame batches to save memory. Two workers cost time with
     6-frame batches too: see [Workers and batches of the replay](#workers-and-batches-of-the-replay).
-    With all six rule sets, 8-bit SDR video and 3 workers on 24 to 30 threads the pools are equal, so
-    that each has at least 8 threads.
+    With rule sets of both photometric models, such as all six, 8-bit SDR video and 3 workers on 24 to
+    30 threads the pools are equal, so that each has at least 8 threads.
 
 * **Threads of their own for the detectors of each replay worker, and fewer frames at a time before a late start.**
   * *Tried:* (a) Gave each of the 3 replay workers 4 more threads that only run its detectors, and let every pool
     measure the two photometric models side by side. (b) The same, with at least 8 threads in each pool. (c) Read 8
-    instead of 32 frames at a time before a late start.
+    instead of 32 frames at a time before a late start. (d) Kept 12 + 6 + 6 and only let every pool measure the two
+    models side by side.
   * *Measured outcome:* Replay of the 580-second passage, all six rule sets, 24 threads, one or two checks for each
     division. With pools of 8 + 8 + 8 it takes 28.0 s without these changes: (b) took 28.3 and 28.7 s, (c) 28.0
     and 28.3 s. With 12 + 6 + 6 it takes 33.7 s: (a) took 28.6 s, (b) with its 12 + 8 + 8 took 28.5 s twice, (c)
-    33.5 s twice.
+    33.5 s twice. (d) was measured on the whole film, one run each: 82.9 s, against 84.2 s with 12 + 6 + 6 as before
+    and 82.0 s with 8 + 8 + 8. The limit fixed beforehand was 2 s less than before, and (d) missed it.
   * *Root cause:* (a) and (b) only make up for what pools of 6 lose, and equal pools do that without more threads.
-    Why (c) changes nothing was not looked into.
+    The same holds for (d). Why (c) changes nothing was not looked into.
   * *Revisit criteria:* Another division of the threads, or a video that spends much of its replay before late starts.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
