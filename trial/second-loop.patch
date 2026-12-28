@@ -5,7 +5,7 @@
                      // Once the two rules part, `lower` and `upper` are those of the wider rule only,
                      // and the narrower one can have an edge where the wider one has none.
 -                    if (PAIR && !lane.synced) || (nh - nl >= limits.change && nl <= limits.dark) {
-+                    if (nh - nl >= limits.change && nl <= limits.dark) {
++                    if nh - nl >= limits.change && nl <= limits.dark {
                          let prev = if t == 0 {
                              if at0 > 0 {
                                  plane[col_base - stride]

@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-1177-text']
+    branches: ['tmp/1177-gamma']
 permissions:
   contents: read
 concurrency:
-  group: lint-1176-1177
+  group: gamma-1177
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -20,10 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
-          - { name: "1176 text", ref: A, part: "text", image: "" }
-          - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
-          - { name: "1177 text", ref: B, part: "text", image: "" }
+          - { name: "1177 plants", ref: B, part: "plants-1177", image: "core-checks" }
+          - { name: "1177 gamma", ref: B, part: "gamma", image: "core-checks" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

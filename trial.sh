@@ -25,11 +25,10 @@ case $1 in
     for name in no-marks peer-marks-stay no-reading; do plant $name "$t step_down light_rows wide_stripes_that_pulse"; done
     plant classes "$t stripes" ;;
   plants-1177)
-    for name in first-loop second-loop; do plant $name "cargo test --locked -p seizurecheck-core --lib each_of_two_rules"; done
-    git checkout -q $base -- crates/seizurecheck-core/src/pattern
-    sed -i '/(16_400, bt709, /d' crates/seizurecheck-core/tests/agreement.rs
-    echo "=== round 20, without the wide picture"
-    c "$t soft_edges" 2>&1 | lines ;;
+    for name in first-loop second-loop; do plant $name "cargo test --locked -p seizurecheck-core --lib each_of_two_rules"; done ;;
+  gamma)
+    git apply trial/probe.patch || exit 9
+    c "cargo test --locked -p seizurecheck-core --release --test agreement soft_edges -- --nocapture" 2>&1 | grep -E "^error|^ +-->|^SCAN|^CLIP|^RESULT|test result|panicked" | uniq -c | cut -c1-900 | head -400 ;;
   cost)
     git apply trial/cost.patch || exit 9
     c "cargo xtask fetch-ffmpeg && cargo xtask real-footage check | tail -3; bash trial/cost.sh" ;;
