@@ -2,29 +2,25 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/footage-1176-1177']
+    branches: ['tmp/1176-reports']
 permissions:
   contents: read
 concurrency:
-  group: footage-1176-1177
+  group: 1176-reports
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  A: 599a081b592298b83cf9c0b3d9737137332202b2
-  B: 23956c2a11ec23c28e87c153ff8b806e91d01b0c
+  BASE: 2d98807690a2967071576f25fc14c6512d8785a7
+  HEAD: 599a081b592298b83cf9c0b3d9737137332202b2
 jobs:
   part:
     runs-on: ubuntu-26.04
-    timeout-minutes: 240
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: "1176 clips", ref: A, part: "clips check", image: "" }
-          - { name: "1176 film", ref: A, part: "clips tears_of_steel_720p.mov", image: "" }
-          - { name: "1177 clips", ref: B, part: "clips check", image: "" }
-          - { name: "1177 film", ref: B, part: "clips tears_of_steel_720p.mov", image: "" }
-    name: ${{ matrix.name }}
+        part: [small, storm, flashing, tears]
+    name: Reports of ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,12 +28,22 @@ jobs:
           fetch-depth: 0
       - env:
           PART: ${{ matrix.part }}
-          REF: ${{ matrix.ref }}
-          SEIZURECHECK_CONTAINER_TARGET: ${{ matrix.image }}
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
+          set -euo pipefail
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          cp -r trial trial.sh "$RUNNER_TEMP/"
-          git checkout -q --detach "${!REF}"
-          cp -r "$RUNNER_TEMP/trial" "$RUNNER_TEMP/trial.sh" .
-          bash trial.sh $PART
+          cp -r trial "$RUNNER_TEMP/"
+          build() {
+            git checkout -q --detach "$1"; cp -r "$RUNNER_TEMP/trial" .
+            [ "$2" = base ] || git apply trial/cost.patch
+            ci/run bash -c "cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && mkdir -p trial/bin && cp \"\${CARGO_TARGET_DIR:-target}/release/seizurecheck\" trial/bin/$2 && chmod -R a+rwX trial/bin"
+            cp trial/bin/"$2" "$RUNNER_TEMP/trial/$2.bin"
+          }
+          python3 trial/footage.py "$PART"
+          cp trial/runs.txt "$RUNNER_TEMP/trial/"
+          build "$BASE" base
+          build "$HEAD" head
+          mkdir -p trial/bin; cp "$RUNNER_TEMP/trial/base.bin" trial/bin/base; cp "$RUNNER_TEMP/trial/head.bin" trial/bin/head
+          cmp -s trial/bin/base trial/bin/head && { echo "both programs are the same file"; exit 1; }
+          ci/run bash trial/reports.sh
+          python3 trial/compare.py
