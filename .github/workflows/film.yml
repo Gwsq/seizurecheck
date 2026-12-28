@@ -19,12 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 3
+          fetch-depth: 5
           persist-credentials: false
       - name: Revert cap6 for matched base build
         if: matrix.variant == 'base'
         run: |
-          git checkout HEAD~2 -- \
+          git checkout HEAD~4 -- \
             crates/seizurecheck-core/src/analysis.rs \
             crates/seizurecheck-core/src/analysis/replay.rs \
             crates/seizurecheck-core/src/pattern/detector.rs
