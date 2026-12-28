@@ -9,10 +9,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { v: after, t: exp_smallest, s: '1..2' }
-          - { v: after, t: exp_verdicts, s: '1..2' }
-          - { v: after, t: exp_verdicts, s: '1000000..1000001' }
-          - { v: v0.7.1, t: exp_smallest, s: '1..2' }
+          - { v: after, t: exp_command_order, s: '2000000..2000001' }
+          - { v: after, t: exp_command_order, s: '3000000..3000001' }
+          - { v: after, t: exp_command_order, s: '4000000..4000001' }
+          - { v: after, t: exp_command_order, s: '5000000..5000001' }
+          - { v: after, t: exp_command_order, s: '6000000..6000001' }
+          - { v: after, t: exp_command_order, s: '7000000..7000001' }
+          - { v: v0.7.1, t: exp_command_order, s: '2000000..2000001' }
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env: { RUSTFLAGS: --cap-lints=warn }

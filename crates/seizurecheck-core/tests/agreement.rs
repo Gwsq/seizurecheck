@@ -350,9 +350,19 @@ fn exp_orders() {
 
 type Raw = first_batch::Raw;
 
+/// Which case is looked for: ITU-R first and NHK/JBA different, as in the command, or the other way.
+static COMMAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 0: any difference, 1: another verdict.
+static VERDICT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn order() -> [seizurecheck_core::rule_set::RuleSet; 2] {
+    let itu = seizurecheck_core::rule_set::ITU_R_BT1702_3;
+    if COMMAND.load(Ordering::Relaxed) { [itu, NHK_JBA_2020] } else { [NHK_JBA_2020, itu] }
+}
+
 fn wrong_itu(raw: &Raw) -> bool {
-    let pairs = ways::pair(&raw.frames(), [NHK_JBA_2020, seizurecheck_core::rule_set::ITU_R_BT1702_3]);
-    pairs[1].0 != pairs[1].1
+    let pairs = ways::pair(&raw.frames(), order());
+    if VERDICT.load(Ordering::Relaxed) { pairs[1].0.verdict != pairs[1].1.verdict } else { pairs[1].0 != pairs[1].1 }
 }
 
 /// Fewer frames, a smaller picture, no colour and fewer greys, as long as the result differs.
@@ -415,7 +425,7 @@ fn show(raw: &Raw) {
         for (text, count) in rows.iter().take(14) { println!("SHOW {at}: {count} x {text}"); }
         if rows.len() > 14 { println!("SHOW {at}: {} kinds of rows", rows.len()); }
     }
-    for (got, wanted) in ways::pair(&raw.frames(), [NHK_JBA_2020, seizurecheck_core::rule_set::ITU_R_BT1702_3]) {
+    for (got, wanted) in ways::pair(&raw.frames(), order()) {
         println!("SHOW {} together {:?} {:?}", wanted.rule_set.short_name, got.verdict, got.pattern);
         println!("SHOW {} alone    {:?} {:?}", wanted.rule_set.short_name, wanted.verdict, wanted.pattern);
     }
@@ -472,5 +482,51 @@ fn exp_verdicts() {
             println!("SHOW ---- {key}");
             show(&Raw::stripes(&mut random));
         }
+    }
+}
+
+/// Throwaway: the order of the command only, on many clips, then the smallest clip of each kind.
+#[test]
+#[ignore = "throwaway"]
+fn exp_command_order() {
+    COMMAND.store(true, Ordering::Relaxed);
+    let clip_of = |seed: u64| {
+        let mut random = scenes::Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        for _ in 0..4 { random.below(2); }
+        Raw::stripes(&mut random)
+    };
+    let known = clip_of(1_008_723);
+    if wrong_itu(&known) { println!("SHOW ---- seed 1008723"); show(&smallest(known)); }
+    let seeds = many_seeds();
+    let next = AtomicU64::new(seeds.start);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1500);
+    let found = std::sync::Mutex::new(std::collections::BTreeMap::<String, (usize, usize, u64)>::new());
+    let all = AtomicU64::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while std::time::Instant::now() < until {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    let frames = clip_of(seed).frames();
+                    all.fetch_add(1, Ordering::Relaxed);
+                    let (got, wanted) = ways::pair(&frames, order()).pop().unwrap();
+                    if got == wanted { continue; }
+                    let key = format!("together {:?} alone {:?}", got.verdict, wanted.verdict);
+                    println!("SEED {seed} {} frames: {key}", frames.len());
+                    let mut found = found.lock().unwrap();
+                    let entry = found.entry(key).or_insert((0, usize::MAX, 0));
+                    entry.0 += 1;
+                    if frames.len() < entry.1 { entry.1 = frames.len(); entry.2 = seed; }
+                }
+            });
+        }
+    });
+    println!("COUNT {} clips", all.into_inner());
+    for (key, (count, _, seed)) in found.into_inner().unwrap() {
+        println!("COUNT {count} {key}");
+        let words: Vec<&str> = key.split(' ').collect();
+        VERDICT.store(words[1] != words[3], Ordering::Relaxed);
+        println!("SHOW ---- {key}, seed {seed}");
+        show(&smallest(clip_of(seed)));
     }
 }
