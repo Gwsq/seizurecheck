@@ -522,6 +522,19 @@ order was not alternated, and the figures say nothing about the time on 24 proce
 With 4 decoded frames waiting for each worker instead of 8, the peak stayed the same (2,233 against 2,231 MiB, 1,641
 against 1,635 MiB). The replay took 44.2 against 43.0 s and 34.8 against 35.4 s, one check each.
 
+The same on the 580-second passage above, 24 threads, all six rule sets, both reports, `--memory 32GB`, one check each on
+2026-12-28 with another trial build (musl, mimalloc 3.7.2) that holds more of the changes planned for 1.0.0. All
+three checks ended with exit code `1` and wrote the same two reports. Other programs ran beside them, with a load of 53
+to 74 at the start and end of the checks, so the elapsed times are left out. The peak RSS is the kernel's own figure. The
+peaks of the two parts were read about five times a second and can be too low. In the third check 538 MiB went to the swap
+file, so all its peaks may be too low:
+
+| Batch | Peak RSS | Peak of the first pass | Peak of the replay | Processor time | Minor faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4,755 MiB | 4,014 MiB | 4,721 MiB | 2,435 s | 27.1 M |
+| **2** | 4,125 MiB | 4,065 MiB | 4,124 MiB | 2,456 s | 21.7 M |
+| 2, 4 decoded frames waiting instead of 8 | 4,166 MiB | 4,011 MiB | 4,063 MiB | 2,434 s | 22.2 M |
+
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
 
