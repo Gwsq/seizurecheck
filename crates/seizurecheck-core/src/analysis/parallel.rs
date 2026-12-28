@@ -1335,18 +1335,31 @@ impl ParallelAnalyzer {
             .collect()
     }
 
-    /// The failures of the limits on flashes that the frames offered so far have shown, for each
-    /// rule set in the requested order. The frames that wait for later ones can still change them,
-    /// and so can the areas of saturated red that the replay works out exactly. A pattern can't.
-    #[must_use]
-    pub fn flash_failures_so_far(&self) -> Vec<FlashFailures> {
+    /// The failures of the limits on flashes that the first pass has shown, for each rule set in the
+    /// requested order, once that pass is over. The frames that waited for later ones can still change
+    /// them. A pattern can't.
+    ///
+    /// `None` when the replay reads frames for the exact areas of saturated red. These can change the
+    /// failures too, and the replay makes a reader for them that it drops before any worker starts.
+    /// Ends the first pass: offering frames afterwards returns
+    /// [`AnalysisError::Pass1BuffersReleased`].
+    pub fn flash_failures_before_the_replay(&mut self) -> Option<Vec<FlashFailures>> {
+        self.mark_first_pass_ended();
+        let waits_for_red = self.analyzers.iter_mut().any(|analyzer| {
+            // This also works out what is left to read.
+            analyzer.pending_replay_stretch_count() > 0
+                && analyzer.lazy_red_pending_stretch_count() > 0
+        });
+        if waits_for_red {
+            return None;
+        }
         let mut found: Vec<FlashFailures> = self
             .analyzers
             .iter()
             .flat_map(Analyzer::flash_failures_so_far)
             .collect();
         found.sort_by_key(|found| self.order.iter().position(|&id| id == found.rule_set.id));
-        found
+        Some(found)
     }
 
     /// Allows a shortened pass when the caller can replay any remaining stretches.

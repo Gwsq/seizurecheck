@@ -471,29 +471,15 @@ impl Progress for CountedAfterwards {
     }
 }
 
-/// The flashes are so far apart that the frames before each are counted on their own. All of them come
-/// before the stripes: a flash between the two bursts would let the replay start there, and the
-/// frames from there on are few enough to be still in memory. With 8 threads or more a part of the
-/// video is read again for its stripes. The count then starts when a worker is done with that. On one
-/// thread it starts after the analysis, and the report is written when it is over. On four it runs
-/// while the report is written.
-#[test]
-fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
-    let path = scratch("library-marks-when-a-worker-has-ended").join("flashes-and-stripes.apng");
-    let mut first = vec![Picture::filled(128, 64, GREY); 300];
-    // Each of another size, so that a picture at the place of another one shows.
-    for (at, width) in [(10, 128), (110, 112), (210, 96)] {
-        let flash = [BLACK, WHITE]
-            .map(|colour| Picture::filled(128, 64, GREY).with_rectangle((0, 0, width, 64), colour));
-        for (index, picture) in first[at..at + 12].iter_mut().enumerate() {
-            picture.clone_from(&flash[index % 2]);
-        }
-    }
-    stripes_far_apart(&path, &first);
-    let report = |threads, memory| {
-        let mut options = CheckOptions::default();
-        options.threads = NonZeroUsize::new(threads).expect("at least one thread");
-        options.memory = Some(memory);
+/// The JSON and HTML reports of the video at `path`, how many frames were counted for its marked pixels
+/// before the report was written, and how many while it was.
+fn both_reports(path: &Path, threads: usize, memory: u64) -> ((String, String), u64, u64) {
+    let mut options = CheckOptions::default();
+    options.threads = NonZeroUsize::new(threads).expect("at least one thread");
+    options.memory = Some(memory);
+    let (path, (sender, ended)) = (path.to_owned(), mpsc::channel());
+
+    thread::spawn(move || {
         let counted = CountedAfterwards::default();
         let (reports, beside) = check_with(&path, &options, &counted, |checked| {
             let mut html = Vec::new();
@@ -503,17 +489,47 @@ fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
             (reports, checked.frames_counted_beside_the_report())
         })
         .expect("a verdict");
-        (reports, counted.frames.into_inner(), beside)
-    };
+        let _ = sender.send((reports, counted.frames.into_inner(), beside));
+    });
 
-    let (enough, little) = (4_000_000_000, 300_000_000);
-    let (alone, before, beside) = report(1, enough);
+    ended
+        .recv_timeout(Duration::from_secs(300))
+        .expect("the check ends with a report")
+}
+
+/// The first 300 frames in grey with three flashes. They are so far apart that the frames before
+/// each are counted on their own. All of them come before the stripes: a flash between the two bursts
+/// would let the replay start there, and the frames from there on are few enough to be still in memory.
+fn three_flashes() -> Vec<Picture> {
+    let mut pictures = vec![Picture::filled(128, 64, GREY); 300];
+    // Each of another size, so that a picture at the place of another one shows.
+    for (at, width) in [(10, 128), (110, 112), (210, 96)] {
+        let flash = [BLACK, WHITE]
+            .map(|flash| Picture::filled(128, 64, GREY).with_rectangle((0, 0, width, 64), flash));
+        for (index, picture) in pictures[at..at + 12].iter_mut().enumerate() {
+            picture.clone_from(&flash[index % 2]);
+        }
+    }
+    pictures
+}
+
+const ENOUGH: u64 = 4_000_000_000;
+
+/// With 8 threads or more a part of the video is read again for its stripes. The count then starts when
+/// a worker is done with that. On one thread it starts after the analysis, and the report is written
+/// when it is over. On four it runs while the report is written.
+#[test]
+fn marked_pixels_counted_when_a_replay_worker_has_ended_give_the_same_report() {
+    let path = scratch("library-marks-when-a-worker-has-ended").join("flashes-and-stripes.apng");
+    stripes_far_apart(&path, &three_flashes());
+
+    let (alone, before, beside) = both_reports(&path, 1, ENOUGH);
     let marked = alone.1.matches("in white: ").count();
     assert!(marked >= 3, "{marked} marked pictures");
     assert!(before > 0);
     assert_eq!(beside, 0);
-    for (threads, memory) in [(4, enough), (8, enough), (24, enough), (8, little)] {
-        let (other, before, beside) = report(threads, memory);
+    for (threads, memory) in [(4, ENOUGH), (8, ENOUGH), (24, ENOUGH), (8, 300_000_000)] {
+        let (other, before, beside) = both_reports(&path, threads, memory);
         let run = format!("{threads} threads, {memory} bytes");
         assert!(alone == other, "{run}: another report");
         assert_eq!(before, 0, "{run}: the report waited for frames");

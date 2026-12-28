@@ -204,7 +204,7 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64
     analyzer.replay_recent(None, |_, _| {});
     analyzer.allow_retry();
     analyzer.release_pass1_buffers_if_ready();
-    let ahead = analyzer.flash_failures_so_far();
+    let ahead = analyzer.flash_failures_before_the_replay();
     let read = |(): &mut (),
                 first: u64,
                 last: u64,
@@ -221,7 +221,9 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame], known_ahead: &mut u64
     if analyzer.replay_parallel(None, 2, || (), read) {
         let analysis = analyzer.finish(None).expect("frames");
         let analysis = analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
-        *known_ahead += assert_known_ahead(&ahead, &analysis, frames.len());
+        if let Some(ahead) = ahead {
+            *known_ahead += assert_known_ahead(&ahead, &analysis, frames.len());
+        }
         return analysis;
     }
     replay_and_finish(analyzer, rule_sets, frames)

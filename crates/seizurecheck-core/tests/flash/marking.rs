@@ -440,7 +440,9 @@ fn known_before_the_end(definition: &VideoDefinition, colour: ColourDescription)
             }
         })
         .expect("a feed");
-    let known = analyzer.flash_failures_so_far();
+    let known = analyzer
+        .flash_failures_before_the_replay()
+        .expect("no red waits for a replay");
     let analysis = analyzer.finish(None).expect("frames").expect("no pattern");
     let wanted = to_mark(&analysis);
     let known: Vec<ToMark> = known
