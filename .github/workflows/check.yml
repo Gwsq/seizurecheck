@@ -1,0 +1,42 @@
+name: Schema version
+on: push
+permissions: { contents: read }
+jobs:
+  report:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install && rustup component add rustfmt clippy
+      - run: |
+          set +e; F=0
+          cargo fmt --all --check || F=1; cargo test --locked --no-fail-fast -p seizurecheck-report || F=1; cargo clippy --locked -p seizurecheck-report --all-targets -- -D warnings || F=1; exit $F
+  docs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - run: |
+          set +e; F=0
+          cargo xtask check-adr || F=1; cargo xtask check-wording || F=1; npm ci --ignore-scripts --prefix ci/npm || F=1; OPENSPEC_TELEMETRY=0 ci/npm/node_modules/.bin/openspec validate --all --strict || F=1; exit $F
+  command:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env: { FFMPEG_DIR: /tmp/ffmpeg }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          python3 - > pin <<'X'
+          import tomllib
+          p=tomllib.load(open('crates/seizurecheck-decode/ffmpeg-pin.toml','rb')); t='x86_64-unknown-linux-gnu'
+          print(p['url'].replace('{release}',p['release']).replace('{target}',t), p['sha3-256'][t])
+          X
+          read -r url sum < pin; curl -sSfL --retry 5 -o ff.tar.xz "$url"
+          [ "$(openssl dgst -sha3-256 -r ff.tar.xz | cut -d' ' -f1)" = "$sum" ]
+          mkdir /tmp/ffmpeg; tar xJf ff.tar.xz -C /tmp/ffmpeg; [ -d /tmp/ffmpeg/include ] || { d=$(dirname "$(find /tmp/ffmpeg -type d -name include | head -1)"); mv "$d"/* /tmp/ffmpeg/; }
+          rustup toolchain install
+      - run: cargo test --locked --no-fail-fast -p seizurecheck-cli --test reports --test pipeline
