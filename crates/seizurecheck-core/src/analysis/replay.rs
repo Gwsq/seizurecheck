@@ -5586,6 +5586,22 @@ impl HalfPoolSlots {
     }
 }
 
+/// A batch that is being measured, or is measured and waits for the detectors.
+struct BatchAhead {
+    result: mpsc::Receiver<super::PrecomputedReplayBatch>,
+    frames: u64,
+    /// The frames of it that can become a picture of the report.
+    retained: Vec<(u32, Arc<Frame>)>,
+}
+
+/// Has a batch measured on the given pool and returns without waiting for it.
+type StartBatch<'a> = dyn Fn(
+        super::PreparedReplayBatch<'static>,
+        &Arc<Bands>,
+    ) -> mpsc::Receiver<super::PrecomputedReplayBatch>
+    + Sync
+    + 'a;
+
 /// Per-worker graduated thread-pool selector (`active >= 3 -> worker` or priority slot 0,
 /// `active == 2 -> half`, `active <= 1 -> shared`).
 struct WorkerBands<'a> {
@@ -7072,7 +7088,7 @@ impl Analyzer {
                 let batch_cap = if can_batch { REPLAY_BATCH_FRAMES } else { 1 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
-                let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;
+                let mut ahead: Option<BatchAhead> = None;
                 let mut pending_pretrial: Vec<(u32, Option<Arc<Frame>>, u16)> = Vec::new();
                 let mut still_tracker = capture.map(|cap| {
                     ReplayStillTracker::new(&pattern_rule_specs, gate, timeline, frame_px, cap)
@@ -7624,7 +7640,8 @@ impl Analyzer {
                 };
 
                 let flush_pending = |pending_batch: &mut Vec<(u32, Frame, u16)>,
-                                     ready_batch: &mut Option<super::PrecomputedReplayBatch>,
+                                     ahead: &mut Option<BatchAhead>,
+                                     start: &StartBatch<'_>,
                                      is_last_batch: bool,
                                      fresh: &mut Analyzer,
                                      kept: &mut Vec<Replayed>,
@@ -7641,143 +7658,13 @@ impl Analyzer {
                         active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
-                    if pending_batch.is_empty() {
-                        if is_last_batch && let Some(prev_ready) = ready_batch.take() {
-                            return consume_ready(
-                                prev_ready,
-                                step_bands,
-                                fresh,
-                                kept,
-                                replayed,
-                                still_tracker,
-                                measured_end,
-                                needs_retry,
-                                still_skip_retry,
-                                failed,
-                                spare_cap,
-                            );
-                        }
-                        return true;
-                    }
                     let batch_has_deadline = first_entry_due.is_some_and(|(req, dl)| {
                         pending_batch
                             .iter()
                             .any(|&(num, _, _)| num + 1 == dl || num == req)
                     });
-                    if let Some(prev_ready) = ready_batch.take() {
-                        let prev_len = u64::try_from(prev_ready.meta.len()).unwrap_or(0);
-                        let mut retained: Vec<(u32, Arc<Frame>, u16)> = Vec::new();
-                        let entries: Vec<super::ReplayBatchEntry<'_>> = if still_tracker.is_some() {
-                            retained = pending_batch
-                                .drain(..)
-                                .map(|(num, frame, bits)| (num, Arc::new(frame), bits))
-                                .collect();
-                            retained
-                                .iter()
-                                .map(|(num, frame, bits)| {
-                                    let current = plan_waits_for(*num);
-                                    super::ReplayBatchEntry {
-                                        number: *num,
-                                        frame: super::BatchFrame::Borrowed(frame.as_ref()),
-                                        current,
-                                        needs_area: plan_waits_for(*num - 1),
-                                        presence_bits: *bits,
-                                        still_skip_mode: still_mode_for(*num, current),
-                                    }
-                                })
-                                .collect()
-                        } else {
-                            pending_batch
-                                .drain(..)
-                                .map(|(num, frame, bits)| {
-                                    let current = plan_waits_for(num);
-                                    super::ReplayBatchEntry {
-                                        number: num,
-                                        frame: super::BatchFrame::Owned(frame),
-                                        current,
-                                        needs_area: plan_waits_for(num - 1),
-                                        presence_bits: bits,
-                                        still_skip_mode: still_mode_for(num, current),
-                                    }
-                                })
-                                .collect()
-                        };
-                        let Ok(prepared_next) = fresh.prepare_replay_batch(
-                            entries,
-                            prev_len,
-                            allow_dual_split,
-                            Some(step_bands),
-                        ) else {
-                            fresh.recycle_precomputed_replay_batch(prev_ready, Some(spare_cap));
-                            *failed = true;
-                            return false;
-                        };
-                        // Overlap Phase 2 of batch B with Phase 1 of batch B+1 inside this worker's
-                        // selected `step_bands` pool (isolated when `my_worker_threads >= 3`,
-                        // shared on low-core runs).
-                        let (p2_ok, pre_next) = step_bands.join(
-                            || {
-                                consume_ready(
-                                    prev_ready,
-                                    step_bands,
-                                    fresh,
-                                    kept,
-                                    replayed,
-                                    still_tracker,
-                                    measured_end,
-                                    needs_retry,
-                                    still_skip_retry,
-                                    failed,
-                                    spare_cap,
-                                )
-                            },
-                            || {
-                                Analyzer::run_precompute_replay_batch(
-                                    prepared_next,
-                                    step_bands,
-                                    worker_scratch_pool,
-                                    max_worker_pool,
-                                    Some(verify),
-                                )
-                            },
-                        );
-                        if !p2_ok {
-                            fresh.recycle_precomputed_replay_batch(pre_next, Some(spare_cap));
-                            return false;
-                        }
-                        if !pre_next.verify_ok {
-                            fresh.recycle_precomputed_replay_batch(pre_next, Some(spare_cap));
-                            *failed = true;
-                            return false;
-                        }
-                        if let Some(tracker) = still_tracker.as_mut() {
-                            for (num, frame, _) in retained {
-                                if plan_waits_for(num) {
-                                    tracker.note_frame(num, frame);
-                                }
-                            }
-                        }
-                        if is_last_batch || !can_pipeline || batch_has_deadline {
-                            return consume_ready(
-                                pre_next,
-                                step_bands,
-                                fresh,
-                                kept,
-                                replayed,
-                                still_tracker,
-                                measured_end,
-                                needs_retry,
-                                still_skip_retry,
-                                failed,
-                                spare_cap,
-                            );
-                        }
-                        *ready_batch = Some(pre_next);
-                        return true;
-                    }
-                    if pending_batch.len() == 1
-                        && (is_last_batch || !can_pipeline || batch_has_deadline)
-                    {
+                    let take_over_all = is_last_batch || !can_pipeline || batch_has_deadline;
+                    if ahead.is_none() && pending_batch.len() == 1 && take_over_all {
                         let (num, frame, bits) = pending_batch.pop().expect("len == 1");
                         if !verify(u64::from(num - 1), &frame) {
                             *failed = true;
@@ -7848,86 +7735,127 @@ impl Analyzer {
                         }
                         return true;
                     }
-                    let mut retained: Vec<(u32, Arc<Frame>, u16)> = Vec::new();
-                    let entries: Vec<super::ReplayBatchEntry<'_>> = if still_tracker.is_some() {
-                        retained = pending_batch
-                            .drain(..)
-                            .map(|(num, frame, bits)| (num, Arc::new(frame), bits))
-                            .collect();
-                        retained
-                            .iter()
-                            .map(|(num, frame, bits)| {
-                                let current = plan_waits_for(*num);
-                                super::ReplayBatchEntry {
-                                    number: *num,
-                                    frame: super::BatchFrame::Borrowed(frame.as_ref()),
-                                    current,
-                                    needs_area: plan_waits_for(*num - 1),
-                                    presence_bits: *bits,
-                                    still_skip_mode: still_mode_for(*num, current),
-                                }
-                            })
-                            .collect()
-                    } else {
-                        pending_batch
+                    let mut new = None;
+                    if !pending_batch.is_empty() {
+                        let mut retained = Vec::new();
+                        let entries: Vec<super::ReplayBatchEntry<'static>> = pending_batch
                             .drain(..)
                             .map(|(num, frame, bits)| {
                                 let current = plan_waits_for(num);
+                                let frame = if still_tracker.is_some() && current {
+                                    let frame = Arc::new(frame);
+                                    retained.push((num, Arc::clone(&frame)));
+                                    super::BatchFrame::Shared(frame)
+                                } else {
+                                    super::BatchFrame::Owned(frame)
+                                };
                                 super::ReplayBatchEntry {
                                     number: num,
-                                    frame: super::BatchFrame::Owned(frame),
+                                    frame,
                                     current,
                                     needs_area: plan_waits_for(num - 1),
                                     presence_bits: bits,
                                     still_skip_mode: still_mode_for(num, current),
                                 }
                             })
-                            .collect()
-                    };
-                    let Ok(prepared) =
-                        fresh.prepare_replay_batch(entries, 0, allow_dual_split, Some(step_bands))
-                    else {
-                        *failed = true;
-                        return false;
-                    };
-                    let pre = Analyzer::run_precompute_replay_batch(
-                        prepared,
-                        step_bands,
-                        worker_scratch_pool,
-                        max_worker_pool,
-                        Some(verify),
-                    );
-                    if !pre.verify_ok {
-                        fresh.recycle_precomputed_replay_batch(pre, Some(spare_cap));
-                        *failed = true;
-                        return false;
+                            .collect();
+                        let frames = u64::try_from(entries.len()).unwrap_or(0);
+                        let before = ahead.as_ref().map_or(0, |batch| batch.frames);
+                        let Ok(prepared) = fresh.prepare_replay_batch(
+                            entries,
+                            before,
+                            allow_dual_split,
+                            Some(step_bands),
+                        ) else {
+                            *failed = true;
+                            return false;
+                        };
+                        new = Some((prepared, frames, retained));
                     }
-                    if let Some(tracker) = still_tracker.as_mut() {
-                        for (num, frame, _) in retained {
-                            if plan_waits_for(num) {
+                    let begin = |(prepared, frames, retained)| BatchAhead {
+                        result: start(prepared, &step_bands_arc),
+                        frames,
+                        retained,
+                    };
+                    loop {
+                        if new.is_none() && !take_over_all {
+                            return true;
+                        }
+                        let Some(batch) = ahead.take() else {
+                            *ahead = new.take().map(begin);
+                            if ahead.is_none() {
+                                return true;
+                            }
+                            continue;
+                        };
+                        // Usually it is measured by now, and the new one starts beside the detectors.
+                        // Otherwise the new one starts at once, so that no thread waits.
+                        let mut measured = batch.result.try_recv().ok();
+                        if measured.is_none() {
+                            *ahead = new.take().map(begin);
+                            measured = batch.result.recv().ok();
+                        }
+                        let Some(measured) = measured else {
+                            // Its thread panicked, and the scope passes that on.
+                            *failed = true;
+                            return false;
+                        };
+                        if !measured.verify_ok {
+                            fresh.recycle_precomputed_replay_batch(measured, Some(spare_cap));
+                            *failed = true;
+                            return false;
+                        }
+                        if let Some(tracker) = still_tracker.as_mut() {
+                            for (num, frame) in batch.retained {
                                 tracker.note_frame(num, frame);
                             }
                         }
+                        let (go_on, started) = step_bands.join(
+                            || {
+                                consume_ready(
+                                    measured,
+                                    step_bands,
+                                    fresh,
+                                    kept,
+                                    replayed,
+                                    still_tracker,
+                                    measured_end,
+                                    needs_retry,
+                                    still_skip_retry,
+                                    failed,
+                                    spare_cap,
+                                )
+                            },
+                            || new.take().map(begin),
+                        );
+                        *ahead = ahead.take().or(started);
+                        if !go_on {
+                            return false;
+                        }
                     }
-                    if !is_last_batch && can_pipeline && !batch_has_deadline {
-                        *ready_batch = Some(pre);
-                        return true;
-                    }
-                    consume_ready(
-                        pre,
-                        step_bands,
-                        fresh,
-                        kept,
-                        replayed,
-                        still_tracker,
-                        measured_end,
-                        needs_retry,
-                        still_skip_retry,
-                        failed,
-                        spare_cap,
-                    )
                 };
                 let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
+                let own_bands = Arc::clone(&worker_bands.worker);
+                own_bands.scope_in_place(|scope| {
+                let start = |prepared: super::PreparedReplayBatch<'static>, bands: &Arc<Bands>| {
+                    let (done, result) = mpsc::sync_channel(1);
+                    let bands = Arc::clone(bands);
+                    let measure = move || {
+                        // Nobody waits for it any more when the worker has stopped.
+                        let _ = done.send(Analyzer::run_precompute_replay_batch(
+                            prepared,
+                            &bands,
+                            worker_scratch_pool,
+                            max_worker_pool,
+                            Some(verify),
+                        ));
+                    };
+                    match scope {
+                        Some(scope) => scope.spawn(move |_| measure()),
+                        None => measure(),
+                    }
+                    result
+                };
                 read_stretch(
                     reader,
                     u64::from(first - 1),
@@ -8083,7 +8011,8 @@ impl Analyzer {
                             if pending_batch.len() >= batch_cap || number == last {
                                 return flush_pending(
                                     &mut pending_batch,
-                                    &mut ready_batch,
+                                    &mut ahead,
+                                    &start,
                                     number == last,
                                     &mut fresh,
                                     &mut kept,
@@ -8187,11 +8116,12 @@ impl Analyzer {
                 if !failed
                     && !needs_retry
                     && !still_skip_retry
-                    && (!pending_batch.is_empty() || ready_batch.is_some())
+                    && (!pending_batch.is_empty() || ahead.is_some())
                 {
                     flush_pending(
                         &mut pending_batch,
-                        &mut ready_batch,
+                        &mut ahead,
+                        &start,
                         true,
                         &mut fresh,
                         &mut kept,
@@ -8203,9 +8133,10 @@ impl Analyzer {
                         &mut failed,
                     );
                 }
+                });
                 let final_spare_cap = batch_cap;
-                if let Some(unused_ready) = ready_batch.take() {
-                    fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
+                if let Some(Ok(unused)) = ahead.take().map(|batch| batch.result.recv()) {
+                    fresh.recycle_precomputed_replay_batch(unused, Some(final_spare_cap));
                 }
                 fresh.trim_replay_spares(final_spare_cap);
                 let scratches: Vec<_> = fresh
