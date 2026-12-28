@@ -473,7 +473,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md): pixels that turned together share one red history, 4 bytes per pixel and count
 - [ADR 0571](adr/0571-what-the-flash-stages-still-hold-per-pixel.md): what the flash stages still hold per pixel, and why, narrowed by ADR 0680
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
-- [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
+- [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux, narrowed by ADR 0702
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
 - [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file, narrowed by ADR 0397.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
@@ -492,6 +492,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605, ADR 0608, ADR 0672, ADR 0677, ADR 0685 and ADR 0701
 - [ADR 0685](adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md): Pass-1 pattern workers, replay concurrency, chunked scratch fan-out and idle-buffer release tighten the ADR 0404, ADR 0603, ADR 0642 and ADR 0651 limits for the second feature-film memory reduction, narrowed by ADR 0701
 - [ADR 0701](adr/0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): blocks from 128 KiB on get a mapping of their own under glibc, because an arena can refuse a larger one than its spare memory; narrows ADR 0642 and ADR 0685
+- [ADR 0702](adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md): a pattern worker drops the edge lists of a busy frame every 16 frames and when it runs out of work, and the undo lists of the relaxed tier shrink with the batches; narrows ADR 0386
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit

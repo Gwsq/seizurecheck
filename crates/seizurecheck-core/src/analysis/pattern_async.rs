@@ -944,12 +944,19 @@ pub(super) struct PreScanOut {
 /// while avoiding reallocation churn during active stripe bursts.
 const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
 
+/// After how many frames in a row a worker looks at the size of its lists of edges. Few enough that
+/// a busy scene leaves nothing behind for long, and so many that filling new lists costs nothing
+/// next to the frames.
+const EDGE_LISTS_FRAMES: u32 = 16;
+
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
 struct WorkerScratch {
     bands: Bands,
     prescan: PreScanScratch,
     skip_scratch: GroupSkipMasks,
     compact_idle: u32,
+    /// The frames since the last look at the size of the lists of edges.
+    edge_lists_frames: u32,
 }
 
 impl WorkerScratch {
@@ -959,7 +966,17 @@ impl WorkerScratch {
             prescan: PreScanScratch::default(),
             skip_scratch: empty_skip_masks(),
             compact_idle: 0,
+            edge_lists_frames: 0,
         }
+    }
+
+    /// Gives up what only a rare frame needs before the buffers wait for the next one. They can wait
+    /// long: the worker that went idle last is the first to work again. Whoever holds the lock on
+    /// the work gives it back before dropping the lists, which are thousands of blocks.
+    fn go_idle(&mut self) -> Option<impl Send + use<>> {
+        self.prescan.trim_cold();
+        self.edge_lists_frames = 0;
+        self.prescan.take_large_edge_lists()
     }
 }
 
@@ -1634,7 +1651,7 @@ impl AsyncPatternBounds {
                     self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
                 }
                 if self.in_flight == 0 {
-                    self.caller_scratch.prescan.trim_cold();
+                    drop(self.caller_scratch.go_idle());
                 }
                 return Some(ready);
             }
@@ -1699,12 +1716,14 @@ impl Drop for AsyncPatternBounds {
 
 fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            scratch.prescan.trim_cold();
+            _lists = scratch.go_idle();
             work.idle.push(scratch);
             return;
         };
@@ -1712,12 +1731,14 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            scratch.prescan.trim_cold();
+            _lists = scratch.go_idle();
             work.idle.push(scratch);
             return;
         }
@@ -1737,11 +1758,14 @@ const MAX_BURST_IDLE: usize = 2;
 /// returns its warm scratch to `work.burst_idle` so subsequent bursts avoid cold allocations.
 fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
+            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -1756,11 +1780,14 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
+        // Dropped after the lock.
+        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
+            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -1792,6 +1819,11 @@ fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerS
             scratch.compact_idle = 0;
         }
     }
+    scratch.edge_lists_frames += 1;
+    if scratch.edge_lists_frames >= EDGE_LISTS_FRAMES {
+        drop(scratch.prescan.take_large_edge_lists());
+        scratch.edge_lists_frames = 0;
+    }
 }
 
 /// Whether `ps` guarantees `apply_prescanned_bound_inner` (and any agreeing peer via
@@ -1822,6 +1854,7 @@ fn pre_scan_job(shared: &SharedState, mut job: PreScanJob, scratch: &mut WorkerS
         prescan: scratch,
         skip_scratch,
         compact_idle: _,
+        edge_lists_frames: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -2735,6 +2768,163 @@ mod tests {
         run_pre_scan_job(&pool.shared, make_job(65, false), &mut scratch);
         assert!(!scratch.prescan.has_compact());
         assert_eq!(scratch.compact_idle, 0);
+    }
+
+    /// The search of one frame of 640×360 pixels, whose luminance is `plane`.
+    fn job_for_plane(number: u32, plane: &Arc<Vec<u32>>) -> PreScanJob {
+        use super::{BoundStageSnapshot, StagePreScanPlan};
+        use crate::bands::BAND_ROWS;
+        use crate::frame::TimeBase;
+        use crate::pattern::{Band, BoundPlane};
+        use crate::rule_set::{AreaLimit, Comparison, CriticalDifference, Region};
+        use crate::viewing_condition::ViewingCondition;
+
+        let (width, height) = (640_usize, 360_usize);
+        let blocks: Vec<(u32, u32)> = (0..height.div_ceil(BAND_ROWS))
+            .flat_map(|row| (0..width.div_ceil(BAND_ROWS)).map(move |column| (row, column)))
+            .map(|(row, column)| {
+                let values = (row * BAND_ROWS..((row + 1) * BAND_ROWS).min(height))
+                    .flat_map(|y| &plane[y * width + column * BAND_ROWS..][..BAND_ROWS]);
+                values.fold((u32::MAX, 0), |(low, high), &value| {
+                    (low.min(value), high.max(value))
+                })
+            })
+            .collect();
+        let range = blocks.iter().fold((u32::MAX, 0), |range, block| {
+            (range.0.min(block.0), range.1.max(block.1))
+        });
+        PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 30).unwrap(),
+            },
+            offered_end: None,
+            snapshots: vec![BoundStageSnapshot {
+                photometry: 0,
+                luminance: BoundPlane::Exact(Arc::clone(plane)),
+                block_ranges: Arc::new(blocks),
+                range,
+                repeated: false,
+                peer_index: None,
+            }],
+            plans: vec![StagePreScanPlan::Single {
+                stage_idx: 0,
+                critical: CriticalDifference {
+                    least_change_cd_m2: 20,
+                    darker_state_below_cd_m2: Some(160),
+                    bright_state_contrast: None,
+                },
+                band: Band::new(ViewingCondition::Default, 640, 360),
+                least_pairs: 5,
+                checkerboards_exempt: true,
+                skip: None,
+            }],
+            limits: Arc::from([AreaLimit {
+                region: Region::WholeFrame,
+                numerator: 1,
+                denominator: 4,
+                comparison: Comparison::MoreThan,
+            }]),
+            pixels: (width * height) as u64,
+            restart: None,
+            needs_empty_proof: false,
+            allow_sampled: false,
+            prefer_direct_compact: false,
+            clean_release_mask: None,
+        }
+    }
+
+    /// The luminance of a frame of 640×360 pixels: still for `kind` 0, and otherwise stripes of a
+    /// drawn width and direction, noise, or both next to each other.
+    fn drawn_plane(kind: u32, random: &mut impl FnMut() -> u32) -> Arc<Vec<u32>> {
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let stripe = 1 + random() % 9;
+        let across = [(1, 0), (0, 1), (1, 1)][random() as usize % 3];
+        let edge = random() % 640;
+        let plane = (0..360_u32).flat_map(|y| (0..640_u32).map(move |x| (x, y)));
+        let light = plane.map(|(x, y)| {
+            let striped = ((x * across.0 + y * across.1) / stripe).is_multiple_of(2);
+            let noisy = random().is_multiple_of(2);
+            match kind {
+                0 => false,
+                1 => striped,
+                2 => noisy,
+                _ => (x < edge && striped) || (x >= edge && noisy),
+            }
+        });
+        let of = |light| LUMINANCE_UNITS_PER_CD_M2 * if light { 200 } else { 10 };
+        Arc::new(light.map(of).collect())
+    }
+
+    fn random_numbers(mut seed: u32) -> impl FnMut() -> u32 {
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed >> 3
+        }
+    }
+
+    #[test]
+    fn a_worker_drops_the_edge_lists_of_a_busy_frame() {
+        use super::{EDGE_LISTS_FRAMES, WorkerScratch, run_pre_scan_job};
+        let mut random = random_numbers(702);
+        let (busy, calm) = (drawn_plane(2, &mut random), drawn_plane(0, &mut random));
+        let pool = AsyncPatternBounds::new(1, 640, Arc::new(Bands::new(640)), Vec::new());
+        let large = |scratch: &WorkerScratch| {
+            let lines = scratch.prescan.bound_lines.as_ref();
+            lines.expect("a scan ran").has_large_edge_lists()
+        };
+
+        let mut scratch = WorkerScratch::new(640);
+        run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
+        assert!(large(&scratch), "the frame must fill long lists");
+        for number in 2..EDGE_LISTS_FRAMES {
+            run_pre_scan_job(&pool.shared, job_for_plane(number, &calm), &mut scratch);
+        }
+        assert!(large(&scratch), "new lists for each frame would cost time");
+        let last = job_for_plane(EDGE_LISTS_FRAMES, &calm);
+        run_pre_scan_job(&pool.shared, last, &mut scratch);
+        assert!(!large(&scratch));
+
+        // A worker without work may wait for the rest of the video.
+        run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
+        assert!(large(&scratch));
+        assert!(scratch.go_idle().is_some());
+        assert!(!large(&scratch));
+        assert!(scratch.go_idle().is_none());
+    }
+
+    /// Both ways see the same frames, some of them twice in a row in the same buffer.
+    #[test]
+    fn a_search_finds_the_same_after_the_edge_lists_were_dropped() {
+        use super::{WorkerScratch, run_pre_scan_job};
+        let mut random = random_numbers(859);
+        let pool = AsyncPatternBounds::new(1, 640, Arc::new(Bands::new(640)), Vec::new());
+        let mut keeps = WorkerScratch::new(640);
+        let mut drops = WorkerScratch::new(640);
+        let mut plane = drawn_plane(1, &mut random);
+        let mut kinds = std::collections::BTreeSet::new();
+        for number in 0..60 {
+            if number % 4 != 3 {
+                let kind = random() % 4;
+                plane = drawn_plane(kind, &mut random);
+            }
+            let found = [&mut keeps, &mut drops].map(|scratch| {
+                scratch.edge_lists_frames = 0;
+                run_pre_scan_job(&pool.shared, job_for_plane(number, &plane), scratch);
+                let out = pool.rx.try_recv().expect("the search is done");
+                format!("{:?}", out.prescanned)
+            });
+            assert_eq!(found[0], found[1], "frame {number}");
+            // The name of the result, without what it holds.
+            kinds.insert(found[0].split(['(', ' ']).nth(1).map(str::to_owned));
+            if let Some(lines) = drops.prescan.bound_lines.as_mut() {
+                lines.drop_edge_lists();
+            }
+        }
+        assert!(kinds.len() > 1, "the frames must differ in what is found");
     }
 
     #[test]

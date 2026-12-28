@@ -1411,7 +1411,33 @@ pub(crate) struct BoundLines {
     pub(super) part_was_too_little: bool,
 }
 
+/// The room for edges, in bytes, that a worker keeps from one frame to the next. The lists of a
+/// calm 1080p frame take about 0.6 MiB, those of a frame full of fine stripes up to 30 MiB.
+const EDGE_LISTS_KEPT_BYTES: usize = 2 * 1024 * 1024;
+
 impl BoundLines {
+    /// Hands out the lists of edges when a busy frame made them large, for the caller to drop. The
+    /// next scan then starts as in a new `BoundLines`. Call it between two frames only. See
+    /// `docs/adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md`.
+    pub(crate) fn take_large_edge_lists(&mut self) -> Option<impl Send + use<>> {
+        (self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES).then(|| self.take_edge_lists())
+    }
+
+    fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {
+        self.invalidate_rm_q();
+        std::mem::take(&mut self.rm_q)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drop_edge_lists(&mut self) {
+        drop(self.take_edge_lists());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_large_edge_lists(&self) -> bool {
+        self.rm_q.edge_list_bytes() > EDGE_LISTS_KEPT_BYTES
+    }
+
     pub(super) fn invalidate_rm_q(&mut self) {
         self.rm_q.valid_plane_ptr = 0;
         self.rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
