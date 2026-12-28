@@ -1,0 +1,28 @@
+# Experiment: checks of a memory change. Never merged.
+name: Memory round 2
+on:
+  push:
+    branches: [tmp/900-mem-r2]
+permissions:
+  contents: read
+jobs:
+  part:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+      SEIZURECHECK_TEST_MEMORY_MB: 1800
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: docs, run: "ci/run cargo fmt --all --check; ci/run cargo xtask check-adr; ci/run cargo xtask check-wording" }
+          - { name: tier, run: "ci/run cargo test --locked --release -p seizurecheck-core --lib flash::tier" }
+          - { name: clippy, run: "ci/run cargo xtask fetch-ffmpeg; ci/run cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          set -e
+          ${{ matrix.run }}
