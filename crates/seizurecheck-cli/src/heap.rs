@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 pub struct Counted;
-const BIG: usize = 16 * 1024;
+static BIG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(16 * 1024);
 const DEPTH: usize = 40;
 static ON: AtomicBool = AtomicBool::new(false);
 static SMALL: AtomicIsize = AtomicIsize::new(0);
@@ -78,11 +78,11 @@ fn removed(p: *mut u8) {
 }
 fn gained(p: *mut u8, size: usize) {
     if !ON.load(Relaxed) || p.is_null() { return; }
-    if size < BIG { SMALL.fetch_add(size as isize, Relaxed); } else { added(p, size); }
+    if size < BIG.load(Relaxed) { SMALL.fetch_add(size as isize, Relaxed); } else { added(p, size); }
 }
 fn lost(p: *mut u8, size: usize) {
     if !ON.load(Relaxed) { return; }
-    if size < BIG { SMALL.fetch_sub(size as isize, Relaxed); } else { removed(p); }
+    if size < BIG.load(Relaxed) { SMALL.fetch_sub(size as isize, Relaxed); } else { removed(p); }
 }
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; gained(p, l.size()); p }
@@ -101,6 +101,7 @@ pub fn start() {
     let heap = std::env::var("SC_HEAP");
     let Ok(path) = heap.clone().or_else(|_| std::env::var("SC_STATS")) else { return };
     let every: u64 = std::env::var("SC_HEAP_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    if let Some(big) = std::env::var("SC_HEAP_BIG").ok().and_then(|v| v.parse().ok()) { BIG.store(big, Relaxed); }
     ON.store(heap.is_ok(), Relaxed);
     std::thread::spawn(move || {
         INSIDE.with(|i| i.set(true));
