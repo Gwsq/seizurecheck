@@ -11,7 +11,7 @@ concurrency:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   A: 599a081b592298b83cf9c0b3d9737137332202b2
-  B: b8420962dcd74bc5ced6190a7ab374d8bb4042f0
+  B: 23956c2a11ec23c28e87c153ff8b806e91d01b0c
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -20,10 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
-          - { name: "1176 text", ref: A, part: "text", image: "" }
           - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
           - { name: "1177 text", ref: B, part: "text", image: "" }
+          - { name: "1177 wide", ref: B, part: "wide", image: "core-checks" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
