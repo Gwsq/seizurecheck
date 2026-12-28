@@ -156,7 +156,7 @@ impl StrengthUndo {
         }
         let room = self.entries.capacity();
         let kept = (2 * used).max(Self::ROOM_KEPT);
-        if room > kept {
+        if room > kept << 20 {
             self.entries = Vec::with_capacity(kept.max(room / 2));
         }
     }
