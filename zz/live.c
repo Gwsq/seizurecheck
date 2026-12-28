@@ -16,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 extern void *__libc_malloc(size_t), *__libc_calloc(size_t, size_t), *__libc_realloc(void *, size_t), *__libc_memalign(size_t, size_t);
-extern void __libc_free(void *);
+extern void __libc_free(void *); extern void *__libc_stack_end;
 #define BIG 16384
 #define DEPTH 14
 #define SITES 32768
@@ -30,7 +30,10 @@ static struct { _Atomic long v; char pad[56]; } small[64];
 static __thread uintptr_t lo, hi; static __thread int busy, lane = -1; static _Atomic int lanes;
 static int my_lane(void) { if (lane < 0) lane = atomic_fetch_add(&lanes, 1) & 63; return lane; }
 static uint32_t site_of(void) {
-  if (!hi) { busy = 1; pthread_attr_t a; void *b; size_t n; if (!pthread_getattr_np(pthread_self(), &a)) { pthread_attr_getstack(&a, &b, &n); lo = (uintptr_t)b; hi = lo + n; pthread_attr_destroy(&a); } else hi = 1; busy = 0; }
+  /* No pthread_getattr_np here: a block that it takes itself would wait for the lock it holds. The descriptor of a
+   * thread lies at the upper end of its stack, and only the frames from here up to it are read. */
+  if (!hi) hi = getpid() == gettid() ? (uintptr_t)__libc_stack_end : (uintptr_t)pthread_self();
+  lo = (uintptr_t)__builtin_frame_address(0);
   uintptr_t ip[DEPTH] = {0}; uintptr_t f = (uintptr_t)__builtin_frame_address(0); int n = 0; uint64_t h = 1469598103934665603u;
   while (n < DEPTH && f >= lo && f + 16 <= hi && !(f & 7)) { uintptr_t r = ((uintptr_t *)f)[1], up = ((uintptr_t *)f)[0]; if (r < 4096) break; ip[n++] = r; h = (h ^ r) * 1099511628211u; h ^= h >> 29; if (up <= f) break; f = up; }
   if (!h) h = 1;
