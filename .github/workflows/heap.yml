@@ -52,25 +52,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        film: [tears, sintel]
-        turn: [before programs, programs before]
+        film: [tears, sintel, meadow]
+        turn: [before first programs, programs first before]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: programs, path: programs }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: programs, path: before, run-id: 52196534580, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: programs, path: first, run-id: 52204989078, github-token: '${{ github.token }}' }
       - env:
           FILM: ${{ matrix.film }}
           TURN: ${{ matrix.turn }}
         run: |
           set +e -uo pipefail
-          chmod 755 programs/sc before/sc
+          chmod 755 programs/sc before/sc first/sc; T=24
           case $FILM in
             tears) curl -sSfL -o f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov;;
             sintel) curl -sSfL -o f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv;;
+            meadow) git clone -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media media; cp media/clips/big-buck-bunny-meadow-1080p60.mp4 film.mp4; T=4; TURN="$TURN $TURN $TURN";;
           esac
           f=$(ls film.*)
           for d in $TURN; do
-            /usr/bin/time -f "RESULT $d %e s wall, %U user, %S sys, %M KiB, exit %x" $d/sc --threads 24 --memory 17GB --json $d.json --html $d.html $f > $d.txt 2>&1; grep RESULT $d.txt
+            /usr/bin/time -f "RESULT $d %e s wall, %U user, %S sys, %M KiB, exit %x" $d/sc --threads $T --memory 17GB --json $d.json --html $d.html $f > $d.txt 2>&1; grep RESULT $d.txt
           done
-          [ -s before.json ] && cmp before.json programs.json && cmp before.html programs.html && echo "RESULT same reports"
+          [ -s before.json ] && cmp before.json programs.json && cmp before.html programs.html && cmp before.json first.json && cmp before.html first.html && echo "RESULT same reports"
