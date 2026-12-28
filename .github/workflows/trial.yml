@@ -7,11 +7,11 @@ permissions:
   contents: read
 concurrency:
   group: text-1176-1177
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
   A: e5d4437615752e524f0735dfaf24b09403e1f7ec
-  B: 4fef247350cbe5904ce2d8a7a2639aa3fa9a3f33
+  B: 3f7976d6e46ebebafe0bbabc171e67c8d8dac07e
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -20,8 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "1176 text", ref: A, part: "text", image: "" }
-          - { name: "1177 text", ref: B, part: "text", image: "" }
+          - { name: "1177 clippy and layout", ref: B, part: "clippy", image: "core-checks" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

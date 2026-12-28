@@ -29,7 +29,7 @@ case $1 in
     cargo xtask check-wording || bad=1
     exit $bad
     ;;
-  clippy) RUSTFLAGS="-D warnings" cargo clippy --locked -p seizurecheck-core --all-targets ;;
+  clippy) cargo fmt --all --check && RUSTFLAGS="-D warnings" cargo clippy --locked -p seizurecheck-core --all-targets ;;
   lib) cargo test --locked -p seizurecheck-core --lib ;;
   pattern) cargo test --locked -p seizurecheck-core --test pattern ;;
   agreement) agreement --test agreement ;;
