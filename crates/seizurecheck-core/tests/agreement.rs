@@ -347,3 +347,130 @@ fn exp_orders() {
     });
     println!("{} of {} clips differ", wrong.into_inner(), 3 * (seeds.end - seeds.start));
 }
+
+type Raw = first_batch::Raw;
+
+fn wrong_itu(raw: &Raw) -> bool {
+    let pairs = ways::pair(&raw.frames(), [NHK_JBA_2020, seizurecheck_core::rule_set::ITU_R_BT1702_3]);
+    pairs[1].0 != pairs[1].1
+}
+
+/// Fewer frames, a smaller picture, no colour and fewer greys, as long as the result differs.
+fn smallest(mut raw: Raw) -> Raw {
+    loop {
+        let before = (raw.pictures.len(), raw.size, greys(&raw).len());
+        let mut chunk = raw.pictures.len() / 2;
+        while chunk > 0 {
+            let mut at = 0;
+            while at + chunk <= raw.pictures.len() && raw.pictures.len() > chunk {
+                let mut less = raw.clone();
+                less.pictures.drain(at..at + chunk);
+                if wrong_itu(&less) { raw = less; } else { at += chunk; }
+            }
+            chunk /= 2;
+        }
+        for (width, height) in [(64, 48), (64, 64), (128, 48), (128, 64), (128, 96), (192, 48), (192, 96), (256, 48), (256, 64)] {
+            if width > raw.size.0 || height > raw.size.1 || (width, height) == raw.size { continue; }
+            let columns = raw.size.0 / 2;
+            let less = Raw {
+                size: (width, height),
+                rate: raw.rate,
+                pictures: raw.pictures.iter().map(|blocks| (0..width * height / 4).map(|index| blocks[index / (width / 2) * columns + index % (width / 2)]).collect()).collect(),
+            };
+            if wrong_itu(&less) { raw = less; break; }
+        }
+        let mut less = raw.clone();
+        less.pictures.iter_mut().flatten().for_each(|block| { block[1] = 128; block[2] = 128; });
+        if less.pictures != raw.pictures && wrong_itu(&less) { raw = less; }
+        let all = greys(&raw);
+        for &from in &all {
+            for &to in &all {
+                if from == to { continue; }
+                let mut less = raw.clone();
+                less.pictures.iter_mut().flatten().filter(|block| **block == from).for_each(|block| *block = to);
+                if less.pictures != raw.pictures && wrong_itu(&less) { raw = less; }
+            }
+        }
+        if before == (raw.pictures.len(), raw.size, greys(&raw).len()) { return raw; }
+    }
+}
+
+fn greys(raw: &Raw) -> Vec<[u8; 3]> {
+    raw.pictures.iter().flatten().copied().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+}
+
+fn show(raw: &Raw) {
+    println!("SHOW {:?} {} fps {} frames, colours {:?}", raw.size, raw.rate, raw.pictures.len(), greys(raw));
+    let columns = raw.size.0 / 2;
+    let all = greys(raw);
+    let mut last = None;
+    for (at, blocks) in raw.pictures.iter().enumerate() {
+        if last == Some(blocks) { println!("SHOW {at}: same"); continue; }
+        last = Some(blocks);
+        let mut rows: Vec<(String, usize)> = Vec::new();
+        for row in blocks.chunks(columns) {
+            let text: String = row.iter().map(|block| char::from(b'a' + u8::try_from(all.iter().position(|c| c == block).unwrap().min(25)).unwrap())).collect();
+            match rows.last_mut() { Some((same, count)) if *same == text => *count += 1, _ => rows.push((text, 1)) }
+        }
+        for (text, count) in rows.iter().take(14) { println!("SHOW {at}: {count} x {text}"); }
+        if rows.len() > 14 { println!("SHOW {at}: {} kinds of rows", rows.len()); }
+    }
+    for (got, wanted) in ways::pair(&raw.frames(), [NHK_JBA_2020, seizurecheck_core::rule_set::ITU_R_BT1702_3]) {
+        println!("SHOW {} together {:?} {:?}", wanted.rule_set.short_name, got.verdict, got.pattern);
+        println!("SHOW {} alone    {:?} {:?}", wanted.rule_set.short_name, wanted.verdict, wanted.pattern);
+    }
+}
+
+/// Throwaway.
+#[test]
+#[ignore = "throwaway"]
+fn exp_smallest() {
+    let raw = first_batch::raw(205_470);
+    println!("SHOW differs before: {}", wrong_itu(&raw));
+    if wrong_itu(&raw) { show(&smallest(raw)); }
+}
+
+/// Throwaway: how often each rule set differs in each order, and where a verdict changes.
+#[test]
+#[ignore = "throwaway"]
+fn exp_verdicts() {
+    let seeds = many_seeds();
+    let next = AtomicU64::new(seeds.start);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let counts = std::sync::Mutex::new(std::collections::BTreeMap::<String, (usize, Option<(usize, u64)>)>::new());
+    let itu = seizurecheck_core::rule_set::ITU_R_BT1702_3;
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while std::time::Instant::now() < until {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    let mut random = scenes::Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                    for _ in 0..4 { random.below(2); }
+                    let raw = Raw::stripes(&mut random);
+                    let frames = raw.frames();
+                    for order in [[NHK_JBA_2020, itu], [itu, NHK_JBA_2020]] {
+                        for (got, wanted) in ways::pair(&frames, order) {
+                            let kind = if got == wanted { "same".to_owned() } else { format!("DIFFERENT together {:?} alone {:?}", got.verdict, wanted.verdict) };
+                            let key = format!("{} first, {}: {kind}", order[0].short_name, wanted.rule_set.short_name);
+                            let mut counts = counts.lock().unwrap();
+                            let entry = counts.entry(key).or_default();
+                            entry.0 += 1;
+                            let size = (frames.len(), seed);
+                            if entry.1.is_none_or(|least| size < least) { entry.1 = Some(size); }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let counts = counts.into_inner().unwrap();
+    for (key, (count, least)) in &counts { println!("COUNT {count} {key}, shortest (frames, seed) {least:?}"); }
+    for (key, (_, least)) in &counts {
+        if key.contains("DIFFERENT") && key.starts_with(NHK_JBA_2020.short_name) && key.contains(itu.short_name) {
+            let mut random = scenes::Random(least.unwrap().1.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            for _ in 0..4 { random.below(2); }
+            println!("SHOW ---- {key}");
+            show(&Raw::stripes(&mut random));
+        }
+    }
+}

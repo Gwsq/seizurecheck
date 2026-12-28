@@ -351,3 +351,11 @@ pub fn compare_orders(clip: &super::Clip) -> Vec<String> {
     }
     differences
 }
+
+/// Throwaway: the results of the two rule sets `order` one frame at a time, together and alone.
+pub fn pair(frames: &[Frame], order: [RuleSet; 2]) -> Vec<(RuleSetResult, RuleSetResult)> {
+    let together = one_at_a_time(&order, frames, 1);
+    together.results.into_iter().zip(order).map(|(got, rule_set)| {
+        (got, one_at_a_time(&[rule_set], frames, 1).results.remove(0))
+    }).collect()
+}
