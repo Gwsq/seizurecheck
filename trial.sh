@@ -18,6 +18,9 @@ case $1 in
   new) c "$t --nocapture step_down light_rows wide_stripes_that_pulse" ;;
   test) c "cargo test --locked -p seizurecheck-core ${*:2}" ;;
   many) c "SEIZURECHECK_SEEDS=$3 $t --ignored --nocapture $2" ;;
+  clips) c "cargo xtask fetch-ffmpeg && cargo xtask real-footage $2"; status=$?
+    if [ "$2" = check ]; then c "cargo xtask real-footage --shared-pattern-scan" || status=1; fi
+    exit $status ;;
   footage) c "cargo xtask fetch-ffmpeg && cargo xtask real-footage && cargo xtask real-footage --offline --shared-pattern-scan" ;;
   red-1176)
     git checkout -q $base -- crates/seizurecheck-core/src
