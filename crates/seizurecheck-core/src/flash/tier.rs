@@ -2063,7 +2063,8 @@ mod tests {
         for batch in 1..=20 {
             fill(&mut undo, 10);
             undo.clear();
-            assert!(undo.entries.capacity() <= (busy >> batch).max(StrengthUndo::ROOM_KEPT));
+            let room = (busy >> batch).max(StrengthUndo::ROOM_KEPT);
+            assert_eq!(undo.entries.capacity(), room, "after {batch} calm batches");
         }
         assert!(undo.entries.capacity() >= 20);
     }
