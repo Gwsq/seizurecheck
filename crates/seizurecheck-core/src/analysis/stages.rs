@@ -1340,6 +1340,9 @@ impl RedDetectionStage {
         self.gradual = None;
         self.single_channel_active = Vec::new();
         self.single_channel_detached = Vec::new();
+        if super::trial_flush_flash() {
+            self.in_cells = None;
+        }
         if clear_transitions {
             self.transitions = Vec::new();
         }
@@ -1373,6 +1376,9 @@ impl DetectionStage {
         self.extrema = ExtremaVec::default();
         self.origins = Vec::new();
         self.different = Vec::new();
+        if super::trial_flush_flash() {
+            self.in_cells = None;
+        }
         if clear_transitions {
             self.transitions = Vec::new();
         }

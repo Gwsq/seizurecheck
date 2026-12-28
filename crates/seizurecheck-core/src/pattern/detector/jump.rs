@@ -447,7 +447,7 @@ impl PatternDetector {
         }
         trial.update(number, gap, turn);
         if number + 1 == trial.from {
-            self.clear_map(false);
+            self.clear_map(false, None);
         }
         self.trial = Some(trial);
     }

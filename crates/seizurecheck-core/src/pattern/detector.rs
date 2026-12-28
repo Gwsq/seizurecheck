@@ -181,6 +181,16 @@ impl ReplayBatchWorkerScratch {
     }
 }
 
+fn trial_nospare() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_NOSPARE").is_ok_and(|v| v == "1"))
+}
+
+fn trial_usefull75() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| std::env::var("SC_TRIAL_USEFULL75").is_ok_and(|v| v == "1"))
+}
+
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
 /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
 /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.
@@ -2140,7 +2150,7 @@ impl PatternDetector {
                                         + next_band_mask[1].count_ones())
                                         as usize;
                                     let use_full = num_bands > 128
-                                        || if map_pool.is_some() {
+                                        || if map_pool.is_some() && !trial_usefull75() {
                                             active_band_count.saturating_mul(2) >= num_bands
                                         } else {
                                             active_band_count.saturating_mul(4)
@@ -3322,12 +3332,19 @@ impl PatternDetector {
             });
             (plane, self.last_dropped)
         } else if !has_possible_edge || (self.known_empty_map && self.history_only) {
-            self.clear_map(has_before);
+            self.clear_map(has_before, None);
             self.last_map_elided = self.known_empty_map && has_possible_edge;
             (luminance, Dropped::default())
         } else if let Some(shared_peer) = shared_map {
             self.last_map_elided = shared_peer.detector.last_map_elided;
-            self.copy_map_from(shared_peer.detector, has_before, luminance, bands, dot_rows)
+            self.copy_map_from(
+                shared_peer.detector,
+                has_before,
+                luminance,
+                bands,
+                dot_rows,
+                None,
+            )
         } else if rm_q_meta.map_ready
             && usize::from(self.key.least_pairs) >= LEAST_PAIRS
             && self.band.tile <= 32
@@ -3525,24 +3542,31 @@ impl PatternDetector {
             });
             (plane, self.last_dropped)
         } else if !has_possible_edge || (self.known_empty_map && self.history_only) {
-            self.clear_map(has_before);
+            self.clear_map(has_before, map_pool);
             self.last_map_elided = self.known_empty_map && has_possible_edge;
             (luminance, Dropped::default())
         } else if let Some(shared_peer) = shared_map {
             self.last_map_elided = shared_peer.detector.last_map_elided;
-            self.copy_map_from(shared_peer.detector, has_before, luminance, bands, dot_rows)
+            self.copy_map_from(
+                shared_peer.detector,
+                has_before,
+                luminance,
+                bands,
+                dot_rows,
+                map_pool,
+            )
         } else {
             match pre_map {
                 Some(PrecomputedMap::Empty { dropped, elided }) => {
                     self.projection = None;
-                    self.clear_map(has_before);
+                    self.clear_map(has_before, map_pool);
                     self.last_dropped = dropped;
                     self.last_map_elided = elided;
                     (luminance, dropped)
                 }
                 Some(PrecomputedMap::ElidedEmpty { elided }) => {
                     self.projection = None;
-                    self.clear_map(has_before);
+                    self.clear_map(has_before, map_pool);
                     self.last_map_elided = elided;
                     (luminance, Dropped::default())
                 }
@@ -3561,6 +3585,7 @@ impl PatternDetector {
                         dropped,
                         elided,
                         bands,
+                        map_pool,
                     );
                     if let Some(pool) = map_pool {
                         pool.put_compact(active_bands);
@@ -3574,29 +3599,19 @@ impl PatternDetector {
                     dropped,
                     elided,
                 }) => {
-                    let evicted = if has_before {
+                    let (evicted, evicted_dirty) = if has_before {
                         let old_before = core::mem::replace(
                             &mut self.before,
                             core::mem::replace(&mut self.map, Arc::new(map)),
                         );
                         let old_before_dirty =
                             core::mem::replace(&mut self.band_has_before, self.band_has_map);
-                        if self.spare_map.is_none() && old_before.len() == self.map.len() {
-                            self.spare_map = Some((old_before, old_before_dirty));
-                            None
-                        } else {
-                            Some((old_before, old_before_dirty))
-                        }
+                        (old_before, old_before_dirty)
                     } else {
                         let old_map = core::mem::replace(&mut self.map, Arc::new(map));
-                        Some((old_map, self.band_has_map))
+                        (old_map, self.band_has_map)
                     };
-                    if let (Some(pool), Some((old_arc, old_dirty))) = (map_pool, evicted)
-                        && old_arc.len() == self.map.len()
-                        && let Ok(vec) = Arc::try_unwrap(old_arc)
-                    {
-                        pool.put_full(vec, old_dirty);
-                    }
+                    self.recycle_evicted_map(evicted, evicted_dirty, map_pool);
                     if has_before {
                         self.before_roles = core::mem::replace(&mut self.roles, roles);
                     } else {
@@ -3681,18 +3696,53 @@ impl PatternDetector {
         });
     }
 
+    /// Routes an evicted full-frame map buffer directly to `map_pool` when one is active (so
+    /// detectors do not hoard per-detector `16.6 MiB` `spare_map` copies outside the shared
+    /// replay pool), falling back to `self.spare_map` only on non-pooled paths.
+    fn recycle_evicted_map(
+        &mut self,
+        evicted: Arc<Vec<MapPixel>>,
+        dirty: [u64; 2],
+        map_pool: Option<&MapBufferPool>,
+    ) {
+        if evicted.len() != self.pixels {
+            return;
+        }
+        if let Some(pool) = map_pool
+            && trial_nospare()
+        {
+            if let Some((spare, spare_dirty)) = self.spare_map.take()
+                && spare.len() == self.pixels
+                && let Ok(vec) = Arc::try_unwrap(spare)
+            {
+                pool.put_full(vec, spare_dirty);
+            }
+            if let Ok(vec) = Arc::try_unwrap(evicted) {
+                pool.put_full(vec, dirty);
+            }
+        } else if self.spare_map.is_none() && Arc::strong_count(&evicted) == 1 {
+            self.spare_map = Some((evicted, dirty));
+        } else if let Some(pool) = map_pool
+            && let Ok(vec) = Arc::try_unwrap(evicted)
+        {
+            pool.put_full(vec, dirty);
+        }
+    }
+
     /// Rotates `map` -> `before` (when `has_before`) and prepares a uniquely-owned `self.map`
     /// buffer of `expected_len` elements for in-place writing, returning the dirty-band mask of
     /// the recycled buffer (or `[0; 2]` if freshly zero-allocated).
-    fn rotate_map_for_write(&mut self, has_before: bool) -> [u64; 2] {
+    fn rotate_map_for_write(
+        &mut self,
+        has_before: bool,
+        map_pool: Option<&MapBufferPool>,
+    ) -> [u64; 2] {
         let expected_len = self.pixels;
         if has_before {
             let old_before = core::mem::replace(&mut self.before, Arc::clone(&self.map));
             let old_before_dirty = core::mem::replace(&mut self.band_has_before, self.band_has_map);
             let (cand, cand_dirty) = if let Some(spare) = self.spare_map.take() {
-                if old_before.len() == expected_len {
-                    self.spare_map = Some((old_before, old_before_dirty));
-                }
+                self.recycle_evicted_map(old_before, old_before_dirty, map_pool);
                 spare
             } else {
                 (old_before, old_before_dirty)
@@ -3702,6 +3752,14 @@ impl PatternDetector {
         }
         if Arc::strong_count(&self.map) == 1 && self.map.len() == expected_len {
             self.band_has_map
+        } else if let Some(pool) = map_pool
+            && trial_nospare()
+        {
+            let (buf, dirty) = pool.take_full(expected_len);
+            let prev = core::mem::replace(&mut self.map, Arc::new(buf));
+            let prev_dirty = core::mem::replace(&mut self.band_has_map, dirty);
+            self.recycle_evicted_map(prev, prev_dirty, Some(pool));
+            dirty
         } else {
             if self.spare_map.is_none() && self.map.len() == expected_len {
                 let prev = core::mem::replace(
@@ -3730,11 +3788,12 @@ impl PatternDetector {
         dropped: Dropped,
         elided: bool,
         bands: &Bands,
+        map_pool: Option<&MapBufferPool>,
     ) {
         let width = self.width;
         let height = self.map.len() / width;
         let num_bands = height.div_ceil(BAND_ROWS);
-        let prev_mask = self.rotate_map_for_write(has_before);
+        let prev_mask = self.rotate_map_for_write(has_before, map_pool);
         let map_mut = Arc::make_mut(&mut self.map);
         let touched_mask = [prev_mask[0] | band_mask[0], prev_mask[1] | band_mask[1]];
         let touched_bands = (touched_mask[0].count_ones() + touched_mask[1].count_ones()) as usize;
@@ -4303,6 +4362,7 @@ impl PatternDetector {
         luminance: &'a [u32],
         bands: &Bands,
         dot_rows: &'a mut Vec<u32>,
+        map_pool: Option<&MapBufferPool>,
     ) -> (&'a [u32], Dropped) {
         self.projection = peer.projection;
         let pattern_plane = self.projection.map_or(luminance, |projection| {
@@ -4314,14 +4374,10 @@ impl PatternDetector {
                 core::mem::replace(&mut self.map, Arc::clone(&peer.map)),
             );
             let old_before_dirty = core::mem::replace(&mut self.band_has_before, self.band_has_map);
-            if self.spare_map.is_none()
-                && Arc::strong_count(&old_before) == 1
-                && old_before.len() == peer.map.len()
-            {
-                self.spare_map = Some((old_before, old_before_dirty));
-            }
+            self.recycle_evicted_map(old_before, old_before_dirty, map_pool);
         } else {
-            self.map = Arc::clone(&peer.map);
+            let old_map = core::mem::replace(&mut self.map, Arc::clone(&peer.map));
+            self.recycle_evicted_map(old_map, self.band_has_map, map_pool);
         }
         self.band_has_map = peer.band_has_map;
         if has_before {
@@ -4337,14 +4393,14 @@ impl PatternDetector {
 
     /// Clears the current frame map when no luminance pair in the frame can reach the critical
     /// difference.
-    fn clear_map(&mut self, has_before: bool) {
+    fn clear_map(&mut self, has_before: bool, map_pool: Option<&MapBufferPool>) {
         let width = self.width;
         let height = self.map.len() / width;
         let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
         if has_before {
             if !(self.map_is_empty && self.both_maps_empty) {
                 let prev_empty = self.map_is_empty;
-                let dirty = self.rotate_map_for_write(true);
+                let dirty = self.rotate_map_for_write(true, map_pool);
                 let map_mut = Arc::make_mut(&mut self.map);
                 if num_bands <= 128 {
                     for b in 0..num_bands {
@@ -4362,7 +4418,7 @@ impl PatternDetector {
                 core::mem::swap(&mut self.before_roles, &mut self.roles);
             }
         } else if !self.map_is_empty {
-            let dirty = self.rotate_map_for_write(false);
+            let dirty = self.rotate_map_for_write(false, map_pool);
             let map_mut = Arc::make_mut(&mut self.map);
             if num_bands <= 128 {
                 for b in 0..num_bands {
@@ -4425,7 +4481,7 @@ impl PatternDetector {
         };
         let chains =
             chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
-        let _ = self.rotate_map_for_write(has_before);
+        let _ = self.rotate_map_for_write(has_before, None);
         if has_before {
             core::mem::swap(&mut self.before_roles, &mut self.roles);
         }
@@ -4479,7 +4535,7 @@ impl PatternDetector {
     ) -> (&'a [u32], Dropped) {
         self.projection = None;
         if !rm_q_has_any_strong_cand(lines, self.key.least_pairs, use_peer) {
-            self.clear_map(has_before);
+            self.clear_map(has_before, None);
             return (luminance, Dropped::default());
         }
         replay.edge_cache.reset(lines);
@@ -4518,7 +4574,7 @@ impl PatternDetector {
             )
         };
         if !any_fine {
-            self.clear_map(has_before);
+            self.clear_map(has_before, None);
             return (luminance, Dropped::default());
         }
         let rule = MapRule {
@@ -4540,12 +4596,12 @@ impl PatternDetector {
             false,
         );
         if !any_surviving {
-            self.clear_map(has_before);
+            self.clear_map(has_before, None);
             self.last_dropped = dropped;
             return (luminance, dropped);
         }
         let height = luminance.len() / self.width;
-        let prev_band_mask = self.rotate_map_for_write(has_before);
+        let prev_band_mask = self.rotate_map_for_write(has_before, None);
         if has_before {
             self.before_roles = core::mem::replace(&mut self.roles, new_roles);
         } else {
@@ -8151,5 +8207,47 @@ mod tests {
         }
         assert_eq!(capped.full.lock().unwrap().len(), 6);
         assert_eq!(capped.compact.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn pooled_replay_returns_evicted_maps_to_pool_instead_of_spare_map() {
+        let (width, height) = (64_usize, 32_usize);
+        let pixels = width * height;
+        let band = Band::new(ViewingCondition::Default, 64, 32);
+        let bands = Bands::new(width);
+        let levels: Vec<_> = (0..=255)
+            .map(|code| code * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let key = DetectorKey {
+            photometry: 0,
+            critical_difference: CRITICAL,
+            least_pairs: 5,
+            checkerboards_exempt: true,
+            time_on_screen: Interval::fraction(1, 2),
+        };
+        let grey = GreyCodes::new(levels);
+        let mut leader = PatternDetector::new(key, band, width, pixels, grey.clone());
+        let mut peer = PatternDetector::new(key, band, width, pixels, grey);
+        leader.map = Arc::new(vec![MapPixel::default(); pixels]);
+        leader.before = Arc::new(vec![MapPixel::default(); pixels]);
+        peer.map = Arc::new(vec![MapPixel::default(); pixels]);
+        peer.before = Arc::new(vec![MapPixel::default(); pixels]);
+        let pool = MapBufferPool::default();
+        let lum = vec![0_u32; pixels];
+        let mut dot_rows = Vec::new();
+
+        // Evicting via `copy_map_from` with an active pool sends `old_before` straight to `pool`
+        // and leaves `spare_map` empty.
+        peer.copy_map_from(&leader, true, &lum, &bands, &mut dot_rows, Some(&pool));
+        assert!(peer.spare_map.is_none());
+        assert_eq!(pool.full.lock().unwrap().len(), 1);
+
+        // When both `map` and `before` are shared, `rotate_map_for_write` pops from `pool`
+        // instead of allocating cold or stashing into `spare_map`.
+        let _pin_before = Arc::clone(&leader.before);
+        let dirty = leader.rotate_map_for_write(true, Some(&pool));
+        assert_eq!(dirty, [0; 2]);
+        assert!(leader.spare_map.is_none());
+        assert_eq!(pool.full.lock().unwrap().len(), 0);
     }
 }
