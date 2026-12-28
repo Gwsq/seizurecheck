@@ -1,0 +1,40 @@
+# Trial runs for #1176 and #1177. Never merged.
+name: Trial of 1176 and 1177
+on:
+  push:
+    branches: ['tmp/1176-1177-trial']
+permissions:
+  contents: read
+concurrency:
+  group: trial-1176-1177
+  cancel-in-progress: false
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+  SEIZURECHECK_CONTAINER_TARGET: core-checks
+  A: 220565591561c958b632e9b92da92473c46f5820
+  B: 680096c4d2976c7a9a8b79935147ed8d515b81b0
+jobs:
+  part:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 1176 format, ref: A, run: "cargo fmt --all --check" }
+          - { name: 1177 format, ref: B, run: "cargo fmt --all --check" }
+          - { name: 1176 red, ref: A, run: "cargo test --locked -p seizurecheck-core --test agreement --no-fail-fast -- step_down wide_stripes" }
+          - { name: 1177 red clips, ref: B, run: "cargo test --locked -p seizurecheck-core --test agreement -- soft_edges" }
+          - { name: 1177 red lines, ref: B, run: "cargo test --locked -p seizurecheck-core --lib -- each_of_two_rules" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          PART: ${{ matrix.run }}
+          REF: ${{ matrix.ref }}
+        run: |
+          git checkout -q --detach "${!REF}"
+          ci/run bash -c "git config --global --add safe.directory /work; $PART"
