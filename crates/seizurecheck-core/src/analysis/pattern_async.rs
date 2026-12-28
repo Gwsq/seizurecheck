@@ -1316,6 +1316,8 @@ impl AsyncPatternBounds {
             .saturating_sub(max_concurrent + 1)
             .min(4)
             .max(max_burst);
+        let most = crate::trial::get().helpers;
+        let (max_burst, flush_max_burst) = (max_burst.min(most), flush_max_burst.min(most));
         let max_in_flight = default_frame_cap(max_concurrent);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {

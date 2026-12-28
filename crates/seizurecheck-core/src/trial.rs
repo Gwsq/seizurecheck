@@ -20,9 +20,11 @@ pub struct Settings {
     pub edge_lists: bool,
     pub undo_lists: bool,
     pub idle_chains: bool,
+    pub second_chains: bool,
     pub batch: usize,
     pub ahead: usize,
     pub planes_mib: usize,
+    pub helpers: usize,
 }
 
 const PREFIX: &str = "SC_TRIAL_";
@@ -55,10 +57,12 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         edge_lists: switch("EDGE_LISTS", all)?,
         undo_lists: switch("UNDO_LISTS", all)?,
         idle_chains: switch("IDLE_CHAINS", all)?,
+        second_chains: switch("SECOND_CHAINS", all)?,
         map_cap: 6,
         batch: 4,
         ahead: 8,
         planes_mib: 512,
+        helpers: 8,
     };
     let mut number = |name: &str, most: usize, into: &mut usize| match take(name) {
         None => Ok(()),
@@ -74,6 +78,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
     number("BATCH", 8, &mut settings.batch)?;
     number("AHEAD", 32, &mut settings.ahead)?;
     number("PLANES_MIB", 4096, &mut settings.planes_mib)?;
+    number("HELPERS", 8, &mut settings.helpers)?;
     match vars.first() {
         Some((name, _)) => Err(format!("{name}: no such switch")),
         None => Ok(settings),
