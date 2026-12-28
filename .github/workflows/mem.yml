@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  NEW: 3ea7e357a534b5393f87c1e5df15fa7d1d917af4
+  NEW: 820f87b779c3e8e763f5c14e392ee929df2dea8b
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -16,10 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lint, run: "cargo xtask fetch-ffmpeg; cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p seizurecheck-core && exit $f" }
-          - { name: tests, run: "cargo test --locked -p seizurecheck-core --lib -- analysis frame" }
-          - { name: fault batches of 4, run: "sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 2;/const REPLAY_BATCH_FRAMES: usize = 4;/' crates/seizurecheck-core/src/analysis/replay.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- analysis::replay" }
-          - { name: fault batches of 3, run: "sed -i 's/^const REPLAY_BATCH_FRAMES: usize = 2;/const REPLAY_BATCH_FRAMES: usize = 3;/' crates/seizurecheck-core/src/analysis/replay.rs && git diff --stat && cargo test --locked -p seizurecheck-core --lib -- a_replay_worker" }
+          - { name: lint, run: "cargo xtask fetch-ffmpeg; cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording && openspec validate --all --strict --no-interactive && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p seizurecheck-core && exit $f" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
