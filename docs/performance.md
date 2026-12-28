@@ -454,7 +454,8 @@ where it lies in the first pass.
 Two runs of the whole film on 2026-12-26 with 4 workers and batches of up to 12 frames, all six rule
 sets and 24 threads, spent 80 s in the replay with the JSON report alone (glibc) and 88 s with both
 reports (musl, mimalloc). Scaled to that, 3 x 4 costs the film about 5 s against 4 x 12, and 2 x 6
-about 15 s. That is an estimate: the film was not measured with these numbers.
+about 15 s. That is an estimate, not a comparison on the film. The runs of the film below use 3 x 4, but
+a later program.
 
 With rule sets of both photometric models, such as all six, 8-bit SDR video and pictures of up to
 2,100,000 pixels, the three workers get equal pools on 24 to 30 threads
@@ -474,10 +475,11 @@ Before this change the first pass left 55 or 67 frames open in one stretch of th
 division. Two checks with the same program could therefore differ by 5 s and several hundred MiB. Look at the division
 before comparing older numbers of this passage.
 
-The whole film gains much less. One run of each in the night to 2026-12-28 with the same trial build, all
-six rule sets and both reports on 24 threads: the replay took 84.2 s with 12 + 6 + 6 and 82.0 s with
+On the whole film the difference is much smaller. One run of each in the night to 2026-12-28 with the
+same trial build, all six rule sets and both reports on 24 threads: the replay took 84.2 s with 12 + 6 + 6 and 82.0 s with
 8 + 8 + 8, and the peak was 5,248 and 5,152 MiB. Two runs with 8 + 8 + 8 and four other speed changes took
-83.7 s and 85.6 s, so 2 s are little more than the spread between runs.
+83.7 s and 85.6 s, so 2 s are little more than the spread between runs. One run of each therefore does not
+prove a gain on the film.
 
 Other changes to the replay were tried and dropped: see
 [Threads of their own for the detectors](#pattern-replay-and-parallel-orchestration).
@@ -4295,7 +4297,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     33.5 s twice. (d) was measured on the whole film, one run each: 82.9 s, against 84.2 s with 12 + 6 + 6 as before
     and 82.0 s with 8 + 8 + 8. The limit fixed beforehand was 2 s less than before, and (d) missed it.
   * *Root cause:* (a) and (b) only make up for what pools of 6 lose, and equal pools do that without more threads.
-    The same holds for (d). Why (c) changes nothing was not looked into.
+    (d) also only addresses what pools of 6 lose, and on the film it saved less than equal pools in one run of each.
+    Why (c) changes nothing was not looked into.
   * *Revisit criteria:* Another division of the threads, or a video that spends much of its replay before late starts.
 
 * **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess

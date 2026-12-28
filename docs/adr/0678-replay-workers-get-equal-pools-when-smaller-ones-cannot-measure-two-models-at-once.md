@@ -133,7 +133,7 @@ alternating which division came first. All 12 checks gave the same reports and e
 The whole check was faster by 4.2% with a standard error of 0.2%. Without a forced division, 8 of 14 checks of the
 passage had chosen the unequal one. The other thread counts in the table were not measured.
 
-The whole film gains much less than the passage. One run of each in the night to 2026-12-28, with the same trial build,
+On the whole film the difference is much smaller. One run of each in the night to 2026-12-28, with the same trial build,
 rule sets and reports. A log confirmed each division, and the reports were the same:
 
 | Division | Replay | Whole check | Peak memory |
