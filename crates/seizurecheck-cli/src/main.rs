@@ -23,6 +23,7 @@ use std::process::ExitCode;
 
 use seizurecheck::EXIT_UNFINISHED;
 
+#[cfg(not(target_env = "musl"))]
 #[global_allocator]
 static HEAP: heap::Counted = heap::Counted;
 
