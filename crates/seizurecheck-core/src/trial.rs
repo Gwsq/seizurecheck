@@ -30,6 +30,9 @@ pub struct Settings {
     pub helpers: usize,
     /// The idle working sets the replay keeps. 0, which no variable can say, is what it keeps today.
     pub sets: usize,
+    /// The batches a replay worker has at work at once. 0, which no variable can say, is as today: one
+    /// is measured while the one before is taken over, and both wait for each other.
+    pub at_once: usize,
 }
 
 const PREFIX: &str = "SC_TRIAL_";
@@ -69,6 +72,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         planes_mib: 512,
         helpers: 8,
         sets: 0,
+        at_once: 0,
         edge_wait: 0,
     };
     let mut number = |name: &str, most: usize, into: &mut usize| match take(name) {
@@ -87,6 +91,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
     number("PLANES_MIB", 4096, &mut settings.planes_mib)?;
     number("HELPERS", 8, &mut settings.helpers)?;
     number("SETS", 64, &mut settings.sets)?;
+    number("AT_ONCE", 16, &mut settings.at_once)?;
     number("EDGE_WAIT", 64, &mut settings.edge_wait)?;
     match vars.first() {
         Some((name, _)) => Err(format!("{name}: no such switch")),
