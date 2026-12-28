@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { name: before, code: dc7d04e51aaff8d5c2f42529af6447137b2629aa }
-          - { name: after, code: 2ba4f61a8c368f127dc65bd5c2db6ac9103df6b8 }
+          - { name: after, code: 0646dc4c8e3d3862e3040bd1738529d3d0f1a0e4 }
     name: build ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,19 +54,19 @@ jobs:
       fail-fast: false
       matrix:
         film: [tears, sintel]
+        threads: [4, 8, 24]
         order: [before after after before, after before before after]
-        include:
-          - { film: meadow, order: before after after before before after after before }
-    name: time ${{ strategy.job-index }}
+    name: ${{ matrix.film }} ${{ matrix.threads }} ${{ strategy.job-index }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: program-*, merge-multiple: true, path: programs }
       - env:
+          THREADS: ${{ matrix.threads }}
           FILM: ${{ matrix.film }}
           ORDER: ${{ matrix.order }}
         run: |
           set +e -uo pipefail
-          chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=24
+          chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=$THREADS
           get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$1" "$2"; }
           case $FILM in
           tears) get f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov ;;
@@ -75,6 +75,6 @@ jobs:
           esac || exit 3
           f=$(ls film.*); programs/before --threads 4 $f > /dev/null 2>&1 & w=$!; sleep 60; kill $w; wait $w 2> /dev/null
           for o in $ORDER; do
-            /usr/bin/time -f "RESULT $FILM $o %e s wall, %U user, %S sys, %M KiB, %R faults, exit %x" programs/$o --threads $threads --memory 17GB --json r.json --html r.html $f > log.txt 2>&1; grep RESULT log.txt || { tail log.txt; bad=1; }
+            /usr/bin/time -f "RESULT $FILM $threads threads $o %e s wall, %U user, %S sys, %M KiB, %R faults, exit %x" programs/$o --threads $threads --memory 17GB --json r.json --html r.html $f > log.txt 2>&1; grep RESULT log.txt || { tail log.txt; bad=1; }
             [ -s first.json ] || { cp r.json first.json; cp r.html first.html; }; cmp r.json first.json && cmp r.html first.html || { echo "RESULT $o DIFFERENT"; bad=1; }
           done; [ $bad = 0 ] && echo "RESULT all reports the same"; exit $bad
