@@ -473,7 +473,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md): pixels that turned together share one red history, 4 bytes per pixel and count
 - [ADR 0571](adr/0571-what-the-flash-stages-still-hold-per-pixel.md): what the flash stages still hold per pixel, and why, narrowed by ADR 0680
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
-- [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
+- [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux, narrowed by ADR 0702
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
 - [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file, narrowed by ADR 0397.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
@@ -498,6 +498,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0711](adr/0711-share-one-six-entry-map-buffer-pool-across-parallel-replay-workers.md): parallel replay workers share one 6-entry `MapBufferPool` without mid-batch trimming, cutting replay peak memory without sibling map eviction churn; narrows ADR 0685
 - [ADR 0712](adr/0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md): pending Pass-1 `SynchronyGate` flash counts finish at Pass-1 release so their gate buffers, run rings and kept twin or stand-in stages, plus `in_cells`, Pass-1 `map_pool` and decoder `plane_pool`, are freed before parallel replay starts; narrows ADR 0685
 - [ADR 0713](adr/0713-a-replay-worker-reads-on-while-it-measures.md): a replay worker reads on while its threads measure a batch, because waiting for both halves of a step left threads idle; narrows ADR 0710
+- [ADR 0702](adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md): a pattern worker drops the edge lists of a busy frame every 16 frames, the undo lists of the relaxed tier shrink with the batches, and the chains of the exact pattern search go after 120 frames without one; narrows ADR 0386
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
