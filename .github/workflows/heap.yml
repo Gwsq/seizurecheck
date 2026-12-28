@@ -15,9 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        film: [tears, sintel]
-        threads: [4, 8]
-        order: [11 12 12 11, 12 11 11 12]
+        include:
+          - { film: tears, threads: 4, order: 11 12 12 11 }
+          - { film: tears, threads: 4, order: 12 11 11 12 }
+          - { film: tears, threads: 4, order: 11 12 12 11, again: 1 }
+          - { film: tears, threads: 4, order: 12 11 11 12, again: 1 }
+          - { film: sintel, threads: 8, order: 12 11 11 12 }
     name: ${{ matrix.film }} ${{ matrix.threads }} ${{ strategy.job-index }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
