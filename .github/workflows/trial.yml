@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-1177-text']
+    branches: ['tmp/1176-1177-plants']
 permissions:
   contents: read
 concurrency:
-  group: text-1176-1177
+  group: plants-1176-1177
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -20,7 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "1177 clippy and layout", ref: B, part: "clippy", image: "core-checks" }
+          - { name: "1176 plants", ref: A, part: "plants-1176", image: "core-checks" }
+          - { name: "1177 plants", ref: B, part: "plants-1177", image: "core-checks" }
+          - { name: "1176 cost", ref: A, part: "cost", image: "" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +36,7 @@ jobs:
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          cp trial.sh "$RUNNER_TEMP/trial.sh"
+          cp -r trial trial.sh "$RUNNER_TEMP/"
           git checkout -q --detach "${!REF}"
-          cp "$RUNNER_TEMP/trial.sh" trial.sh
+          cp -r "$RUNNER_TEMP/trial" "$RUNNER_TEMP/trial.sh" .
           ci/run bash -c "bash trial.sh $PART"

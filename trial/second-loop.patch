@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan_fast.rs b/crates/seizurecheck-core/src/pattern/scan_fast.rs
+index 8e09ccc3d..1d01b0b11 100644
+--- a/crates/seizurecheck-core/src/pattern/scan_fast.rs
++++ b/crates/seizurecheck-core/src/pattern/scan_fast.rs
+@@ -2535,7 +2535,7 @@ fn scan_row_slice_step8_sampled_fast<const PAIR: bool, const MODE: u8>(
+                     let nh = upper.max(v);
+                     // Once the two rules part, `lower` and `upper` are those of the wider rule only,
+                     // and the narrower one can have an edge where the wider one has none.
+-                    if (PAIR && !lane.synced) || (nh - nl >= limits.change && nl <= limits.dark) {
++                    if (nh - nl >= limits.change && nl <= limits.dark) {
+                         let prev = if t == 0 {
+                             if at0 > 0 {
+                                 plane[col_base - stride]

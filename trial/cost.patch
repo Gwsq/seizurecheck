@@ -1,0 +1,20 @@
+diff --git a/crates/seizurecheck-core/src/pattern/detector.rs b/crates/seizurecheck-core/src/pattern/detector.rs
+index 74fd9305f..c42fb4235 100644
+--- a/crates/seizurecheck-core/src/pattern/detector.rs
++++ b/crates/seizurecheck-core/src/pattern/detector.rs
+@@ -3022,6 +3022,7 @@ impl PatternDetector {
+                 bands,
+                 Some(self.band_has_map),
+             );
++            let begun = std::time::Instant::now();
+             motion.mark_recomputed_pulses(
+                 number,
+                 planes,
+@@ -3032,6 +3033,7 @@ impl PatternDetector {
+                 Some(self.band_has_map),
+                 (self.roles.len() == self.tiles.count()).then_some(self.roles.as_slice()),
+             );
++            eprintln!("PARTED {}", begun.elapsed().as_nanos());
+             !self.history_only && motion.classes(peer.stillness.still(), &mut self.classes)
+         } else {
+             false
