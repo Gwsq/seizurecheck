@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  NEW: 820f87b779c3e8e763f5c14e392ee929df2dea8b
+  NEW: 5bad5a9814687965e6ca40f6094933338cad26cb
 jobs:
   part:
     runs-on: ubuntu-26.04
