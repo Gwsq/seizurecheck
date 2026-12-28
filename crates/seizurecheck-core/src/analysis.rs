@@ -88,6 +88,7 @@ pub use result::{
 enum BatchFrame<'a> {
     Borrowed(&'a Frame),
     Owned(Frame),
+    Shared(Arc<Frame>),
 }
 
 impl BatchFrame<'_> {
@@ -95,6 +96,7 @@ impl BatchFrame<'_> {
         match self {
             Self::Borrowed(frame) => frame,
             Self::Owned(frame) => frame,
+            Self::Shared(frame) => frame,
         }
     }
 }

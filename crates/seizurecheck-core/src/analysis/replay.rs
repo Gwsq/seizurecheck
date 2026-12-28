@@ -5583,6 +5583,22 @@ impl HalfPoolSlots {
 
 /// Per-worker graduated thread-pool selector (`active >= 3 -> worker` or priority slot 0,
 /// `active == 2 -> half`, `active <= 1 -> shared`).
+/// A batch that is being measured or waits to be taken over.
+struct BatchAhead {
+    result: std::sync::mpsc::Receiver<super::PrecomputedReplayBatch>,
+    frames: u64,
+    /// Its frames that can become a picture.
+    retained: Vec<(u32, Arc<Frame>)>,
+}
+
+/// Starts to measure a batch and returns at once.
+type StartBatch<'a> = dyn Fn(
+        super::PreparedReplayBatch<'static>,
+        &Arc<Bands>,
+    ) -> std::sync::mpsc::Receiver<super::PrecomputedReplayBatch>
+    + Sync
+    + 'a;
+
 struct WorkerBands<'a> {
     worker: Arc<Bands>,
     shared: &'a Arc<Bands>,
@@ -7082,6 +7098,8 @@ impl Analyzer {
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
                 let mut pending_batch: Vec<(u32, Frame, u16)> = Vec::new();
                 let mut ready_batch: Option<super::PrecomputedReplayBatch> = None;
+                let at_once = if can_batch { crate::trial::get().at_once } else { 0 };
+                let mut ahead: VecDeque<BatchAhead> = VecDeque::new();
                 let mut pending_pretrial: Vec<(u32, Option<Arc<Frame>>, u16)> = Vec::new();
                 let mut still_tracker = capture.map(|cap| {
                     ReplayStillTracker::new(&pattern_rule_specs, gate, timeline, frame_px, cap)
@@ -7634,6 +7652,8 @@ impl Analyzer {
 
                 let flush_pending = |pending_batch: &mut Vec<(u32, Frame, u16)>,
                                      ready_batch: &mut Option<super::PrecomputedReplayBatch>,
+                                     ahead: &mut VecDeque<BatchAhead>,
+                                     start: Option<&StartBatch<'_>>,
                                      is_last_batch: bool,
                                      fresh: &mut Analyzer,
                                      kept: &mut Vec<Replayed>,
@@ -7650,7 +7670,7 @@ impl Analyzer {
                         active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
-                    if pending_batch.is_empty() {
+                    if pending_batch.is_empty() && start.is_none() {
                         if is_last_batch && let Some(prev_ready) = ready_batch.take() {
                             return consume_ready(
                                 prev_ready,
@@ -7673,6 +7693,104 @@ impl Analyzer {
                             .iter()
                             .any(|&(num, _, _)| num + 1 == dl || num == req)
                     });
+                    let all_at_the_end = is_last_batch || !can_pipeline || batch_has_deadline;
+                    if let Some(start) = start
+                        && !(ahead.is_empty() && pending_batch.len() == 1 && all_at_the_end)
+                    {
+                        let mut new = None;
+                        if !pending_batch.is_empty() {
+                            let mut retained = Vec::new();
+                            let entries: Vec<super::ReplayBatchEntry<'static>> = pending_batch
+                                .drain(..)
+                                .map(|(num, frame, bits)| {
+                                    let current = plan_waits_for(num);
+                                    let frame = if still_tracker.is_some() && current {
+                                        let frame = Arc::new(frame);
+                                        retained.push((num, Arc::clone(&frame)));
+                                        super::BatchFrame::Shared(frame)
+                                    } else {
+                                        super::BatchFrame::Owned(frame)
+                                    };
+                                    super::ReplayBatchEntry {
+                                        number: num,
+                                        frame,
+                                        current,
+                                        needs_area: plan_waits_for(num - 1),
+                                        presence_bits: bits,
+                                        still_skip_mode: still_mode_for(num, current),
+                                    }
+                                })
+                                .collect();
+                            let before = ahead.iter().map(|batch| batch.frames).sum();
+                            let count = u64::try_from(entries.len()).unwrap_or(0);
+                            let Ok(prepared) = fresh.prepare_replay_batch(
+                                entries,
+                                before,
+                                allow_dual_split,
+                                Some(step_bands),
+                            ) else {
+                                *failed = true;
+                                return false;
+                            };
+                            new = Some((prepared, count, retained));
+                        }
+                        let begin = |(prepared, frames, retained)| BatchAhead {
+                            result: start(prepared, &step_bands_arc),
+                            frames,
+                            retained,
+                        };
+                        loop {
+                            let held = ahead.len() + usize::from(new.is_some());
+                            if held == 0 || (!all_at_the_end && held < at_once) {
+                                ahead.extend(new.take().map(begin));
+                                return true;
+                            }
+                            // The oldest batch first. While it isn't measured yet, the new one starts.
+                            let mut result = ahead.front().and_then(|batch| batch.result.try_recv().ok());
+                            if result.is_none() {
+                                ahead.extend(new.take().map(begin));
+                                result = ahead.front().and_then(|batch| batch.result.recv().ok());
+                            }
+                            let retained = ahead.pop_front().map(|batch| batch.retained);
+                            let Some(pre) = result else {
+                                // Its thread panicked. The scope passes that on.
+                                *failed = true;
+                                return false;
+                            };
+                            if !pre.verify_ok {
+                                fresh.recycle_precomputed_replay_batch(pre, Some(spare_cap));
+                                *failed = true;
+                                return false;
+                            }
+                            if let Some(tracker) = still_tracker.as_mut() {
+                                for (num, frame) in retained.into_iter().flatten() {
+                                    tracker.note_frame(num, frame);
+                                }
+                            }
+                            let (go_on, started) = step_bands.join(
+                                || {
+                                    consume_ready(
+                                        pre,
+                                        step_bands,
+                                        fresh,
+                                        kept,
+                                        replayed,
+                                        still_tracker,
+                                        measured_end,
+                                        needs_retry,
+                                        still_skip_retry,
+                                        failed,
+                                        spare_cap,
+                                    )
+                                },
+                                || new.take().map(begin),
+                            );
+                            ahead.extend(started);
+                            if !go_on {
+                                return false;
+                            }
+                        }
+                    }
                     if let Some(prev_ready) = ready_batch.take() {
                         let prev_len = u64::try_from(prev_ready.meta.len()).unwrap_or(0);
                         let mut retained: Vec<(u32, Arc<Frame>, u16)> = Vec::new();
@@ -7937,6 +8055,28 @@ impl Analyzer {
                     )
                 };
                 let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
+                let own_bands = Arc::clone(&worker_bands.worker);
+                own_bands.scope_in_place(|scope| {
+                let start = scope.map(|scope| {
+                    move |prepared: super::PreparedReplayBatch<'static>, bands: &Arc<Bands>| {
+                        let (done, result) = std::sync::mpsc::sync_channel(1);
+                        let bands = Arc::clone(bands);
+                        scope.spawn(move |_| {
+                            let _ = done.send(Analyzer::run_precompute_replay_batch(
+                                prepared,
+                                &bands,
+                                worker_scratch_pool,
+                                max_worker_pool,
+                                Some(verify),
+                            ));
+                        });
+                        result
+                    }
+                });
+                let start: Option<&StartBatch<'_>> = match &start {
+                    Some(start) if at_once > 0 => Some(start),
+                    _ => None,
+                };
                 read_stretch(
                     reader,
                     u64::from(first - 1),
@@ -8093,6 +8233,8 @@ impl Analyzer {
                                 return flush_pending(
                                     &mut pending_batch,
                                     &mut ready_batch,
+                                    &mut ahead,
+                                    start,
                                     number == last,
                                     &mut fresh,
                                     &mut kept,
@@ -8196,11 +8338,13 @@ impl Analyzer {
                 if !failed
                     && !needs_retry
                     && !still_skip_retry
-                    && (!pending_batch.is_empty() || ready_batch.is_some())
+                    && (!pending_batch.is_empty() || ready_batch.is_some() || !ahead.is_empty())
                 {
                     flush_pending(
                         &mut pending_batch,
                         &mut ready_batch,
+                        &mut ahead,
+                        start,
                         true,
                         &mut fresh,
                         &mut kept,
@@ -8212,7 +8356,13 @@ impl Analyzer {
                         &mut failed,
                     );
                 }
+                });
                 let final_spare_cap = batch_cap;
+                for unused in ahead.drain(..) {
+                    if let Ok(unused) = unused.result.recv() {
+                        fresh.recycle_precomputed_replay_batch(unused, Some(final_spare_cap));
+                    }
+                }
                 if let Some(unused_ready) = ready_batch.take() {
                     fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
                 }
