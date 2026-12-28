@@ -15,7 +15,7 @@ case $1 in
   clippy) c "cargo fmt --all --check && RUSTFLAGS='-D warnings' cargo clippy --locked -p seizurecheck-core --all-targets" ;;
   text) c "openspec validate --all --strict --no-interactive | tail -3; test \${PIPESTATUS[0]} = 0 && cargo xtask check-adr && cargo xtask check-wording" ;;
   new) c "$t --nocapture step_down light_rows wide_stripes_that_pulse" ;;
-  test) c "cargo test --locked -p seizurecheck-core $2 $3" ;;
+  test) c "cargo test --locked -p seizurecheck-core ${*:2}" ;;
   many) c "SEIZURECHECK_SEEDS=$3 $t --ignored --nocapture $2" ;;
   footage) c "cargo xtask fetch-ffmpeg && cargo xtask real-footage && cargo xtask real-footage --offline --shared-pattern-scan" ;;
   red-1176)

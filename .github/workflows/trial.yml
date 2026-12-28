@@ -2,11 +2,11 @@
 name: Trial of 1176 and 1177
 on:
   push:
-    branches: ['tmp/1176-1177-plants']
+    branches: ['tmp/1176-lib']
 permissions:
   contents: read
 concurrency:
-  group: plants-1176-1177
+  group: lib-1176
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -20,21 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "1176 new", ref: A, part: "new", image: "core-checks" }
-          - { name: "1176 clippy", ref: A, part: "clippy", image: "core-checks" }
-          - { name: "1176 text", ref: A, part: "text", image: "" }
-          - { name: "1177 text", ref: B, part: "text", image: "" }
-          - { name: "1177 clippy", ref: B, part: "clippy", image: "core-checks" }
-          - { name: "1176 red", ref: A, part: "red-1176", image: "core-checks" }
-          - { name: "1176 plants", ref: A, part: "plants-1176", image: "core-checks" }
-          - { name: "1177 plants", ref: B, part: "plants-1177", image: "core-checks" }
           - { name: "1176 lib", ref: A, part: "test --lib", image: "core-checks" }
-          - { name: "1176 pattern", ref: A, part: "test --test pattern", image: "core-checks" }
-          - { name: "1176 agreement", ref: A, part: "test --test agreement", image: "core-checks" }
-          - { name: "1176 many wide", ref: A, part: "many many_wide_stripes 761000..762500", image: "core-checks" }
-          - { name: "1176 many pulsing", ref: A, part: "many many_pulsing 763000..764000", image: "core-checks" }
-          - { name: "1176 footage", ref: A, part: "footage", image: "" }
-          - { name: "1176 cost", ref: A, part: "cost", image: "" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
