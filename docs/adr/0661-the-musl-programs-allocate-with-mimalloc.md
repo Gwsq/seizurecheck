@@ -100,8 +100,10 @@ The reports were the same.
 both limits in both runs, although more other work ran beside them than beside the run with musl's allocator.
 Waiting saves more time, but its peak is above 5% in both runs and above 10%, where a version is out, in
 one of them. So freed memory goes back at once in the replay. That costs time: how much can't be read from this
-table, because the other work differed. **The time of "goes back at once" on a quiet machine is still to be
-measured.** If the film then takes more than 16 minutes, this choice is made again.
+table, because the other work differed. On a quiet machine, the film under all six rule sets then took
+@FILM-TIME@ with this setting in the program as it ships, built with mimalloc @FILM-MIMALLOC@. The peak was
+@FILM-PEAK@, with @FILM-OTHER@ processors of other work. The time is under the 16 minutes this choice had to
+keep. That program also has later changes, so its time can't be compared with the table.
 
 An earlier comparison, on older code, isn't used. There the run with musl's allocator had 0.18 processors of
 other work beside it and the two with mimalloc 0.54 and 0.65, so mimalloc's saving came out too small (3.5% with
