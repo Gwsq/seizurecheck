@@ -1,3 +1,4 @@
+N='crates/seizurecheck-core/src/analysis.rs'
 # mem-faults.py N FILE-ROOT: plants fault N of the memory change of the first pass, once each.
 import sys
 n=int(sys.argv[1]); C='crates/seizurecheck-core/src/'
@@ -42,6 +43,11 @@ F={
 17:('a helper that finds no work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',2),
 18:('a helper that ran out of work keeps its lists',A,'_lists = scratch.go_idle();','_lists = { scratch.prescan.trim_cold(); None::<()> };',3),
 19:('the calling thread keeps its lists',A,'drop(self.caller_scratch.go_idle());','self.caller_scratch.prescan.trim_cold();'),
+20:('chains stay when frames come one by one',N,'        drop_idle_chains(\n            [&mut self.pattern_staging, &mut staging_aux],\n            1,\n            &self.bands,\n        );\n','        let _ = drop_idle_chains;\n'),
+21:('chains stay when frames come in groups',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    let _ = frames;\n'),
+22:('a group counts as one frame',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    drop_idle_chains([pattern_staging, &mut staging_aux], frames.min(1), bands);\n'),
+23:('the second set stays when frames come in groups',N,'    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);\n','    drop_idle_chains([pattern_staging, &mut Staging::default()], frames, bands);\n'),
+24:('the second set stays when frames come one by one',N,'        drop_idle_chains(\n            [&mut self.pattern_staging, &mut staging_aux],\n            1,\n            &self.bands,\n        );\n','        drop_idle_chains(\n            [&mut self.pattern_staging, &mut Staging::default()],\n            1,\n            &self.bands,\n        );\n'),
 }
 name,p,a,b,*k=F[n]; s=open(p).read(); parts=s.split(a); k=k[0] if k else 0
 assert len(parts)==(5 if n in (15,16,17,18) else 2),(name,len(parts))

@@ -1,0 +1,13 @@
+diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
+index 60daf1250..e89e31000 100644
+--- a/crates/seizurecheck-core/src/analysis.rs
++++ b/crates/seizurecheck-core/src/analysis.rs
+@@ -940,7 +940,7 @@ impl Analyzer {
+             &self.bands,
+         );
+         drop_idle_chains(
+-            [&mut self.pattern_staging, &mut staging_aux],
++            [&mut self.pattern_staging, &mut Staging::default()],
+             1,
+             &self.bands,
+         );
