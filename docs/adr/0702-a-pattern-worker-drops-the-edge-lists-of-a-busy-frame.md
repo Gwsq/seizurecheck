@@ -1,0 +1,94 @@
+---
+status: accepted
+date: 2026-12-28
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [Future maintainers of the pattern detector]
+---
+
+# A pattern worker drops the edge lists of a busy frame
+
+## Context and Problem Statement
+
+During the first pass, the memory of a check of a whole film climbs for minutes and falls only when
+the pass ends. A count of the live blocks by the place that asked for them shows where it goes. The
+search for patterns keeps a list of edges for each row, column and diagonal of the picture, about
+9,000 at 1080p, and once more for the lines that two rule sets read differently. Every worker has
+its own set, and [ADR 0386](0386-reuse-pattern-worker-buffers-across-frames.md) keeps it from one
+frame to the next. A list never gets smaller, so that each stays as long as the busiest frame ever
+made it. On *Sintel* in 1080p under all six rule sets, all lists together took 1 MiB in the first
+half minute and between 206 and 302 MiB from the second minute to the end of the pass.
+
+The undo lists of the relaxed tier behave the same way. They hold what a batch of frames overwrote,
+one list for each band and tier, and went from 11 to 61 MiB.
+
+When should these lists give their memory back?
+
+## Decision Drivers
+
+* The verdicts and both reports stay the same, whatever the number of threads.
+* A busy scene must not keep its memory for the rest of the film.
+* Filling new lists for every frame would cost time in the scenes that already take longest.
+
+## Considered Options
+
+* Drop large lists every 16 frames and when a worker runs out of work
+* Drop the lists after every frame
+* Keep all edges of a direction in one buffer
+
+## Decision Outcome
+
+Chosen option: "Drop large lists every 16 frames and when a worker runs out of work", because it
+ends the growth and leaves the search itself as it is. A worker looks at the size of its lists after
+every 16th frame. If they have room for more than 2 MiB, it drops them, and the next frame starts
+with empty ones, as the first frame of every worker does. A worker without work does the same at
+once: the one that went idle last is the first to work again, so that others can wait for the rest
+of the film.
+
+An undo list keeps room for twice the entries of the batch before. Room beyond that halves with each
+batch.
+
+### Consequences
+
+* Good, because the memory of the lists follows the scene.
+* Bad, because in a busy scene each worker fills new lists every 16 frames.
+* Neutral, because during a busy scene each worker still holds the lists of its own frames.
+
+### Confirmation
+
+`a_worker_drops_the_edge_lists_of_a_busy_frame` checks when they are dropped.
+`a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
+that keeps its lists and with one that drops them after each frame, and compares what they find.
+`the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it` checks the undo lists.
+
+## Pros and Cons of the Options
+
+### Drop large lists every 16 frames and when a worker runs out of work
+
+The worker replaces its whole set of lists by an empty one, between two frames.
+
+* Good, because an empty set is the state in which every worker starts, so that no search can meet
+  a state it did not meet before.
+* Good, because a calm scene never pays: its lists take about 0.6 MiB.
+* Bad, because the sizes 16 and 2 MiB are choices that no measurement makes the only right ones.
+
+### Drop the lists after every frame
+
+The worker gives everything back as soon as a frame is searched.
+
+* Good, because no list outlives its frame.
+* Bad, because every frame of a busy scene would ask for thousands of blocks again.
+
+### Keep all edges of a direction in one buffer
+
+The lines of a direction share one buffer, each with its own stretch of it.
+
+* Good, because a few large blocks take the place of thousands of small ones.
+* Bad, because the search adds edges to many lines in turn and doesn't know how many a line will
+  have. The stretches would have to move while it runs, in its innermost loop.
+
+## More Information
+
+The figures come from the live blocks of a build with glibc's allocator on a hosted runner with four
+processors, `--threads 24 --memory 17GB`. Blocks from 16 KiB were counted one by one, of the smaller
+ones those at one address in 64. The count was a one-off and isn't in the repository.
