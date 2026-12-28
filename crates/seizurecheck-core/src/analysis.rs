@@ -939,7 +939,11 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
-        drop_idle_chains([&mut self.pattern_staging, &mut staging_aux], 1, &self.bands);
+        drop_idle_chains(
+            [&mut self.pattern_staging, &mut staging_aux],
+            1,
+            &self.bands,
+        );
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {

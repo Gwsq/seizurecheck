@@ -1,5 +1,5 @@
 # Which places hold the memory of the first pass. Diagnosis only, never merged.
-name: Same reports
+name: Same reports and time
 on:
   push:
     branches: ['tmp/first-pass-measure*']
@@ -39,8 +39,38 @@ jobs:
       - env:
           PART: ${{ matrix.part }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           chmod 755 programs/sc before/sc; git clone -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media media; bad=0; n=0
           for f in $(ls -S media/clips/* | grep -v png); do n=$((n + 1)); [ $((n % 4)) = $PART ] || continue
             for t in 1 4 24; do for d in before programs; do $d/sc --threads $t --memory 14GB --json $d.json --html $d.html $f > $d.txt 2>&1; echo $? > $d.exit; done
               if cmp before.exit programs.exit && [ -s before.json ] && cmp before.json programs.json && cmp before.html programs.html; then echo "SAME $(basename $f) threads $t exit $(cat before.exit) $(sha256sum < before.json | cut -c1-10)"; else echo "DIFFERENT $(basename $f) threads $t exit $(cat before.exit) $(cat programs.exit)"; tail -2 programs.txt; bad=1; fi; rm -f *.json *.html; done; done; exit $bad
+
+  time:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        film: [tears, sintel]
+        turn: [before programs, programs before]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: programs, path: programs }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: programs, path: before, run-id: 52196534580, github-token: '${{ github.token }}' }
+      - env:
+          FILM: ${{ matrix.film }}
+          TURN: ${{ matrix.turn }}
+        run: |
+          set +e -uo pipefail
+          chmod 755 programs/sc before/sc
+          case $FILM in
+            tears) curl -sSfL -o f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov;;
+            sintel) curl -sSfL -o f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv;;
+          esac
+          f=$(ls film.*)
+          for d in $TURN; do
+            /usr/bin/time -f "RESULT $d %e s wall, %U user, %S sys, %M KiB, exit %x" $d/sc --threads 24 --memory 17GB --json $d.json --html $d.html $f > $d.txt 2>&1; grep RESULT $d.txt
+          done
+          [ -s before.json ] && cmp before.json programs.json && cmp before.html programs.html && echo "RESULT same reports"

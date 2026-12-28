@@ -5345,8 +5345,7 @@ impl Chains {
         cache: &EdgeCache,
         lines: &BoundLines,
     ) {
-        self.scans += 1;
-        self.direction = dir;
+        self.start(dir);
         self.empty = true;
         self.samples.fill(ChainSample::default());
         let width = self.width;
@@ -13148,6 +13147,12 @@ impl Chains {
         }
     }
 
+    /// Every scan of a direction starts here, so that it counts as one.
+    fn start(&mut self, direction: Direction) {
+        self.scans += 1;
+        self.direction = direction;
+    }
+
     /// Whether the direction scanned last produced zero chains.
     pub(crate) fn is_empty(&self) -> bool {
         self.empty
@@ -13191,8 +13196,7 @@ impl Chains {
     ) {
         let width = self.width;
         assert_eq!(bands.width(), width, "bands of this frame");
-        self.scans += 1;
-        self.direction = direction;
+        self.start(direction);
         let limits = ChainLimits::new(direction, band);
         let Some(lines) = self
             .lines
@@ -18747,18 +18751,15 @@ pub(crate) mod tests {
         use super::{CHAINS_IDLE_FRAMES, Chains, Staging};
         let (width, height) = (160, 96);
         let bands = crate::bands::Bands::new(width);
-        let band = crate::pattern::Band::new(
-            crate::viewing_condition::ViewingCondition::Default,
-            160,
-            96,
-        );
+        let band =
+            crate::pattern::Band::new(crate::viewing_condition::ViewingCondition::Default, 160, 96);
         let critical = crate::rule_set::CriticalDifference {
             least_change_cd_m2: 20,
             darker_state_below_cd_m2: Some(160),
             bright_state_contrast: None,
         };
         let plane: Vec<u32> = (0..width * height)
-            .map(|at| crate::photometry::LUMINANCE_UNITS_PER_CD_M2 * [10, 200][at % 8 / 4])
+            .map(|at| crate::photometry::LUMINANCE_UNITS_PER_CD_M2 * [10, 200][at / width % 8 / 4])
             .collect();
         let mut staging = Staging::default();
         let scan = |staging: &mut Staging| {
@@ -18774,7 +18775,10 @@ pub(crate) mod tests {
         assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES), "nothing to give");
         let found = scan(&mut staging);
         assert!(found.iter().any(|sample| *sample != ChainSample::default()));
-        assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES), "these frames held the scan");
+        assert!(
+            !calm(&mut staging, CHAINS_IDLE_FRAMES),
+            "these frames held the scan"
+        );
         assert!(!calm(&mut staging, CHAINS_IDLE_FRAMES - 1));
 
         // A scan starts the count again.
