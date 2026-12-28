@@ -939,6 +939,11 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
+        drop_idle_chains(
+            [&mut self.pattern_staging, &mut staging_aux],
+            1,
+            &self.bands,
+        );
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {
@@ -1611,6 +1616,7 @@ fn apply_prescanned_pattern_parts(
         st
     });
     let mut scratch_pool = core::mem::take(&mut ledger.bound_scratches);
+    let frames = ready.len();
     for done in ready {
         let PreScanOut {
             number,
@@ -1694,6 +1700,7 @@ fn apply_prescanned_pattern_parts(
         });
         ledger.hold(number, reported, result);
     }
+    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);
     if let Some(idx) = aux_owner
         && let Some(det) = patterns[idx].detector.as_mut()
     {
@@ -4547,6 +4554,16 @@ fn apply_prescanned_group(
     (results, recycled_all)
 }
 
+/// Drops the chains that no exact search used during the last frames, `frames` of them new, beside the
+/// analysis: giving that much memory back takes a while.
+fn drop_idle_chains(stagings: [&mut Staging; 2], frames: usize, bands: &Bands) {
+    for staging in stagings {
+        if let Some(chains) = staging.take_idle_chains(frames) {
+            bands.spawn(move || drop(chains));
+        }
+    }
+}
+
 /// Applies pre-scanned spatial pattern-bound results for frame `number` in strict frame order,
 /// short-circuiting already-unresolved frames and parallelizing independent photometry groups
 /// (e.g. `BT.1886` || `OfcomTable`) on heavy certified frames.
@@ -6644,7 +6661,8 @@ mod tests {
     }
 
     /// Compares all rule sets in groups with one frame at a time, whichever scans the analysis sees
-    /// early and however each scan reads its frame. Returns what they find.
+    /// early, however each scan reads its frame, and also when each drops its lists of edges
+    /// afterwards. Returns what they find.
     fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) -> String {
         use super::pattern_async::ScansSeen;
         use crate::analysis::{ParallelAnalyzer, ParallelOptions};
