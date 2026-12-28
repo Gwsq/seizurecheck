@@ -1,4 +1,5 @@
-/* live.so: live bytes by call stack. Blocks from 16 KiB are followed one by one, smaller ones only in sum.
+/* live.so: live bytes by call stack. Blocks from 16 KiB are followed one by one, of the smaller ones those at one
+ * address in 64, which stand for 64 of their size.
  * ZZ_OUT names the output. Every ZZ_EVERY seconds (60) it gets the mean and the highest live bytes of each place,
  * and those of all places at the moment with the most live bytes. Diagnosis only, never merged. */
 #define _GNU_SOURCE
@@ -22,7 +23,7 @@ extern void __libc_free(void *);
 #define SHARDS 128
 #define SLOTS 32768
 typedef struct { _Atomic uint64_t key; _Atomic long live, count, top; uintptr_t ip[DEPTH]; } Site;
-typedef struct { uintptr_t p; uint32_t site; uint32_t pages; } Slot;
+typedef struct { uintptr_t p; uint32_t site; uint32_t bytes; } Slot;
 typedef struct { pthread_mutex_t m; Slot *s; uint32_t used; char pad[40]; } Shard;
 static Site *sites; static Shard shards[SHARDS]; static _Atomic int on; static _Atomic long big, lost;
 static struct { _Atomic long v; char pad[56]; } small[64];
@@ -40,33 +41,35 @@ static uint32_t site_of(void) {
   }
   return 0;
 }
-static uint32_t place(uintptr_t p) { return (uint32_t)((p >> 12) * 2654435761u >> 7) % SLOTS; }
-static Shard *shard(uintptr_t p) { return &shards[((p >> 12) * 0x9E3779B97F4A7C15u >> 50) % SHARDS]; }
+static uint32_t place(uintptr_t p) { return (uint32_t)((p >> 4) * 0xD6E8FEB86659FD93u >> 40) % SLOTS; }
+static Shard *shard(uintptr_t p) { return &shards[((p >> 4) * 0x9E3779B97F4A7C15u >> 50) % SHARDS]; }
+#define SHARE 64
+static int chosen(uintptr_t p) { return ((p >> 4) * 0xA0761D6478BD642Fu >> 58) == 0; }
 static void add(void *q) {
   if (!q || !atomic_load_explicit(&on, memory_order_relaxed)) return;
   long n = malloc_usable_size(q);
-  if (n < BIG) { atomic_fetch_add_explicit(&small[my_lane()].v, n, memory_order_relaxed); return; }
+  if (n < BIG) { atomic_fetch_add_explicit(&small[my_lane()].v, n, memory_order_relaxed); if (!chosen((uintptr_t)q)) return; }
   if (busy) return;
   uint32_t s = site_of(); uintptr_t p = (uintptr_t)q; Shard *h = shard(p);
   pthread_mutex_lock(&h->m);
   if (h->used > SLOTS * 3 / 4) { pthread_mutex_unlock(&h->m); atomic_fetch_add(&lost, 1); return; }
   uint32_t i = place(p); while (h->s[i].p) i = (i + 1) % SLOTS;
-  h->s[i] = (Slot){p, s, (uint32_t)(n >> 4)}; h->used++;
+  h->s[i] = (Slot){p, s, (uint32_t)n}; h->used++;
   pthread_mutex_unlock(&h->m);
-  long b = (n >> 4) << 4, l = atomic_fetch_add(&sites[s].live, b) + b; atomic_fetch_add(&sites[s].count, 1);
-  long t = atomic_load(&sites[s].top); while (l > t && !atomic_compare_exchange_weak(&sites[s].top, &t, l)); atomic_fetch_add(&big, b);
+  int whole = n >= BIG; long b = whole ? n : n * SHARE, l = atomic_fetch_add(&sites[s].live, b) + b; atomic_fetch_add(&sites[s].count, whole ? 1 : SHARE);
+  long t = atomic_load(&sites[s].top); while (l > t && !atomic_compare_exchange_weak(&sites[s].top, &t, l)); if (whole) atomic_fetch_add(&big, b);
 }
 static void gone(void *q) {
   if (!q || !atomic_load_explicit(&on, memory_order_relaxed)) return;
   long n = malloc_usable_size(q);
-  if (n < BIG) { atomic_fetch_sub_explicit(&small[my_lane()].v, n, memory_order_relaxed); return; }
+  if (n < BIG) { atomic_fetch_sub_explicit(&small[my_lane()].v, n, memory_order_relaxed); if (!chosen((uintptr_t)q)) return; }
   uintptr_t p = (uintptr_t)q; Shard *h = shard(p); pthread_mutex_lock(&h->m);
   uint32_t i = place(p); while (h->s[i].p && h->s[i].p != p) i = (i + 1) % SLOTS;
   if (!h->s[i].p) { pthread_mutex_unlock(&h->m); return; }
   Slot o = h->s[i]; h->used--;
   for (uint32_t j = i;;) { j = (j + 1) % SLOTS; if (!h->s[j].p) break; uint32_t k = place(h->s[j].p); if ((i <= j) ? (i < k && k <= j) : (i < k || k <= j)) continue; h->s[i] = h->s[j]; i = j; }
   h->s[i].p = 0; pthread_mutex_unlock(&h->m);
-  long b = (long)o.pages << 4; atomic_fetch_sub(&sites[o.site].live, b); atomic_fetch_sub(&sites[o.site].count, 1); atomic_fetch_sub(&big, b);
+  int whole = o.bytes >= BIG; long b = whole ? o.bytes : (long)o.bytes * SHARE; atomic_fetch_sub(&sites[o.site].live, b); atomic_fetch_sub(&sites[o.site].count, whole ? 1 : SHARE); if (whole) atomic_fetch_sub(&big, b);
 }
 void *malloc(size_t n) { void *p = __libc_malloc(n); add(p); return p; }
 void *calloc(size_t a, size_t b) { void *p = __libc_calloc(a, b); add(p); return p; }
