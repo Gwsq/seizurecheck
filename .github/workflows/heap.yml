@@ -27,7 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ci/run bash -c 'for w in 0 16; do [ $w = 0 ] || export SC_TRIAL_EDGE_WAIT=$w; cargo test --locked -p seizurecheck-core --lib -- edge_lists trial:: || exit 1; done; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings; cargo fmt --check'
+      - run: |
+          ci/run bash -c 'set -euo pipefail; for w in 0 16; do [ $w = 0 ] || export SC_TRIAL_EDGE_WAIT=$w; cargo test --locked -p seizurecheck-core --lib -- edge_lists trial:: ; done; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings; cargo fmt --check'
   time:
     needs: build
     runs-on: ubuntu-26.04
