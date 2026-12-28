@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  NEW: 28c3bc812079384a6e4c7800920dbec7f10ecf8e
+  NEW: f5268ef8dfc2d42a202a9282d6e3e7e53ca42fbf
 jobs:
   part:
     runs-on: ubuntu-26.04
@@ -16,7 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lint, run: "cargo xtask fetch-ffmpeg; cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings && cargo xtask check-adr && cargo xtask check-wording && openspec validate --all --strict --no-interactive && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p seizurecheck-core && exit $f" }
+          - { name: lint, run: "cargo xtask fetch-ffmpeg; cargo fmt --all --check; f=$?; cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings && exit $f" }
+          - { name: documents, run: "cargo xtask check-adr; a=$?; cargo xtask check-wording; b=$?; openspec validate --all --strict --no-interactive; c=$?; echo adr $a wording $b openspec $c; exit $((a+b+c))" }
+          - { name: rustdoc, run: "RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps -p seizurecheck-core" }
+          - { name: analysis tests, run: "cargo test --locked -p seizurecheck-core --lib -- analysis:: frame" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
