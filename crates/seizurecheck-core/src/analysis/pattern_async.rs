@@ -944,9 +944,10 @@ pub(super) struct PreScanOut {
 /// while avoiding reallocation churn during active stripe bursts.
 const COMPACT_IDLE_TRIM_FRAMES: u32 = 64;
 
-/// After how many frames in a row a worker looks at the size of its lists of edges. Few enough that
-/// a busy scene leaves nothing behind for long, and so many that filling new lists costs nothing
-/// next to the frames.
+/// After how many of its frames a worker looks at the size of its lists of edges, and after how many
+/// frames of the others somebody looks at those of a worker that waits. A busy scene then leaves
+/// nothing behind for long, and a worker that is needed all the time fills new lists only now and
+/// then. See `docs/adr/0702-a-pattern-worker-drops-the-edge-lists-of-a-busy-frame.md`.
 const EDGE_LISTS_FRAMES: u32 = 16;
 
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
@@ -957,6 +958,9 @@ struct WorkerScratch {
     compact_idle: u32,
     /// The frames since the last look at the size of the lists of edges.
     edge_lists_frames: u32,
+    /// The frame searched last, until somebody looks at the lists of edges because of the wait
+    /// since then.
+    waits_since: Option<u32>,
 }
 
 impl WorkerScratch {
@@ -967,15 +971,18 @@ impl WorkerScratch {
             skip_scratch: empty_skip_masks(),
             compact_idle: 0,
             edge_lists_frames: 0,
+            waits_since: None,
         }
     }
 
-    /// Gives up what only a rare frame needs before the buffers wait for the next one. They can wait
-    /// long: the worker that went idle last is the first to work again. Whoever holds the lock on
-    /// the work gives it back before dropping the lists, which are thousands of blocks.
-    fn go_idle(&mut self) -> Option<impl Send + use<>> {
-        self.prescan.trim_cold();
-        self.edge_lists_frames = 0;
+    /// Hands out large lists of edges, for the caller to drop, once the frame `newest` is
+    /// [`EDGE_LISTS_FRAMES`] after the last one searched with these buffers.
+    fn lists_after_a_wait(&mut self, newest: u32) -> Option<impl Send + use<>> {
+        let waited = newest.saturating_sub(self.waits_since?);
+        if waited < EDGE_LISTS_FRAMES {
+            return None;
+        }
+        self.waits_since = None;
         self.prescan.take_large_edge_lists()
     }
 }
@@ -1506,6 +1513,7 @@ impl AsyncPatternBounds {
             );
             return;
         }
+        let number = job.number;
         let (scratch_opt, is_burst) = self.shared.enqueue(job);
         if let Some(scratch) = scratch_opt {
             let shared = Arc::clone(&self.shared);
@@ -1517,6 +1525,31 @@ impl AsyncPatternBounds {
                 self.bands
                     .spawn(move || drain_worker(&shared, &bands, scratch));
             }
+        }
+        self.drop_lists_of_waiting_workers(number);
+    }
+
+    /// Drops the large lists of edges of the workers that `newest` finds waiting for long. The
+    /// worker that ran out of work last is the first to work again, so the others can wait for the
+    /// rest of the video. The lists are thousands of blocks, so another thread drops them.
+    fn drop_lists_of_waiting_workers(&mut self, newest: u32) {
+        let mut lists: Vec<_> = {
+            let mut work = self
+                .shared
+                .work
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Work {
+                idle, burst_idle, ..
+            } = &mut *work;
+            let waiting = idle.iter_mut().chain(burst_idle);
+            waiting
+                .filter_map(|scratch| scratch.lists_after_a_wait(newest))
+                .collect()
+        };
+        lists.extend(self.caller_scratch.lists_after_a_wait(newest));
+        if !lists.is_empty() {
+            self.bands.spawn(move || drop(lists));
         }
     }
 
@@ -1558,6 +1591,7 @@ impl AsyncPatternBounds {
                 queued.push(job);
             }
         }
+        let newest = queued.last().map(|job| job.number);
         let (normal_scratches, burst_scratches) = self.shared.enqueue_batch(queued);
         for scratch in normal_scratches {
             let shared = Arc::clone(&self.shared);
@@ -1570,6 +1604,9 @@ impl AsyncPatternBounds {
             let bands = Arc::clone(&self.bands);
             self.bands
                 .spawn(move || drain_burst_worker(&shared, &bands, scratch));
+        }
+        if let Some(newest) = newest {
+            self.drop_lists_of_waiting_workers(newest);
         }
     }
 
@@ -1651,7 +1688,7 @@ impl AsyncPatternBounds {
                     self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
                 }
                 if self.in_flight == 0 {
-                    drop(self.caller_scratch.go_idle());
+                    self.caller_scratch.prescan.trim_cold();
                 }
                 return Some(ready);
             }
@@ -1716,14 +1753,12 @@ impl Drop for AsyncPatternBounds {
 
 fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
-        // Dropped after the lock.
-        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            _lists = scratch.go_idle();
+            scratch.prescan.trim_cold();
             work.idle.push(scratch);
             return;
         };
@@ -1731,14 +1766,12 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
-        // Dropped after the lock.
-        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            _lists = scratch.go_idle();
+            scratch.prescan.trim_cold();
             work.idle.push(scratch);
             return;
         }
@@ -1758,14 +1791,11 @@ const MAX_BURST_IDLE: usize = 2;
 /// returns its warm scratch to `work.burst_idle` so subsequent bursts avoid cold allocations.
 fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
     let job = {
-        // Dropped after the lock.
-        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -1780,14 +1810,11 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
     };
     run_pre_scan_job(shared, job, &mut scratch);
     let more = {
-        // Dropped after the lock.
-        let _lists;
         let mut work = shared
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            _lists = scratch.go_idle();
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
             if work.burst_idle.len() < MAX_BURST_IDLE {
@@ -1808,6 +1835,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
 }
 
 fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
+    scratch.waits_since = Some(job.number);
     let uses_before = scratch.prescan.compact_uses();
     pre_scan_job(shared, job, scratch);
     if scratch.prescan.compact_uses() != uses_before {
@@ -1823,6 +1851,16 @@ fn run_pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerS
     if scratch.edge_lists_frames >= EDGE_LISTS_FRAMES {
         drop(scratch.prescan.take_large_edge_lists());
         scratch.edge_lists_frames = 0;
+    }
+    // Half of the drawn ways drop the lists after every frame, however small they are.
+    #[cfg(test)]
+    if shared
+        .drawn_readings
+        .get()
+        .is_some_and(|seed| seed % 2 == 1)
+        && let Some(lines) = scratch.prescan.bound_lines.as_mut()
+    {
+        lines.drop_edge_lists();
     }
 }
 
@@ -1855,6 +1893,7 @@ fn pre_scan_job(shared: &SharedState, mut job: PreScanJob, scratch: &mut WorkerS
         skip_scratch,
         compact_idle: _,
         edge_lists_frames: _,
+        waits_since: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -2887,13 +2926,39 @@ mod tests {
         let last = job_for_plane(EDGE_LISTS_FRAMES, &calm);
         run_pre_scan_job(&pool.shared, last, &mut scratch);
         assert!(!large(&scratch));
+    }
 
-        // A worker without work may wait for the rest of the video.
-        run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
-        assert!(large(&scratch));
-        assert!(scratch.go_idle().is_some());
-        assert!(!large(&scratch));
-        assert!(scratch.go_idle().is_none());
+    /// Two workers, of which only one has work after the first frames. The other may wait for the
+    /// rest of the video.
+    #[test]
+    fn a_worker_that_waits_loses_its_edge_lists() {
+        use super::{EDGE_LISTS_FRAMES, SharedState, run_pre_scan_job};
+        let busy = drawn_plane(2, &mut random_numbers(702));
+        let mut pool = AsyncPatternBounds::new(2, 640, Arc::new(Bands::new(640)), Vec::new());
+        // How many workers have large lists. None of them reaches the frame after which it looks at
+        // its own, so that only the wait counts.
+        let large = |shared: &SharedState| {
+            let mut work = shared.work.lock().unwrap();
+            let mut large = 0;
+            for scratch in &mut work.idle {
+                scratch.edge_lists_frames = 0;
+                let lines = scratch.prescan.bound_lines.as_ref();
+                large += usize::from(lines.expect("a scan ran").has_large_edge_lists());
+            }
+            large
+        };
+        // Both search a busy frame. The second one is the first to work again.
+        for (number, scratch) in (1..).zip(&mut pool.shared.work.lock().unwrap().idle) {
+            run_pre_scan_job(&pool.shared, job_for_plane(number, &busy), scratch);
+        }
+        assert_eq!(large(&pool.shared), 2);
+
+        for number in 3..=1 + EDGE_LISTS_FRAMES {
+            pool.submit(job_for_plane(number, &busy));
+            pool.wait_workers_idle();
+            let expected = if number <= EDGE_LISTS_FRAMES { 2 } else { 1 };
+            assert_eq!(large(&pool.shared), expected, "frame {number}");
+        }
     }
 
     /// Both ways see the same frames, some of them twice in a row in the same buffer.
