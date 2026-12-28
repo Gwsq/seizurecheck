@@ -2780,7 +2780,7 @@ mod tests {
         assert_eq!(scratch.compact_idle, 0);
     }
 
-    /// The search of one frame of 640×360 pixels, whose luminance is `plane`.
+    /// The search of one frame of 1280×720 pixels, whose luminance is `plane`.
     fn job_for_plane(number: u32, plane: &Arc<Vec<u32>>) -> PreScanJob {
         use super::{BoundStageSnapshot, StagePreScanPlan};
         use crate::bands::BAND_ROWS;
@@ -2789,7 +2789,7 @@ mod tests {
         use crate::rule_set::{AreaLimit, Comparison, CriticalDifference, Region};
         use crate::viewing_condition::ViewingCondition;
 
-        let (width, height) = (640_usize, 360_usize);
+        let (width, height) = (1280_usize, 720_usize);
         let blocks: Vec<(u32, u32)> = (0..height.div_ceil(BAND_ROWS))
             .flat_map(|row| (0..width.div_ceil(BAND_ROWS)).map(move |column| (row, column)))
             .map(|(row, column)| {
@@ -2825,7 +2825,7 @@ mod tests {
                     darker_state_below_cd_m2: Some(160),
                     bright_state_contrast: None,
                 },
-                band: Band::new(ViewingCondition::Default, 640, 360),
+                band: Band::new(ViewingCondition::Default, 1280, 720),
                 least_pairs: 5,
                 checkerboards_exempt: true,
                 skip: None,
@@ -2845,14 +2845,14 @@ mod tests {
         }
     }
 
-    /// The luminance of a frame of 640×360 pixels: still for `kind` 0, and otherwise stripes of a
+    /// The luminance of a frame of 1280×720 pixels: still for `kind` 0, and otherwise stripes of a
     /// drawn width and direction, noise, or both next to each other.
     fn drawn_plane(kind: u32, random: &mut impl FnMut() -> u32) -> Arc<Vec<u32>> {
         use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
         let stripe = 1 + random() % 9;
         let across = [(1, 0), (0, 1), (1, 1)][random() as usize % 3];
-        let edge = random() % 640;
-        let plane = (0..360_u32).flat_map(|y| (0..640_u32).map(move |x| (x, y)));
+        let edge = random() % 1280;
+        let plane = (0..720_u32).flat_map(|y| (0..1280_u32).map(move |x| (x, y)));
         let light = plane.map(|(x, y)| {
             let striped = ((x * across.0 + y * across.1) / stripe).is_multiple_of(2);
             let noisy = random().is_multiple_of(2);
@@ -2886,9 +2886,9 @@ mod tests {
         use super::{EDGE_LISTS_FRAMES, WorkerScratch, run_pre_scan_job};
         let mut random = random_numbers(702);
         let (busy, calm) = (drawn_plane(2, &mut random), drawn_plane(0, &mut random));
-        let pool = AsyncPatternBounds::new(1, 640, Arc::new(Bands::new(640)), Vec::new());
+        let pool = AsyncPatternBounds::new(1, 1280, Arc::new(Bands::new(1280)), Vec::new());
 
-        let mut scratch = WorkerScratch::new(640);
+        let mut scratch = WorkerScratch::new(1280);
         run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
         assert!(large_lists(&scratch), "the frame must fill long lists");
         for number in 2..EDGE_LISTS_FRAMES {
@@ -2909,9 +2909,9 @@ mod tests {
     fn a_worker_without_work_drops_its_edge_lists() {
         use super::{Ordering, WorkerScratch, drain_burst_worker, drain_worker, run_pre_scan_job};
         let busy = drawn_plane(2, &mut random_numbers(702));
-        let mut pool = AsyncPatternBounds::new(1, 640, Arc::new(Bands::new(640)), Vec::new());
+        let mut pool = AsyncPatternBounds::new(1, 1280, Arc::new(Bands::new(1280)), Vec::new());
         for (burst, work_is_left) in [(false, false), (false, true), (true, false), (true, true)] {
-            let mut scratch = WorkerScratch::new(640);
+            let mut scratch = WorkerScratch::new(1280);
             run_pre_scan_job(&pool.shared, job_for_plane(1, &busy), &mut scratch);
             assert!(large_lists(&scratch), "the frame must fill long lists");
             if work_is_left {
@@ -2948,9 +2948,9 @@ mod tests {
     fn a_search_finds_the_same_after_the_edge_lists_were_dropped() {
         use super::{WorkerScratch, run_pre_scan_job};
         let mut random = random_numbers(859);
-        let pool = AsyncPatternBounds::new(1, 640, Arc::new(Bands::new(640)), Vec::new());
-        let mut keeps = WorkerScratch::new(640);
-        let mut drops = WorkerScratch::new(640);
+        let pool = AsyncPatternBounds::new(1, 1280, Arc::new(Bands::new(1280)), Vec::new());
+        let mut keeps = WorkerScratch::new(1280);
+        let mut drops = WorkerScratch::new(1280);
         let mut plane = drawn_plane(1, &mut random);
         let mut kinds = std::collections::BTreeSet::new();
         for number in 0..60 {

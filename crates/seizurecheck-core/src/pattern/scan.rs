@@ -1412,8 +1412,8 @@ pub(crate) struct BoundLines {
 }
 
 /// The room for edges, in bytes, that a worker keeps from one frame to the next. At 1080p that is
-/// room for 29 edges in each row, column and diagonal.
-const EDGE_LISTS_KEPT_BYTES: usize = 2 * 1024 * 1024;
+/// room for 116 edges in each row, column and diagonal.
+const EDGE_LISTS_KEPT_BYTES: usize = 8 * 1024 * 1024;
 
 impl BoundLines {
     /// Hands out the lists of edges when a busy frame made them large, for the caller to drop. The
