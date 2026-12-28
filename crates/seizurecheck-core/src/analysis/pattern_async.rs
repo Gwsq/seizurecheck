@@ -1078,6 +1078,20 @@ struct Work {
     burst_created: usize,
 }
 
+/// How many of the workers that wait keep their lists of edges.
+const WAITING_WITH_LISTS: usize = 2;
+
+impl Work {
+    /// Lets the buffers of a worker without work wait. They are the first to work again. Hands out
+    /// the lists of edges of the worker that now waits behind [`WAITING_WITH_LISTS`] others.
+    fn wait_with(&mut self, mut scratch: WorkerScratch) -> Option<impl Send + use<>> {
+        scratch.prescan.trim_cold();
+        self.idle.push(scratch);
+        let behind = self.idle.len().checked_sub(WAITING_WITH_LISTS + 1)?;
+        self.idle[behind].prescan.take_large_edge_lists()
+    }
+}
+
 /// Shared quantized-luminance spare pool for one photometry stage, paired with its pixel count.
 pub(super) type LumQPool = (Arc<Mutex<Vec<Vec<i16>>>>, usize);
 
@@ -1651,7 +1665,7 @@ impl AsyncPatternBounds {
                     self.in_flight_bytes = self.in_flight_bytes.saturating_sub(bytes);
                 }
                 if self.in_flight == 0 {
-                    drop(self.caller_scratch.go_idle());
+                    self.caller_scratch.prescan.trim_cold();
                 }
                 return Some(ready);
             }
@@ -1723,8 +1737,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            _lists = scratch.go_idle();
-            work.idle.push(scratch);
+            _lists = work.wait_with(scratch);
             return;
         };
         job
@@ -1738,8 +1751,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            _lists = scratch.go_idle();
-            work.idle.push(scratch);
+            _lists = work.wait_with(scratch);
             return;
         }
         true
