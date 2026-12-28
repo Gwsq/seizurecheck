@@ -2981,6 +2981,26 @@ still had one more call, which these checks never reach:
 The JSON and HTML reports of the clips are the same byte for byte with 1, 4 and 24 threads, and so are the JSON
 reports of the passages with 16. Why the last clip gains so much more than the others was not looked into.
 
+### The allocator of the Linux programs
+
+The musl programs of a release allocate with mimalloc
+([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)). On 2026-12-26 four programs from the
+same code checked 120 s of the 1080p *Dominion* on the idle machine with 24 threads and `--memory 24GB`,
+each three times. The table gives the median time and the means of the rest. mimalloc was 3.3.2. @NEW@
+
+| Rule sets and program | Time | User | System | Page faults | Most memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All six, musl | 29.0 s | 407 s | 33 s | 7.88 M | 4.28 GB |
+| All six, musl with ADR 0660 | 28.3 s | 408 s | 32 s | 7.11 M | 4.28 GB |
+| All six, that and mimalloc | 26.7 s | 401 s | 16 s | 5.78 M | 4.47 GB |
+| All six, glibc without ADR 0660 | 26.3 s | 395 s | 17 s | 5.92 M | 4.34 GB |
+| Ofcom, musl | 16.5 s | 200 s | 12 s | 3.24 M | 2.85 GB |
+| Ofcom, musl with ADR 0660 | 16.1 s | 199 s | 11 s | 2.71 M | 2.85 GB |
+| Ofcom, that and mimalloc | 15.3 s | 196 s | 7 s | 1.96 M | 2.99 GB |
+| Ofcom, glibc without ADR 0660 | 15.2 s | 195 s | 7 s | 2.40 M | 2.81 GB |
+
+The JSON reports of a rule set are the same byte for byte.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -4984,6 +5004,27 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* After a compiler update that changes how profiles are used, or when a large part of
     the time is spent in code with many unpredictable branches.
 
+* **Own memory functions in place of musl's, FFmpeg's memory from mimalloc, and glibc in place of musl.**
+  * *Tried:* On 2026-12-27 four variants of the Linux x86-64 program were compared with the musl program,
+    all with mimalloc 3.7.2. One had its own `memcpy`, `memmove`, `memset`, `memcmp` and `bcmp` in C with
+    SSE2 instructions. In one FFmpeg took its memory from mimalloc too (its feature `override`), one had
+    both changes, and one was linked against glibc.
+  * *Measured outcome:* No clear gain. The first pass over three passages of the 1080p *Dominion*
+    (24 threads, all six rule sets) took 35.4 s with musl. Over four rounds in changing order the others
+    differed by -0.5 ± 0.6% (own functions), +1.1 ± 1.6% (FFmpeg on mimalloc), -0.8 ± 0.5% (both) and
+    -0.7 ± 0.6% (glibc), each with one standard error. On hosted runners, with three public clips and 4
+    threads, the program with both changes used 1.4, 0.7 and 2.3% less processor time than the musl one,
+    and the program with glibc 2.5, 0.6 and 2.9% less. All reports were the same byte for byte, except for
+    the version in the links of the glibc program's HTML, which was not built as a release.
+  * *Cost:* C code of our own that every copy in the program would depend on, or a program that needs
+    glibc on the user's system.
+  * *Root cause:* The analysis calls these functions too little for them to matter. The one call that
+    stands out is a comparison of 48 bytes with `==` in `run_all6_p1_parts` (`batch_all6.rs`). It reaches
+    musl's `memcmp`, a loop over single bytes, 1.9 million times on a clip with fast cuts.
+  * *Revisit criteria:* When a profile shows the C library's functions among the hot ones. The smallest
+    step would be `bands::same` in place of that `==`, which may help musl on ARM64 too. Nobody has
+    measured it.
+
 * **Blanket `x86-64-v3` (`+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3`) target probes.**
   * *Tried:* Two throwaway probes compiling the codebase with `-C target-cpu=x86-64-v3` /
     `+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3,-fma` to measure the upper bound of portable
@@ -4995,6 +5036,12 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Hot kernels are either memory-bandwidth/branch/algorithm-bound or explicitly
     structured for 8-wide/16-byte SSE2 chunks and scalar table lookups; blanket AVX2 auto-vectorization
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
+  * *Tried again on 2026-12-27:* The whole musl program with all of our Rust code built for `x86-64-v3`, against
+    the same program as released, to see whether a second Linux archive is worth it. On ten one-minute passages
+    of a feature film in HD (all six rule sets, 24 threads on 16 reserved processors of the Core Ultra 9 285,
+    four rounds in changing order) the whole check took 0.11 ± 0.34% less time and 0.20 ± 0.21% less
+    processor time, as the mean over the passages with its standard error. The reports were the same byte for byte,
+    also on the test videos and the public footage. One earlier run on a hosted runner had shown 3.7% less time.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
   * *Such a redesign of the pattern scan alone (not built):* a rough guess, not a measurement, is 1%
