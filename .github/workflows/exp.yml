@@ -1,0 +1,53 @@
+# Experiment for issue 1175. Never merged.
+name: Late first batches, second round
+on: { push: { branches: [exp/1175-formal] } }
+permissions: { contents: read }
+env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+jobs:
+  formal:
+    name: ${{ matrix.c }}
+    strategy:
+      fail-fast: false
+      matrix:
+        c:
+          - cargo fmt --all --check
+          - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
+          - ci/run bash -c 'cargo xtask check-adr && cargo xtask check-wording && openspec validate --all --strict'
+          - cargo test --locked -p seizurecheck-core --test agreement
+          - cargo test --release --locked -p seizurecheck-core
+          - SEIZURECHECK_SEEDS=130000..135000 cargo test --release --locked -p seizurecheck-core --test agreement -- --ignored --nocapture many_late_first_batches
+          - SEIZURECHECK_SEEDS=135000..140000 cargo test --release --locked -p seizurecheck-core --test agreement -- --ignored --nocapture many_late_first_batches
+          - SEIZURECHECK_SEEDS=140000..140400 cargo test --locked -p seizurecheck-core --test agreement -- --ignored --nocapture many_late_first_batches
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install
+      - run: ${{ matrix.c }}
+  fault:
+    name: fault ${{ matrix.f }}
+    strategy:
+      fail-fast: false
+      matrix: { f: [none, zeros, offset, active-only, other-only, full-blocks-only] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - run: |
+          rustup toolchain install
+          python3 - ${{ matrix.f }} <<'P'
+          import re, sys
+          d='crates/seizurecheck-core/src/flash/detection.rs'; b='crates/seizurecheck-core/src/analysis/batch_all6.rs'
+          def r(p, a, c):
+              s=open(p).read(); assert s.count(a)==1,(a,s.count(a)); open(p,'w').write(s.replace(a,c))
+          f=sys.argv[1]
+          if f=='zeros': r(b, 'compare_turns(\n', 'job.split[t_blk0..t_blk1].fill(0);\nif false { compare_turns(\n'); s=open(b).read(); i=s.index('if false { compare_turns('); j=s.index(');\n', s.index('split[t_blk0..t_blk1],', i)); open(b,'w').write(s[:j]+'); }\n'+s[j+3:])
+          if f=='offset': r(b, '&job.ext_turns_cut.sub(t_px0, t_px1),\n                                    &job.ext_turns_all.sub(t_px0, t_px1),', '&job.ext_turns_cut.sub(0, t_px1 - t_px0),\n                                    &job.ext_turns_all.sub(0, t_px1 - t_px0),')
+          if f=='active-only': r(d, '(a_act[k] != b_act[k]) | (a_oth[k] != b_oth[k])', 'a_act[k] != b_act[k]')
+          if f=='other-only': r(d, '(a_act[k] != b_act[k]) | (a_oth[k] != b_oth[k])', 'a_oth[k] != b_oth[k]')
+          if f=='full-blocks-only': r(d, 'lim.active.chunks(64).zip', 'lim.active.chunks_exact(64).zip')
+          P
+          git diff
+      - run: cargo test --release --locked -p seizurecheck-core --no-fail-fast --lib --test agreement -- compare_turns_tests bright_changes first_batch_starts_late
