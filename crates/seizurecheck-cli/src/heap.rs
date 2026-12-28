@@ -77,12 +77,12 @@ fn removed(p: *mut u8) {
     });
 }
 fn gained(p: *mut u8, size: usize) {
-    if size < BIG { SMALL.fetch_add(size as isize, Relaxed); }
-    else if !p.is_null() && ON.load(Relaxed) { added(p, size); }
+    if !ON.load(Relaxed) || p.is_null() { return; }
+    if size < BIG { SMALL.fetch_add(size as isize, Relaxed); } else { added(p, size); }
 }
 fn lost(p: *mut u8, size: usize) {
-    if size < BIG { SMALL.fetch_sub(size as isize, Relaxed); }
-    else if ON.load(Relaxed) { removed(p); }
+    if !ON.load(Relaxed) { return; }
+    if size < BIG { SMALL.fetch_sub(size as isize, Relaxed); } else { removed(p); }
 }
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; gained(p, l.size()); p }
@@ -98,9 +98,10 @@ unsafe impl GlobalAlloc for Counted {
 
 /// Writes every second `S second total small rss` and every `SC_HEAP_EVERY` seconds the sites at the highest total since.
 pub fn start() {
-    let Ok(path) = std::env::var("SC_HEAP") else { return };
+    let heap = std::env::var("SC_HEAP");
+    let Ok(path) = heap.clone().or_else(|_| std::env::var("SC_STATS")) else { return };
     let every: u64 = std::env::var("SC_HEAP_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
-    ON.store(true, Relaxed);
+    ON.store(heap.is_ok(), Relaxed);
     std::thread::spawn(move || {
         INSIDE.with(|i| i.set(true));
         use std::io::Write as _;
@@ -119,7 +120,9 @@ pub fn start() {
             let s = g.get_or_insert_with(State::default);
             sums.resize(s.sites.len(), 0);
             for (sum, x) in sums.iter_mut().zip(&s.sites) { *sum += x.bytes; }
-            writeln!(text, "S {} {} {} {}", start.elapsed().as_secs(), s.total >> 20, SMALL.load(Relaxed) >> 20, rss >> 8).unwrap();
+            use seizurecheck_core::trial::{FILLED, WAITED};
+            let w: Vec<String> = FILLED.iter().map(|x| x.load(Relaxed).to_string()).chain(WAITED.iter().map(|x| (x.load(Relaxed) / 1000).to_string())).collect();
+            writeln!(text, "S {} {} {} {} {}", start.elapsed().as_secs(), s.total >> 20, SMALL.load(Relaxed) >> 20, rss >> 8, w.join(" ")).unwrap();
             if n % every == 0 {
                 for (i, x) in s.sites.iter().enumerate().skip(known) {
                     write!(text, "I {i}").unwrap();

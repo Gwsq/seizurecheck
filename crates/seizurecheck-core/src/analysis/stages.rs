@@ -389,7 +389,7 @@ pub(super) fn recycle_lum_q_into(pool: &Mutex<Vec<Vec<i16>>>, pixels: usize, pla
     let mut spares = pool
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if spares.len() < PhotometryStage::MAX_LUM_Q_SPARES {
+    if spares.len() < crate::trial::knob("spares", PhotometryStage::MAX_LUM_Q_SPARES) {
         spares.push(buffer);
     }
 }

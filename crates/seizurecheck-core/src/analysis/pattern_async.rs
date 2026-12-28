@@ -1290,6 +1290,7 @@ impl AsyncPatternBounds {
             threads
                 .saturating_sub(max_concurrent + 2)
                 .min((threads / 3).max(2))
+                .min(crate::trial::knob("burst", 99))
         };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so pattern bounds
@@ -1298,7 +1299,7 @@ impl AsyncPatternBounds {
             .saturating_sub(max_concurrent + 1)
             .min(4)
             .max(max_burst);
-        let max_in_flight = default_frame_cap(max_concurrent);
+        let max_in_flight = default_frame_cap(max_concurrent).min(crate::trial::knob("scans", 80));
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             #[cfg(test)]
@@ -1335,7 +1336,7 @@ impl AsyncPatternBounds {
             rx: done_rx,
             caller_scratch: WorkerScratch::new(width),
             max_in_flight,
-            max_in_flight_bytes: Some(MAX_IN_FLIGHT_LUM_BYTES),
+            max_in_flight_bytes: Some(crate::trial::knob("inflight", 512) * 1024 * 1024),
             in_flight: 0,
             in_flight_bytes: 0,
             in_flight_frame_bytes: BTreeMap::new(),
@@ -1541,6 +1542,7 @@ impl AsyncPatternBounds {
                 queued.push(job);
             }
         }
+        crate::trial::set(2, self.in_flight);
         let (normal_scratches, burst_scratches) = self.shared.enqueue_batch(queued);
         for scratch in normal_scratches {
             let shared = Arc::clone(&self.shared);
@@ -1680,7 +1682,8 @@ impl AsyncPatternBounds {
                 run_pre_scan_job(&self.shared, job, &mut self.caller_scratch);
                 continue;
             }
-            let Ok(done) = self.rx.recv() else {
+            crate::trial::set(2, self.in_flight);
+            let Ok(done) = crate::trial::waited(4, || self.rx.recv()) else {
                 self.in_flight = 0;
                 self.in_flight_bytes = 0;
                 self.in_flight_frame_bytes.clear();
@@ -1744,7 +1747,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
         let Some(job) = work.jobs.pop_front() else {
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
-            if work.burst_idle.len() < MAX_BURST_IDLE {
+            if work.burst_idle.len() < crate::trial::knob("burstidle", MAX_BURST_IDLE) {
                 work.burst_idle.push(scratch);
             } else {
                 work.burst_created = work.burst_created.saturating_sub(1);
@@ -1763,7 +1766,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
         if work.jobs.is_empty() {
             scratch.prescan.trim_for_idle_ledger();
             scratch.compact_idle = 0;
-            if work.burst_idle.len() < MAX_BURST_IDLE {
+            if work.burst_idle.len() < crate::trial::knob("burstidle", MAX_BURST_IDLE) {
                 work.burst_idle.push(scratch);
             } else {
                 work.burst_created = work.burst_created.saturating_sub(1);

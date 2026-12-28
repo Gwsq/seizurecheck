@@ -1965,7 +1965,7 @@ fn plan_parallel_schedule(
     let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
     let (frames_ahead, queue_capacity) = if parallel && threads >= 4 && spare >= extra_queue_bytes {
         spare = spare.saturating_sub(extra_queue_bytes);
-        (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
+        (seizurecheck_core::trial::knob("ahead", FRAMES_AHEAD_LARGE), seizurecheck_core::trial::knob("queue", PARALLEL_QUEUE_LARGE))
     } else {
         (default_frames_ahead(pixels), PARALLEL_QUEUE_DEFAULT)
     };
@@ -1991,7 +1991,7 @@ fn plan_parallel_schedule(
         }
     }
     let recent_cap = if pixels > 500_000 {
-        pixels.saturating_mul(96)
+        pixels.saturating_mul(seizurecheck_core::trial::knob("window", 96) as u64)
     } else {
         pixels.saturating_mul(6 * 256)
     };
@@ -3022,14 +3022,20 @@ fn decode(
         let (sender, decoded) = mpsc::sync_channel(frames_ahead);
         let decoding = scope.spawn(move || {
             while let Some(frame) = video.next() {
-                if sender.send((frame, video.notes(), video.state())).is_err() {
+                let item = (frame, video.notes(), video.state());
+                if seizurecheck_core::trial::waited(0, || sender.send(item)).is_err() {
                     break;
                 }
+                seizurecheck_core::trial::put(0);
             }
             video
         });
         let frames =
-            std::iter::once(Ok(first)).chain(decoded.iter().map(|(frame, notes, state)| {
+            std::iter::once(Ok(first)).chain(std::iter::from_fn(|| {
+                let got = seizurecheck_core::trial::waited(1, || decoded.recv().ok());
+                if got.is_some() { seizurecheck_core::trial::took(0); }
+                got
+            }).map(|(frame, notes, state)| {
                 notes_so_far = notes;
                 presentation = state;
                 frame

@@ -23,7 +23,7 @@ label = {}
 for s, ii in sites.items():
     seen = [n for x in ii for n in names.get(x, [])]
     label[s] = " < ".join(seen[:5]) or "(no frame of ours)"
-print("seconds total small rss"); print("\n".join(" ".join(map(str, s)) for s in secs[:: max(1, len(secs) // 40)]))
+print("seconds total small rss | pictures in decoder queue, analysis queue, stripe search, window | waited ms: decoder for room, feeder for pictures, feeder for room, analysis for pictures, analysis for stripes"); print("\n".join(" ".join(map(str, s)) for s in secs[:: max(1, len(secs) // 40)]))
 pick = windows if len(sys.argv) < 4 else [windows[int(sys.argv[3])]]
 for t, peak, a in pick:
     g = defaultdict(lambda: [0, 0, 0])

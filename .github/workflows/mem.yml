@@ -2,11 +2,11 @@
 name: Memory trial
 on:
   push:
-    branches: [tmp/900-mem-ci]
+    branches: [tmp/900-mem-ci2]
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   heap:
