@@ -939,11 +939,7 @@ impl Analyzer {
             pixels,
             &self.bands,
         );
-        drop_idle_chains(
-            [&mut self.pattern_staging, &mut staging_aux],
-            1,
-            &self.bands,
-        );
+        drop_idle_chains(&mut self.pattern_staging, &mut staging_aux, 1, &self.bands);
         if let Some(idx) = aux_owner
             && let Some(det) = self.patterns[idx].detector.as_mut()
         {
@@ -1700,7 +1696,7 @@ fn apply_prescanned_pattern_parts(
         });
         ledger.hold(number, reported, result);
     }
-    drop_idle_chains([pattern_staging, &mut staging_aux], frames, bands);
+    drop_idle_chains(pattern_staging, &mut staging_aux, frames, bands);
     if let Some(idx) = aux_owner
         && let Some(det) = patterns[idx].detector.as_mut()
     {
@@ -4556,9 +4552,13 @@ fn apply_prescanned_group(
 
 /// Drops the chains that no exact search used during the last frames, `frames` of them new, beside the
 /// analysis: giving that much memory back takes a while.
-fn drop_idle_chains(stagings: [&mut Staging; 2], frames: usize, bands: &Bands) {
-    for staging in stagings {
-        if let Some(chains) = staging.take_idle_chains(frames) {
+fn drop_idle_chains(first: &mut Staging, second: &mut Staging, frames: usize, bands: &Bands) {
+    use crate::pattern::{CHAINS_IDLE_FRAMES, SECOND_CHAINS_IDLE_FRAMES};
+    for (staging, idle) in [
+        (first, CHAINS_IDLE_FRAMES),
+        (second, SECOND_CHAINS_IDLE_FRAMES),
+    ] {
+        if let Some(chains) = staging.take_idle_chains(frames, idle) {
             bands.spawn(move || drop(chains));
         }
     }
@@ -6510,6 +6510,23 @@ mod tests {
             Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
         };
         (0..calm + seconds + calm).map(picture).collect()
+    }
+
+    #[test]
+    fn the_second_set_of_chains_goes_sooner_than_the_first() {
+        use crate::pattern::{CHAINS_IDLE_FRAMES, SECOND_CHAINS_IDLE_FRAMES, Staging};
+        let bands = crate::bands::Bands::new(160);
+        let mut sets = [Staging::with_chains(160, 96), Staging::with_chains(160, 96)];
+        let mut after = |frames| {
+            let [first, second] = &mut sets;
+            super::drop_idle_chains(first, second, frames, &bands);
+            [first.has_chains(), second.has_chains()]
+        };
+        assert_eq!(after(SECOND_CHAINS_IDLE_FRAMES - 1), [true, true]);
+        assert_eq!(after(1), [true, false]);
+        let left = CHAINS_IDLE_FRAMES - SECOND_CHAINS_IDLE_FRAMES;
+        assert_eq!(after(left - 1), [true, false]);
+        assert_eq!(after(1), [false, false]);
     }
 
     #[test]

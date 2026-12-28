@@ -50,7 +50,7 @@ lists go too, and another thread drops them.
 
 An undo list keeps room for twice the entries of the batch before, and always for 128. Room beyond
 that halves with each batch. The chains of the exact search go after 120 frames in a row without
-one.
+one, and the second set of them, which only some of these frames need, after 8.
 
 ### Consequences
 
@@ -66,7 +66,8 @@ checks under all six rule sets, half of the drawn ones with lists dropped after 
 `a_search_finds_the_same_after_the_edge_lists_were_dropped` searches 60 drawn frames with a worker
 that keeps its lists and with one that drops them after each frame, and compares what they find.
 `the_room_of_a_busy_batch_goes_with_the_calm_ones_after_it` checks the undo lists, and
-`the_chains_go_after_enough_frames_without_an_exact_scan` the chains of the exact search.
+`the_chains_go_after_enough_frames_without_an_exact_scan` and
+`the_second_set_of_chains_goes_sooner_than_the_first` the chains of the exact search.
 
 ## Pros and Cons of the Options
 
