@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: false
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
-  A: 7328907af51b587a74565322c41a8b12dd99573a
-  B: 3f3193f3c815a8976969d0935bdf5b107ce5af6b
+  A: 25532da00f055a9e86265b118e1507cf4d9ec63b
+  B: 4fef247350cbe5904ce2d8a7a2639aa3fa9a3f33
 jobs:
   part:
     runs-on: ubuntu-26.04
