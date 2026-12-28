@@ -2941,7 +2941,9 @@ fn decode(
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(frames_ahead);
         let decoding = scope.spawn(move || {
-            while let Some(frame) = video.next() {
+            loop {
+                seizurecheck_core::trial::gate(|| false);
+                let Some(frame) = video.next() else { break };
                 let item = (frame, video.notes(), video.state());
                 if seizurecheck_core::trial::waited(0, || sender.send(item)).is_err() {
                     break;

@@ -28,6 +28,10 @@ jobs:
           for clip in tears-of-steel-dark-interior.mov tears-of-steel-street-pan.mov big-buck-bunny-fast-cuts-1080p30.mp4; do
             curl -sSfL --retry 5 -o "$clip" "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips/$clip"
             echo "##### $clip"
-            SC_HEAP=dump SC_HEAP_EVERY=5 /usr/bin/time -f '%e s %M KiB' out/heap --threads 24 --html r.html --json r.json "$clip" > /dev/null || true
-            python3 .github/heap.py out/heap dump
+            for mem in "" "pictures=110,ready=24,share=10,strong=0" "ahead=4,queue=24,share=10,strong=0"; do
+              echo "=== switches: $mem"
+              SC_MEM="$mem" SC_HEAP=dump SC_HEAP_EVERY=5 /usr/bin/time -f '%e s %M KiB' out/heap --threads 24 --html r.html --json r.json "$clip" > /dev/null || true
+              python3 .github/heap.py out/heap dump | head -40
+              sha256sum r.html r.json
+            done
           done

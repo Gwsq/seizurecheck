@@ -243,8 +243,14 @@ pub struct Frame {
 
 /// The pool that gets the planes of a frame back. It says nothing about the picture, so frames
 /// that differ only here are equal.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Home(Option<PlanePool>);
+impl Clone for Home {
+    fn clone(&self) -> Self {
+        if self.0.is_some() { crate::trial::PICTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        Self(self.0.clone())
+    }
+}
 
 impl PartialEq for Home {
     fn eq(&self, _: &Self) -> bool {
@@ -258,6 +264,7 @@ impl Eq for Home {}
 impl Drop for Frame {
     fn drop(&mut self) {
         if let Some(pool) = self.home.0.take() {
+            crate::trial::PICTURES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             pool.put_pixels(self.take_pixels());
         }
     }
@@ -412,6 +419,7 @@ impl Frame {
     /// The frame, whose planes go back to `pool` when it is dropped.
     #[must_use]
     pub fn returning_to(mut self, pool: &PlanePool) -> Self {
+        if self.home.0.is_none() { crate::trial::PICTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
         self.home = Home(Some(pool.clone()));
         self
     }
@@ -447,6 +455,7 @@ impl Frame {
     /// Consumes the frame and returns its owned sample buffers.
     #[must_use]
     pub fn into_pixels(mut self) -> Pixels {
+        if self.home.0.is_some() { crate::trial::PICTURES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed); }
         self.home = Home(None);
         self.take_pixels()
     }

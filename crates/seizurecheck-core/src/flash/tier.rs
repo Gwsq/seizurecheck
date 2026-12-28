@@ -383,6 +383,7 @@ pub(crate) struct RunStrengths {
     limit: StrengthLimit,
     /// Per-pixel 4-byte packed strong-run frame `(strong_frame << 1) | after_pause`.
     pub(crate) strong: Vec<StrengthSlot>,
+    pixels: usize,
     /// Per-pixel luminance that the pixel's newest run started from.
     pub(crate) before: Vec<u32>,
     /// 1 bit per pixel: `1` guarantees this pixel's current run is already recorded in `strong`
@@ -592,6 +593,7 @@ impl RunStrengths {
         Self {
             limit,
             strong: vec![StrengthSlot::default(); pixels],
+            pixels,
             before: vec![0; pixels],
             run_strong: vec![0; pixels.div_ceil(64)],
             bs_bands: Vec::new(),
@@ -613,6 +615,7 @@ impl RunStrengths {
     /// Releases per-pixel run-strength planes once Pass 1 has finished counting all frames.
     pub(crate) fn release_pass1_buffers(&mut self) {
         self.strong = Vec::new();
+        self.pixels = 0;
         self.before = Vec::new();
         self.run_strong = Vec::new();
         self.bs_bands = Vec::new();
@@ -625,6 +628,8 @@ impl RunStrengths {
         if !self.bs_active {
             return;
         }
+        crate::trial::DENSE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.strong.resize(self.pixels, StrengthSlot::default());
         let mut px_base = 0_usize;
         let mut blk_base = 0_usize;
         for band in &self.bs_bands {
@@ -682,14 +687,14 @@ impl RunStrengths {
             && self.limit.bright_state_share.is_none()
             && change_limit < u64::from(i32::MAX as u32);
         let all_aligned = simple_sdr
-            && bands
+            && (self.bs_active && self.strong.is_empty() || bands
                 .of(&self.strong)
-                .all(|chunk| !chunk.is_empty() && chunk.len().is_multiple_of(64));
+                .all(|chunk| !chunk.is_empty() && chunk.len().is_multiple_of(64)));
         if !all_aligned {
             let (lim, dense) = self.split_bands_mut(bands);
             return (lim, dense.into_iter().map(All6TierBand::Dense).collect());
         }
-        let num_bands = bands.of(&self.strong).count();
+        let num_bands = if self.bs_active { self.bs_bands.len() } else { bands.of(&self.strong).count() };
         if self.bs_bands.len() != num_bands {
             self.bs_bands = bands
                 .of(&self.strong)
@@ -741,6 +746,7 @@ impl RunStrengths {
                 px_base += band.blocks.len() * 64;
             }
             self.bs_active = true;
+            if crate::trial::knob("strong", 1) == 0 { self.strong = Vec::new(); }
         }
         let limit = self.limit;
         if same_origin_run {
@@ -755,8 +761,8 @@ impl RunStrengths {
                 .collect();
             return (limit, slices);
         }
-        if self.before.len() != self.strong.len() {
-            self.before.resize(self.strong.len(), 0);
+        if self.before.len() != self.pixels {
+            self.before.resize(self.pixels, 0);
         }
         let slices = self
             .bs_bands

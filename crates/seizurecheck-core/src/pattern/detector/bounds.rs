@@ -235,6 +235,8 @@ impl PreScanScratch {
         self.compact.uses()
     }
 
+    pub(crate) fn share_compact(&mut self) { scan::share(&mut self.compact); }
+
     /// Whether `compact` currently holds a heap allocation.
     pub(crate) fn has_compact(&self) -> bool {
         self.compact.is_allocated()

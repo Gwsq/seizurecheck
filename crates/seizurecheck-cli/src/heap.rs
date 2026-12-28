@@ -120,9 +120,9 @@ pub fn start() {
             let s = g.get_or_insert_with(State::default);
             sums.resize(s.sites.len(), 0);
             for (sum, x) in sums.iter_mut().zip(&s.sites) { *sum += x.bytes; }
-            use seizurecheck_core::trial::{FILLED, WAITED};
+            use seizurecheck_core::trial::{COMPACT, DENSE, FILLED, PICTURES, WAITED};
             let w: Vec<String> = FILLED.iter().map(|x| x.load(Relaxed).to_string()).chain(WAITED.iter().map(|x| (x.load(Relaxed) / 1000).to_string())).collect();
-            writeln!(text, "S {} {} {} {} {}", start.elapsed().as_secs(), s.total >> 20, SMALL.load(Relaxed) >> 20, rss >> 8, w.join(" ")).unwrap();
+            writeln!(text, "S {} {} {} {} {} {} {} {}", start.elapsed().as_secs(), s.total >> 20, SMALL.load(Relaxed) >> 20, rss >> 8, w.join(" "), PICTURES.load(Relaxed), COMPACT.load(Relaxed), DENSE.load(Relaxed)).unwrap();
             if n % every == 0 {
                 for (i, x) in s.sites.iter().enumerate().skip(known) {
                     write!(text, "I {i}").unwrap();
