@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        film: [short, tears, sintel]
+        film: [short]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: programs, path: programs, run-id: 52196534580, github-token: '${{ github.token }}' }
@@ -30,7 +30,7 @@ jobs:
           case $FILM in
             tears) curl -sSfL -o f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov;;
             sintel) curl -sSfL -o f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv;;
-            short) curl -sSfL -o film.mov https://media.githubusercontent.com/media/martinfrancois/pse-reference-media/a1ab926f7aacd25b6dd6dbc56ee6f3f7aff886e9/clips/tears-of-steel-robots-bridge-1080p.mov;;
+            short) curl -sSfL -o film.mov https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/a1ab926f7aacd25b6dd6dbc56ee6f3f7aff886e9/clips/tears-of-steel-robots-bridge-1080p.mov;;
           esac
           ls -l; f=$(ls film.*)
           ZZ_OUT=out/live.txt ZZ_EVERY=$EVERY LD_PRELOAD=$PWD/programs/live.so /usr/bin/time -f "RESULT %e s, %M KiB, exit %x" programs/sc --threads 24 --memory 17GB --json r.json --html r.html $f > out/log.txt 2>&1; tail -3 out/log.txt; ls -l r.*
