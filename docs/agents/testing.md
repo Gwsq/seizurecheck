@@ -130,9 +130,10 @@ as grey openings, still pictures, flashes, ramps, held reds, cuts, fades and gap
   mixed ones, very wide pictures, full range and R'G'B' input. It also makes flashes that cross the
   picture, quick red flashes, without which a failing frame is seldom part of a batch of Ofcom
   alone, and flashes just around a limit, of which about half fail. `tests/agreement/stripes.rs`
-  makes still, moving, bright and dark stripes, stripes that pulse while they move, and stripes that
-  rest for a long time and then move again after an earlier pattern that still waits for its second
-  reading. This is the only check here that reaches the patterns.
+  makes still, moving, bright and dark stripes, stripes that pulse while they move, wide stripes that
+  pulse while they stand still, and stripes that rest for a long time and then move again after an
+  earlier pattern that still waits for its second reading. This is the only check here that reaches
+  the patterns.
 - `src/analysis/plain.rs` holds the analyzer against a plain analysis that follows each pixel by
   itself, after every frame, and at every frame of a batch. It covers the detection of luminance
   and red changes, the start of each gradual red change, the fine-pattern test, the synchrony gate,
@@ -153,8 +154,8 @@ SEIZURECHECK_SEEDS=20000..30000 ci/run cargo test --release -p seizurecheck-core
 ```
 
 Do the same with `many_varied_scenes`, `many_moving_flashes`, `many_quick_flashes` and
-`many_flashes_around_a_limit`. For a change to how patterns are measured, use `many_stripes` and
-`many_pulsing_stripes`.
+`many_flashes_around_a_limit`. For a change to how patterns are measured, use `many_stripes`,
+`many_pulsing_stripes` and `many_wide_stripes_that_pulse`.
 
 A fault in code that every way uses shows in neither test, unless the plain analysis covers it. For
 a large rewrite, print a digest of each result for the same seeds with the code before it and with
