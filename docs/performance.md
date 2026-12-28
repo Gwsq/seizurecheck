@@ -3880,6 +3880,17 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Only where few frames of a group need a rectangle. The trial was not repeated since
     only frames near the limit need one.
 
+* **Following the samples of the moving-flash warning beside the next batch.**
+  * *Tried:* The commit of a batch follows the lit area of its frames on one thread while the others wait. In
+    the trial that work ran in another `bands.join` around Phase 1b of the batch and Phase 1 of the next.
+  * *Measured outcome:* The commits of three one-minute passages of a film took 0.64 s in all instead of
+    0.87 s. The whole check of ten passages took +0.93% time (standard error 0.63%) and +1.03% processor time
+    (0.46%), on 16 threads with 4 runs of each program. Reports and peaks stayed the same.
+  * *Root cause:* Not known. The gain could be 0.3% at most, and one more join in the longest step of the first
+    pass can cost as much.
+  * *Revisit criteria:* When the commit holds more serial work that can move along with it. Time the whole
+    check first.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
