@@ -2,7 +2,7 @@
 name: Memory tests
 on:
   push:
-    branches: [tmp/900-mem-test]
+    branches: [tmp/900-mem-test2]
 permissions:
   contents: read
 concurrency:
@@ -19,11 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: old code, run: "cp .github/tier-testonly.rs.txt crates/seizurecheck-core/src/flash/tier.rs; if ci/run cargo test --locked -p seizurecheck-core --lib a_tier_holds; then echo 'RESULT the test passes on the old code'; exit 1; else echo 'RESULT the test fails on the old code'; fi" }
-          - { name: core lib, run: "ci/run cargo test --locked --release -p seizurecheck-core --lib" }
-          - { name: core tests, run: "ci/run cargo test --locked --release -p seizurecheck-core --tests" }
-          - { name: cli tests, run: "ci/run cargo test --locked --release -p seizurecheck-cli" }
-          - { name: lints, run: "ci/run cargo fmt --all --check; ci/run cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings" }
+          - { name: cli tests, run: "ci/run cargo xtask fetch-ffmpeg; ci/run cargo test --locked --release -p seizurecheck-cli" }
+          - { name: lints, run: "ci/run cargo fmt --all --check; ci/run cargo xtask fetch-ffmpeg; ci/run cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,23 +28,3 @@ jobs:
       - run: |
           set -e
           ${{ matrix.run }}
-  program:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: new, ref: "" }
-          - { name: old, ref: 2d98807694 }
-    name: program ${{ matrix.name }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - run: |
-          [ -z "${{ matrix.ref }}" ] || git checkout -q "$OLD"
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-        env: { OLD: 2d98807690a2967071576f25fc14c6512d8785a7 }
-      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: "program-${{ matrix.name }}", path: dist/*.tar.gz, retention-days: 7 }
