@@ -25,6 +25,8 @@ pub struct Settings {
     pub ahead: usize,
     pub planes_mib: usize,
     pub helpers: usize,
+    /// The idle working sets the replay keeps. 0, which no variable can say, is what it keeps today.
+    pub sets: usize,
 }
 
 const PREFIX: &str = "SC_TRIAL_";
@@ -63,6 +65,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
         ahead: 8,
         planes_mib: 512,
         helpers: 8,
+        sets: 0,
     };
     let mut number = |name: &str, most: usize, into: &mut usize| match take(name) {
         None => Ok(()),
@@ -79,6 +82,7 @@ fn read(set: impl Iterator<Item = (String, String)>) -> Result<Settings, String>
     number("AHEAD", 32, &mut settings.ahead)?;
     number("PLANES_MIB", 4096, &mut settings.planes_mib)?;
     number("HELPERS", 8, &mut settings.helpers)?;
+    number("SETS", 64, &mut settings.sets)?;
     match vars.first() {
         Some((name, _)) => Err(format!("{name}: no such switch")),
         None => Ok(settings),

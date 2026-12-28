@@ -5941,7 +5941,10 @@ impl Analyzer {
         let format = self.format;
         let shared_bands = Arc::clone(&self.bands);
         let total_threads = shared_bands.thread_count().max(1);
-        let max_worker_pool = (self.photometries.len().max(1) * 6).min(total_threads);
+        let max_worker_pool = match crate::trial::get().sets {
+            0 => (self.photometries.len().max(1) * 6).min(total_threads),
+            sets => sets,
+        };
         let shared_worker_pool: Mutex<Vec<ReplayBatchWorkerScratch>> =
             Mutex::new(Vec::with_capacity(max_worker_pool));
         let shared_map_pool = Arc::new(crate::pattern::MapBufferPool::with_cap(
