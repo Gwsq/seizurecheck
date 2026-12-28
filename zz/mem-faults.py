@@ -7,15 +7,17 @@ F={
 2:('lists dropped after every frame',A,'scratch.edge_lists_frames >= EDGE_LISTS_FRAMES','scratch.edge_lists_frames >= EDGE_LISTS_FRAMES / 16'),
 3:('dropped lists still called valid',S,'''        self.invalidate_rm_q();
         std::mem::take(&mut self.rm_q)
-''','''        let q = &self.rm_q;
-        let fresh = super::scan_q::FastRowMajorQ {
-            valid_plane_ptr: q.valid_plane_ptr, valid_plane_is_q: q.valid_plane_is_q,
-            valid_plane_len: q.valid_plane_len, valid_width: q.valid_width,
-            valid_change: q.valid_change, valid_wide_dark: q.valid_wide_dark,
-            valid_has_peer: q.valid_has_peer, valid_peer_dark: q.valid_peer_dark,
-            valid_groups: q.valid_groups.clone(),
-            ..Default::default()
-        };
+''','''        let mut fresh = super::scan_q::FastRowMajorQ::default();
+        let q = &self.rm_q;
+        fresh.valid_plane_ptr = q.valid_plane_ptr;
+        fresh.valid_plane_is_q = q.valid_plane_is_q;
+        fresh.valid_plane_len = q.valid_plane_len;
+        fresh.valid_width = q.valid_width;
+        fresh.valid_change = q.valid_change;
+        fresh.valid_wide_dark = q.valid_wide_dark;
+        fresh.valid_has_peer = q.valid_has_peer;
+        fresh.valid_peer_dark = q.valid_peer_dark;
+        fresh.valid_groups.clone_from(&q.valid_groups);
         std::mem::replace(&mut self.rm_q, fresh)
 '''),
 4:('undo room never given back',T,'if room > kept {','if room > kept << 20 {'),
