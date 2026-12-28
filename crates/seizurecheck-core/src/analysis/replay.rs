@@ -2806,9 +2806,9 @@ fn replay_into_parts(
 }
 
 /// The frames a replay worker measures in one batch. A worker holds two batches, one being measured
-/// and one being put together, so this bounds the memory of the replay. Why 4:
-/// `docs/adr/0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md`.
-const REPLAY_BATCH_FRAMES: usize = 4;
+/// and one being put together, so this bounds the memory of the replay. Why 2:
+/// `docs/adr/0710-the-replay-measures-two-frames-at-a-time.md`.
+const REPLAY_BATCH_FRAMES: usize = 2;
 
 /// Runs one frame-parallel replay batch of up to `batch_replay_chunk_size()` frames from
 /// `pictures` starting at `start_n` (inclusive) through at most `max_end_n` (inclusive).
@@ -8716,7 +8716,9 @@ mod tests {
     use crate::analysis::parallel::ReplayWindow;
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-    use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+    use crate::frame::{
+        BitDepth, FieldOrder, Frame, FrameFormat, Pixels, PlanePool, TimeBase, Timestamp,
+    };
     use crate::pattern::{Band, DetectorKey, Timeline};
     use crate::rule_set::{ITU_R_BT1702_3, Interval, RuleSet};
     use crate::viewing_condition::ViewingCondition;
@@ -11147,6 +11149,56 @@ mod tests {
             ledger.presence.fill(0);
         }
         parallel
+    }
+
+    /// Every frame a worker collects for a batch takes memory for its planes, its brightness and its
+    /// maps, so the size of a batch decides the memory of the replay.
+    #[test]
+    fn a_replay_worker_measures_a_frame_as_soon_as_the_next_one_arrives() {
+        let frames: Vec<Frame> = (0..120_i64)
+            .map(|pts| {
+                let shift = usize::try_from((pts % 6) * 2).expect("shift");
+                let stripes = (10..62).contains(&pts);
+                let level = |x: usize, _| match ((x + shift) / 4).is_multiple_of(2) {
+                    _ if !stripes => 40,
+                    true => 24,
+                    false => 220,
+                };
+                make_yuv8_test_frame(128, 64, pts, level, 128, 128)
+            })
+            .collect();
+        let mut direct =
+            Analyzer::new(&all_six(), ViewingCondition::Default, *frames[0].format())
+                .expect("direct");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+
+        let mut parallel = replay_of_one_stretch(&frames);
+        let read = AtomicUsize::new(0);
+        let most_kept = AtomicUsize::new(0);
+        let handled = parallel.replay_parallel(
+            None,
+            2,
+            || (),
+            |(), first, last, _first_ts, _need_frame, emit| {
+                let pool = PlanePool::new();
+                for pos in first..=last {
+                    let frame = frames[usize::try_from(pos).expect("pos")].clone();
+                    read.fetch_add(1, Ordering::Relaxed);
+                    if !emit(pos, Some(frame.returning_to(&pool))) {
+                        break;
+                    }
+                    most_kept.fetch_max(pool.frames_out(), Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(handled);
+        assert!(read.into_inner() > 50, "the stripes are replayed");
+        assert_eq!(most_kept.into_inner(), 1, "frames kept for the next one");
+        let got = parallel.finish(None).expect("finish").expect("resolved");
+        assert_eq!(got, expected);
     }
 
     #[test]

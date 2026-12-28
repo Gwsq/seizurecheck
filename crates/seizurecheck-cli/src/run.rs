@@ -345,7 +345,7 @@ const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 const SMALL_PASS_PER_PIXEL: u64 = 145;
 
 /// Lookahead frame buffer for parallel replay stretch readers when multiple readers run
-/// concurrently (two replay batches of 4 frames, so the memory of the replay stays bounded).
+/// concurrently (few, so that the memory of the replay stays bounded).
 const REPLAY_FRAMES_AHEAD: usize = 8;
 
 /// How the decoder reads the file, the same in both passes.

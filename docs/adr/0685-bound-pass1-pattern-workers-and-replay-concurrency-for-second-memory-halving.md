@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): `M_MMAP_THRESHOLD` is
 128 KiB and `M_TRIM_THRESHOLD` is no longer set.
 
+Narrowed by [ADR 0710](0710-the-replay-measures-two-frames-at-a-time.md): a replay batch holds 2 frames
+instead of 4.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
