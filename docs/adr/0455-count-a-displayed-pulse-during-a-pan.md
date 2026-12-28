@@ -106,3 +106,8 @@ Use the positions of both edges to infer a shift without checking neighbouring s
 * Bad, because a pan of 23 pixels per frame over period-20 stripes of different steady levels
   gives an apparent three-pixel shift and a pulse on one path. Nearby stripes show different
   parts of the cycle.
+
+## More Information
+
+martinfrancois decided on 2026-12-27 that
+[issue 1077](https://github.com/martinfrancois/seizurecheck/issues/1077) is left for a version after 1.0.0.
