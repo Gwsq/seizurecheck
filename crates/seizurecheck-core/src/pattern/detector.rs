@@ -8159,6 +8159,10 @@ mod tests {
         const {
             assert!(MapBufferPool::MAX_POOLED <= 8);
         }
+    }
+
+    #[test]
+    fn map_buffer_pool_respects_cap() {
         let capped = MapBufferPool::with_cap(6);
         for _ in 0..8 {
             capped.put_full(vec![MapPixel::default(); 8], [0; 2]);
