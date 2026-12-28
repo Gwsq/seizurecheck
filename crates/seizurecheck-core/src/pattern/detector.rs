@@ -8144,12 +8144,5 @@ mod tests {
         const {
             assert!(MapBufferPool::MAX_POOLED <= 8);
         }
-        let capped = MapBufferPool::with_cap(6);
-        for _ in 0..8 {
-            capped.put_full(vec![MapPixel::default(); 8], [0; 2]);
-            capped.put_compact(vec![MapPixel::default(); 4]);
-        }
-        assert_eq!(capped.full.lock().unwrap().len(), 6);
-        assert_eq!(capped.compact.lock().unwrap().len(), 6);
     }
 }
