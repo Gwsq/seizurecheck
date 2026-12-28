@@ -17,25 +17,25 @@ jobs:
       matrix:
         film: [tears, sintel]
         threads: [4, 8]
-        order: [before kept8 kept8 before, kept8 before before kept8]
+        order: [11 12 12 11, 12 11 11 12]
     name: ${{ matrix.film }} ${{ matrix.threads }} ${{ strategy.job-index }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: program-*, merge-multiple: true, path: programs, run-id: 52238218641, github-token: "${{ github.token }}" }
+        with: { pattern: program-*, merge-multiple: true, path: tars, run-id: 52244251960, github-token: "${{ github.token }}" }
       - env:
           THREADS: ${{ matrix.threads }}
           FILM: ${{ matrix.film }}
           ORDER: ${{ matrix.order }}
         run: |
           set +e -uo pipefail
-          chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=$THREADS
-          get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$1" "$2"; }
+          for f in tars/*.tar; do tar xf $f; done; chmod 755 programs/*; grep -m1 "model name" /proc/cpuinfo; bad=0; threads=$THREADS
+          get() { curl -sSfL --retry 5 --retry-all-errors --retry-delay 60 -o "$1" "$2"; }
           case $FILM in
           tears) get f.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip && unzip -q f.zip && rm f.zip && mv *.mov film.mov ;;
           sintel) get f.zip https://download.blender.org/demo/movies/Sintel.2010.1080p.mkv.zip && unzip -q f.zip -d s && rm f.zip && mv "$(find s -name '*.mkv' | head -1)" film.mkv ;;
           meadow) git clone -q --depth 1 https://github.com/martinfrancois/seizurecheck-reference-media media && cp media/clips/big-buck-bunny-meadow-1080p60.mp4 film.mp4; threads=4 ;;
           esac || exit 3
-          f=$(ls film.*); programs/before --threads 4 $f > /dev/null 2>&1 & w=$!; sleep 60; kill $w; wait $w 2> /dev/null
+          f=$(ls film.*); programs/11 --threads 4 $f > /dev/null 2>&1 & w=$!; sleep 60; kill $w; wait $w 2> /dev/null
           for o in $ORDER; do
             /usr/bin/time -f "RESULT $FILM $threads threads $o %e s wall, %U user, %S sys, %M KiB, %R faults, exit %x" programs/$o --threads $threads --memory 17GB --json r.json --html r.html $f > log.txt 2>&1; grep RESULT log.txt || { tail log.txt; bad=1; }
             [ -s first.json ] || { cp r.json first.json; cp r.html first.html; }; cmp r.json first.json && cmp r.html first.html || { echo "RESULT $o DIFFERENT"; bad=1; }
