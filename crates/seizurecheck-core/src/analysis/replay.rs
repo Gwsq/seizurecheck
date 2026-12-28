@@ -6069,6 +6069,7 @@ impl Analyzer {
                 .then(|| HalfPoolSlots::new(shared_bands.width(), half_threads));
         let active_workers = AtomicUsize::new(worker_count);
         let rendezvous = Rendezvous::new(worker_count);
+        crate::replay_log::start(worker_count, total_threads);
         let has_split_tasks = !split_tasks.is_empty();
 
         let build_stretch_plans = |verified_splits: &BTreeMap<(usize, usize), u32>,
@@ -6932,6 +6933,15 @@ impl Analyzer {
                 .filter(|&n| waits_for(n))
                 .collect();
             for allow_still_skip in [true, false] {
+                crate::replay_log::mark(
+                    b'A',
+                    &[
+                        u64::from(first),
+                        u64::from(last),
+                        trial.map_or(0, |(from, _)| u64::from(*from)),
+                        u64::from(allow_still_skip),
+                    ],
+                );
                 let recycled = reuse.recycled.take();
                 let (initial_bands, _) = worker_bands.select();
                 let Some(mut fresh) = fresh_pattern_pass_at(
@@ -6950,6 +6960,16 @@ impl Analyzer {
                         failed: true,
                     });
                 };
+                for (i, stage) in fresh.patterns.iter().enumerate() {
+                    crate::replay_log::text(|| {
+                        format!(
+                            "K\t{i}\t{}\t{:?}\t{:?}",
+                            stage.detector.is_some(),
+                            stage.key,
+                            stage.peer.map(|p| p.index)
+                        )
+                    });
+                }
                 let active_tos: Vec<crate::rule_set::Interval> = fresh
                     .patterns
                     .iter()
@@ -7115,6 +7135,7 @@ impl Analyzer {
                         if pending_pretrial.is_empty() {
                             return true;
                         }
+                        crate::replay_log::flush(b'L', 0, 0, pending_pretrial.len(), 0);
                         let to_verify: Vec<(u64, Arc<Frame>)> = pending_pretrial
                             .iter()
                             .filter_map(|(num, maybe_pic, _)| {
@@ -7670,6 +7691,14 @@ impl Analyzer {
                         active <= 2 || step_bands.thread_count() >= THREADS_FOR_TWO_MODELS;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
                     let spare_cap = batch_cap;
+                    crate::replay_log::flush(
+                        b'F',
+                        active,
+                        step_bands.thread_count(),
+                        pending_batch.len(),
+                        ready_batch.as_ref().map_or(ahead.len(), |b| b.meta.len()),
+                    );
+                    let log_worker = crate::replay_log::worker();
                     if pending_batch.is_empty() && start.is_none() {
                         if is_last_batch && let Some(prev_ready) = ready_batch.take() {
                             return consume_ready(
@@ -7769,6 +7798,7 @@ impl Analyzer {
                             }
                             let (go_on, started) = step_bands.join(
                                 || {
+                                    crate::replay_log::set_worker(log_worker);
                                     consume_ready(
                                         pre,
                                         step_bands,
@@ -7844,6 +7874,7 @@ impl Analyzer {
                         // shared on low-core runs).
                         let (p2_ok, pre_next) = step_bands.join(
                             || {
+                                crate::replay_log::set_worker(log_worker);
                                 consume_ready(
                                     prev_ready,
                                     step_bands,
@@ -7859,6 +7890,7 @@ impl Analyzer {
                                 )
                             },
                             || {
+                                crate::replay_log::set_worker(log_worker);
                                 Analyzer::run_precompute_replay_batch(
                                     prepared_next,
                                     step_bands,
@@ -8055,6 +8087,7 @@ impl Analyzer {
                     )
                 };
                 let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
+                let log_worker = crate::replay_log::worker();
                 let own_bands = Arc::clone(&worker_bands.worker);
                 own_bands.scope_in_place(|scope| {
                 let start = scope.map(|scope| {
@@ -8062,6 +8095,7 @@ impl Analyzer {
                         let (done, result) = std::sync::mpsc::sync_channel(1);
                         let bands = Arc::clone(bands);
                         scope.spawn(move |_| {
+                            crate::replay_log::set_worker(log_worker);
                             let _ = done.send(Analyzer::run_precompute_replay_batch(
                                 prepared,
                                 &bands,
@@ -8077,6 +8111,7 @@ impl Analyzer {
                     Some(start) if at_once > 0 => Some(start),
                     _ => None,
                 };
+                crate::replay_log::read_begin();
                 read_stretch(
                     reader,
                     u64::from(first - 1),
@@ -8084,6 +8119,8 @@ impl Analyzer {
                     first_ts,
                     &need_frame,
                     &mut |position, maybe_frame| {
+                        crate::replay_log::frame_in();
+                        let log_go_on = (|| {
                         let Some(number) =
                             position.checked_add(1).and_then(|n| u32::try_from(n).ok())
                         else {
@@ -8325,6 +8362,9 @@ impl Analyzer {
                             }
                         }
                         true
+                        })();
+                        crate::replay_log::frame_out();
+                        log_go_on
                     },
                 );
                 if !failed && !needs_retry && !still_skip_retry && !pending_pretrial.is_empty() {
@@ -8356,6 +8396,7 @@ impl Analyzer {
                         &mut failed,
                     );
                 }
+                crate::replay_log::frame_out();
                 });
                 let final_spare_cap = batch_cap;
                 for unused in ahead.drain(..) {
@@ -8385,6 +8426,10 @@ impl Analyzer {
                     pattern_staging,
                     map_pool,
                 });
+                crate::replay_log::mark(
+                    b'Z',
+                    &[u64::from(needs_retry), u64::from(still_skip_retry), u64::from(failed)],
+                );
                 if allow_still_skip && still_skip_retry {
                     continue;
                 }
@@ -8478,6 +8523,8 @@ impl Analyzer {
                     // `priority_worker_active` clears and BEFORE `active_workers` decrements,
                     // guaranteeing zero OS-thread oversubscription across all pool transitions.
                     let _active_guard = ActiveWorkerGuard(active_workers);
+                    crate::replay_log::set_worker(worker_idx as u32);
+                    crate::replay_log::mark(b'W', &[0]);
                     let mut reader = make_reader();
                     if rendezvous.wait().is_none() {
                         return;
@@ -8605,6 +8652,7 @@ impl Analyzer {
                         priority_mode.then_some(priority_worker_active),
                     );
                     let mut reuse = WorkerReuse { recycled: None };
+                    crate::replay_log::mark(b'W', &[1, my_worker_threads as u64, u64::from(is_priority_worker)]);
                     let mut first_plan = if is_priority_worker {
                         priority_plan
                             .lock()
@@ -8632,6 +8680,18 @@ impl Analyzer {
                                 local_presence.insert(k, bits);
                             }
                         }
+                        crate::replay_log::mark(
+                            b'T',
+                            &[
+                                u64::from(plan.from),
+                                u64::from(plan.full_first),
+                                u64::from(plan.first_inconclusive),
+                                u64::from(plan.last),
+                                u64::from(plan.inc_count),
+                                plan.trials.len() as u64,
+                                u64::from(is_first_priority_plan),
+                            ],
+                        );
                         let mut settled_outcome = None;
                         let full_len = plan.last - plan.full_first + 1;
                         if !ledger_exact {
@@ -8773,6 +8833,7 @@ impl Analyzer {
                             }
                         }
                     }
+                    crate::replay_log::mark(b'W', &[2]);
                 }));
             }
             for worker in running {
@@ -8796,6 +8857,7 @@ impl Analyzer {
                 ledger.replayed.insert(measured, item);
             }
         }
+        crate::replay_log::finish();
         ledger.next = ledger.stretches.len();
         #[cfg(test)]
         {

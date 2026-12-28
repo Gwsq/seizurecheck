@@ -3245,13 +3245,34 @@ impl Analyzer {
         })
     }
 
+    /// Throwaway: [`Self::run_precompute_replay_batch_inner`] with its times.
+    fn run_precompute_replay_batch(
+        prepared: PreparedReplayBatch<'_>,
+        bands: &Bands,
+        worker_pool: &std::sync::Mutex<Vec<crate::pattern::ReplayBatchWorkerScratch>>,
+        max_pool: usize,
+        verify: Option<&ReplayFrameVerifyFn<'_>>,
+    ) -> PrecomputedReplayBatch {
+        let frames = prepared.entries.len();
+        let begun = crate::replay_log::phase_begin();
+        let out = Self::run_precompute_replay_batch_inner(
+            prepared,
+            bands,
+            worker_pool,
+            max_pool,
+            verify,
+        );
+        crate::replay_log::phase_end(begun, 1, frames);
+        out
+    }
+
     /// Runs stateless Phase-1 YCbCr->RGB photometry + `precompute_group_rm_q` across `bands`.
     /// Safe to execute concurrently with Phase 2 of the previous batch via `bands.join`.
     #[expect(
         clippy::too_many_lines,
         reason = "handles fused dual-photo (with optional split) and general multi-photo Phase 1"
     )]
-    fn run_precompute_replay_batch(
+    fn run_precompute_replay_batch_inner(
         prepared: PreparedReplayBatch<'_>,
         bands: &Bands,
         worker_pool: &std::sync::Mutex<Vec<crate::pattern::ReplayBatchWorkerScratch>>,
@@ -3270,6 +3291,7 @@ impl Analyzer {
             single_items,
             map_pool,
         } = prepared;
+        let log_meter = crate::replay_log::meter();
         let map_pool_ref = map_pool.as_ref();
         let batch_len = entries.len();
         let num_plans = photo_plans.len();
@@ -3293,6 +3315,8 @@ impl Analyzer {
             let dual_results = bands.run_fine(
                 dual_items,
                 |(f, specs_a, specs_b, mut lum_a, mut lum_b, split_dual)| {
+                    let log_part = crate::replay_log::part_begin(log_meter, 1);
+                    let log_number = entries_ref[f].number;
                     let frame = entries_ref[f].frame.as_frame();
                     if let Some(verify_fn) = verify {
                         if verify_failed_ref.load(std::sync::atomic::Ordering::Relaxed) {
@@ -3343,10 +3367,12 @@ impl Analyzer {
                         };
                         let grey_arc_a = grey_pool_a.freeze(gbuf_a);
                         let grey_arc_b = grey_pool_b.freeze(gbuf_b);
+                        crate::replay_log::part_end(log_part, 1, log_number);
                         let lum_first = &lum_a;
                         let lum_second = &lum_b;
                         let (groups_a, groups_b) = bands.join(
                             || {
+                                let log_part = crate::replay_log::part_begin(log_meter, 2);
                                 let checked_out = worker_pool
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3390,9 +3416,11 @@ impl Analyzer {
                                 } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
                                     worker.witness_lum_q_b = prev;
                                 }
+                                crate::replay_log::part_end(log_part, 2, log_number);
                                 groups_a
                             },
                             || {
+                                let log_part = crate::replay_log::part_begin(log_meter, 3);
                                 let checked_out = worker_pool
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3436,6 +3464,7 @@ impl Analyzer {
                                 } else if prev.capacity() > worker.witness_lum_q_b.capacity() {
                                     worker.witness_lum_q_b = prev;
                                 }
+                                crate::replay_log::part_end(log_part, 3, log_number);
                                 groups_b
                             },
                         );
@@ -3476,6 +3505,8 @@ impl Analyzer {
                         );
                         let grey_arc_a = grey_pool_a.freeze(gbuf_a);
                         let grey_arc_b = grey_pool_b.freeze(gbuf_b);
+                        crate::replay_log::part_end(log_part, 1, log_number);
+                        let log_part = crate::replay_log::part_begin(log_meter, 2);
                         let mut groups_a = Vec::with_capacity(specs_a.len());
                         for specs in &specs_a {
                             let built: Vec<_> = specs
@@ -3502,6 +3533,8 @@ impl Analyzer {
                                 Some(map_pool_ref),
                             ));
                         }
+                        crate::replay_log::part_end(log_part, 2, log_number);
+                        let log_part = crate::replay_log::part_begin(log_meter, 3);
                         core::mem::swap(&mut worker.lum_q, &mut worker.witness_lum_q_b);
                         let mut groups_b = Vec::with_capacity(specs_b.len());
                         for specs in &specs_b {
@@ -3530,6 +3563,7 @@ impl Analyzer {
                             ));
                         }
                         core::mem::swap(&mut worker.lum_q, &mut worker.witness_lum_q_b);
+                        crate::replay_log::part_end(log_part, 3, log_number);
                         Some((
                             f,
                             (Arc::new(lum_a), grey_arc_a, serial_a, groups_a),
@@ -3701,13 +3735,43 @@ impl Analyzer {
         }
     }
 
+    /// Throwaway: [`Self::consume_precomputed_replay_batch_inner`] with its times.
+    fn consume_precomputed_replay_batch<F>(
+        &mut self,
+        pre: PrecomputedReplayBatch,
+        kept: &mut Vec<replay::Replayed>,
+        phase2_bands: Option<&Bands>,
+        max_spares: Option<usize>,
+        on_frame: F,
+    ) -> Result<usize, AnalysisError>
+    where
+        F: FnMut(
+            &mut Self,
+            &mut Vec<replay::Replayed>,
+            usize,
+            u32,
+        ) -> Result<BatchFrameAction, AnalysisError>,
+    {
+        let frames = pre.meta.len();
+        let begun = crate::replay_log::phase_begin();
+        let out = self.consume_precomputed_replay_batch_inner(
+            pre,
+            kept,
+            phase2_bands,
+            max_spares,
+            on_frame,
+        );
+        crate::replay_log::phase_end(begun, 2, frames);
+        out
+    }
+
     /// Consumes a [`PrecomputedReplayBatch`] sequentially in exact frame order (Phase 2), invoking
     /// `on_frame` after each frame and always recycling any unconsumed luminance buffers.
     #[expect(
         clippy::too_many_lines,
         reason = "sequential Phase-2 consumption matching exact pattern detector state transitions"
     )]
-    fn consume_precomputed_replay_batch<F>(
+    fn consume_precomputed_replay_batch_inner<F>(
         &mut self,
         pre: PrecomputedReplayBatch,
         kept: &mut Vec<replay::Replayed>,
@@ -3746,7 +3810,9 @@ impl Analyzer {
         let frame_pixels = frame_pixels(self.frame);
         let mut consumed = 0_usize;
         let mut result: Result<(), AnalysisError> = Ok(());
+        let log_meter = crate::replay_log::meter();
         for (f, item) in meta.iter().enumerate() {
+            let log_t0 = crate::replay_log::now();
             for (i, stage) in self.patterns.iter_mut().enumerate() {
                 if let Some(detector) = stage.detector.as_mut() {
                     detector.history_only = !item.current;
@@ -3811,6 +3877,8 @@ impl Analyzer {
                     detector.repeat(pat_number, photometry.luminance.now());
                 }
             }
+            let log_t1 = crate::replay_log::now();
+            let log_part = crate::replay_log::part_begin(log_meter, 9);
             measure_patterns(
                 &mut self.patterns,
                 &mut self.rules,
@@ -3821,6 +3889,8 @@ impl Analyzer {
                 phase2_bands.unwrap_or(&self.bands),
                 Some(kept),
             );
+            crate::replay_log::part_end(log_part, 9, 0);
+            let log_t2 = crate::replay_log::now();
             self.part_from_pattern_stand_ins();
 
             let timeline = self
@@ -4049,6 +4119,7 @@ impl Analyzer {
                 };
             let can_split_detached = pool.thread_count() >= 3 && frame_pixels <= 2_100_000;
             let mut jobs: Vec<Phase2Job<'_, '_>> = Vec::with_capacity(groups.len() + 1);
+            let mut log_stages: Vec<(usize, usize)> = Vec::new();
             for group in groups {
                 let mut gp = group
                     .first()
@@ -4096,6 +4167,8 @@ impl Analyzer {
                     });
                 if split_this_group {
                     let (head, tail) = group.split_at_mut(1);
+                    log_stages.push((head[0].0, 1));
+                    log_stages.extend(tail.iter().map(|(i, _)| (*i, 1)));
                     let mut tail_pres: Vec<Option<Box<dyn core::any::Any + Send>>> =
                         Vec::with_capacity(tail.len());
                     for off in 0..tail.len() {
@@ -4113,6 +4186,7 @@ impl Analyzer {
                         jobs.push(Phase2Job::Detached { stage: st, sp });
                     }
                 } else {
+                    log_stages.push((group[0].0, group.len()));
                     jobs.push(Phase2Job::Group {
                         group,
                         gp,
@@ -4120,8 +4194,11 @@ impl Analyzer {
                     });
                 }
             }
+            let log_t3 = crate::replay_log::now();
+            let log_jobs = jobs.len();
             if jobs.len() > 1 && !pool.is_single_threaded() && frame_pixels <= 2_100_000 {
-                pool.run(jobs, |job| match job {
+                let jobs: Vec<_> = jobs.into_iter().zip(log_stages).collect();
+                pool.run(jobs, |(job, (stage, stages))| crate::replay_log::job(log_meter, stage, stages, item.number, || match job {
                     Phase2Job::Group {
                         group,
                         gp,
@@ -4152,10 +4229,10 @@ impl Analyzer {
                             det.put_replay_scratch(replay);
                         }
                     }
-                });
+                }));
             } else {
-                for job in jobs {
-                    match job {
+                for (job, (stage, stages)) in jobs.into_iter().zip(log_stages) {
+                    crate::replay_log::job(log_meter, stage, stages, item.number, || match job {
                         Phase2Job::Group {
                             group,
                             gp,
@@ -4164,8 +4241,25 @@ impl Analyzer {
                         Phase2Job::Detached { stage, sp } => {
                             run_detached_stage(&mut self.pattern_staging, stage, sp);
                         }
-                    }
+                    });
                 }
+            }
+            if log_meter != 0 {
+                crate::replay_log::event(
+                    b'H',
+                    &[
+                        u64::from(log_meter),
+                        u64::from(item.number),
+                        log_t0,
+                        log_t1,
+                        log_t2,
+                        log_t3,
+                        crate::replay_log::now(),
+                        u64::from(item.current),
+                        log_jobs as u64,
+                        u64::from(raw_repeat[f]),
+                    ],
+                );
             }
             self.frames += 1;
             consumed += 1;
