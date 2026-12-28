@@ -19,7 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: cli tests, run: "ci/run cargo xtask fetch-ffmpeg; ci/run cargo test --locked --release -p seizurecheck-cli" }
+          - { name: cli lib, run: "ci/run cargo xtask fetch-ffmpeg; ci/run cargo test --locked --release --no-fail-fast -p seizurecheck-cli --lib --bins" }
+          - { name: cli tests, run: "ci/run cargo xtask fetch-ffmpeg; ci/run cargo test --locked --release --no-fail-fast -p seizurecheck-cli --tests" }
           - { name: lints, run: "ci/run cargo fmt --all --check; ci/run cargo xtask fetch-ffmpeg; ci/run cargo clippy --locked -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings" }
     name: ${{ matrix.name }}
     steps:

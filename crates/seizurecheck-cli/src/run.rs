@@ -3551,10 +3551,18 @@ mod tests {
         assert_eq!(super::pictures_in_decoding(24, 5), 16);
         let real_pictures = 128 * 128;
         let run_real = |memory, parallel| run_on(24, 5, memory, parallel);
-        for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
+        // What 5 threads would hold is enough for 8 more frames of 6 bytes per pixel in the queue of
+        // the full pass.
+        for (one_thread, below, from, with_spare) in [
+            (small, None, Some(4), Some(4)),
+            (full, Some(4), Some(16), Some(24)),
+        ] {
             assert_eq!(run_real(one_thread - 1, true), (5, below));
             assert_eq!(run_real(one_thread, true), (1, from));
-            assert_eq!(run_real(one_thread + real_pictures - 1, true), (1, from));
+            assert_eq!(
+                run_real(one_thread + real_pictures - 1, true),
+                (1, with_spare)
+            );
             assert_eq!(run_real(one_thread + real_pictures, true), (5, from));
             assert_eq!(run_real(one_thread, false), (5, None));
         }
