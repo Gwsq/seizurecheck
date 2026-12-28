@@ -11,7 +11,7 @@ def compare(path):
     lines = []; name = os.path.basename(path)
     with tempfile.TemporaryDirectory() as d:
         old, new = (run(s, path, 4, f'{d}/{s}') for s in ('OLD', 'NEW'))
-        others = {'1 thread': run('NEW', path, 1, f'{d}/N1'), '24 threads': run('NEW', path, 24, f'{d}/N24'), '24 threads and 4 ahead': run('NEW4', path, 24, f'{d}/N44')}
+        others = {'1 thread': run('NEW', path, 1, f'{d}/N1'), '24 threads': run('NEW', path, 24, f'{d}/N24'), '20 threads': run('NEW', path, 20, f'{d}/N20'), '8 threads': run('NEW', path, 8, f'{d}/N8')}
     for what, a, b in zip(('exit', 'text', 'json', 'html'), old, new):
         if a == b: continue
         a, b = (str(a), str(b)) if what == 'exit' else (a, b)

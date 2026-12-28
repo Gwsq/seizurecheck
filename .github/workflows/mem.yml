@@ -1,5 +1,5 @@
 # Fewer frames in work in the replay: memory, time and reports. Never merged.
-name: Replay with fewer frames in work
+name: Replay reads on while it measures
 on:
   push:
     branches: ['tmp/mem-run-*']
@@ -9,7 +9,26 @@ permissions:
 env:
   SEIZURECHECK_CONTAINER_ENGINE: docker
 jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { name: OLD, code: ece1cbc63bb65d3dd109f85e5eb356686b6355c5 }
+          - { name: NEW, code: 5edb72a9cd63902a7370bb247e05e5fd5eca4a85 }
+    name: build ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.code }}
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "program-${{ matrix.name }}", path: "dist/*.tar.gz", retention-days: 7 }
   use:
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:
@@ -22,22 +41,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: switch-own, path: own, run-id: 52201493878, github-token: "${{ github.token }}" }
+        with: { name: program-OLD, path: OLD }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: switch-cap6, path: cap6, run-id: 52201493878, github-token: "${{ github.token }}" }
+        with: { name: program-NEW, path: NEW }
       - env:
           WHAT: ${{ matrix.what }}
         run: |
           set -euo pipefail
           mkdir programs
-          for s in own cap6; do
+          for s in OLD NEW; do
             (cd $s; tar xzf ./*.tar.gz); f=$(find $s -name seizurecheck -type f); [ "$(wc -l <<<"$f")" = 1 ]; install -m 755 "$f" "programs/$s"
           done
           sha256sum programs/* | sed 's/^/RESULT /'
-          cp programs/own programs/OLD
-          # The new states: batches of two frames with the shared pool of maps, eight and four frames ahead.
-          printf '#!/bin/sh\nSEIZURECHECK_TRIAL_BATCH=2 exec "%s" "$@"\n' "$PWD/programs/cap6" > programs/NEW
-          printf '#!/bin/sh\nSEIZURECHECK_TRIAL_BATCH=2 SEIZURECHECK_TRIAL_AHEAD=4 exec "%s" "$@"\n' "$PWD/programs/cap6" > programs/NEW4; chmod +x programs/NEW*
           case "$WHAT" in
           "test videos"*)
             find crates/seizurecheck-decode/tests/fixtures/media -type f | sort | awk -v p="${WHAT##* }" 'NR % 3 == p' > list; wc -l list; python3 .github/trial/compare.py 4 ;;
