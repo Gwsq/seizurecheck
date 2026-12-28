@@ -11,15 +11,16 @@ def compare(path):
     lines = []; name = os.path.basename(path)
     with tempfile.TemporaryDirectory() as d:
         old, new = (run(s, path, 4, f'{d}/{s}') for s in ('OLD', 'NEW'))
-        other = run('NEW', path, 24, f'{d}/N24')
+        others = {'1 thread': run('NEW', path, 1, f'{d}/N1'), '24 threads': run('NEW', path, 24, f'{d}/N24'), '24 threads and 4 ahead': run('NEW4', path, 24, f'{d}/N44')}
     for what, a, b in zip(('exit', 'text', 'json', 'html'), old, new):
         if a == b: continue
         a, b = (str(a), str(b)) if what == 'exit' else (a, b)
         split = pieces if what == 'html' else str.splitlines
         diff = [x for x in difflib.unified_diff(split(a), split(b), lineterm='', n=0) if not x.startswith(('---', '+++', '@@'))]
         lines.append(f'DIFFERS {what} {name} ({len(diff)} pieces)'); lines += [f'    {x[:420]}' for x in diff[:40]]
-    for what, a, b in zip(('exit', 'text', 'json', 'html'), new, other):
-        if a != b: lines.append(f'THREADS {what} {name}: 4 and 24 differ')
+    for how, other in others.items():
+        for what, a, b in zip(('exit', 'text', 'json', 'html'), old, other):
+            if a != b: lines.append(f'DIFFERS {what} {name} with {how}')
     return lines or [f'same exit {new[0]} html {"yes" if new[3] else "no"}']
 from collections import Counter
 count = Counter()
