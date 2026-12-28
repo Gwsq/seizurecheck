@@ -577,8 +577,8 @@ and verify byte-identical reports on a Linux machine:
 
 3. **Check host load, RAM and cooling before starting.** Record 1-minute load average
    (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
-   (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). After ADR 0642, 24-thread all-six
-   1080p25 analysis uses bounded lookahead queues (`32`/`48`). At version 0.7.0 it peaks at 9.15 GiB RSS
+   (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). The 24-thread all-six
+   1080p25 analysis holds up to 8 decoded frames ahead and 24 before the analysis (ADR 0684). At version 0.7.0 it peaks at 9.15 GiB RSS
    with glibc and 7.28 GiB with musl. It takes the full parallel pass only from 16.8 GB of available
    memory, so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
    concurrent builds or tests. Warm the OS page cache once
@@ -2923,7 +2923,9 @@ before.
 On ten one-minute passages of a feature film in HD the whole check took 0.66% ± 0.21 less processor time, and
 the reports were the same. That is the mean of the passages with its standard error, from four runs of each
 program for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a
-warm-up. Single passages changed by -1.74% to +0.40%.
+warm-up. Single passages changed by -1.74% to +0.40%. The program had `--memory 14GB`, which gives the [small
+parallel pass](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md). The full pass was
+not measured.
 
 ### The last frames of a batch in planes
 
@@ -2938,7 +2940,12 @@ On ten one-minute passages of a feature film in HD the whole check took 1.67% ±
 passages, by up to 0.85%. These are means of the passages with their standard error, from four runs of each program
 for each passage, on 16 reserved processors of an Intel Core Ultra 9 285, in changing order after a warm-up, on
 2026-12-27. The mean peak memory was 0.09% higher, and 1.43% (26 MiB) higher on the passage where it rose most.
-The saving is larger than samples of the steps that went away had suggested, and that part is not explained.
+
+These runs had `--memory 14GB`, which gives the [small parallel
+pass](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md) with batches of 4 frames. The
+full pass has batches of 20, keeps frames for the next batch less often, and was not measured. Its gain is probably
+smaller. The small batches may also be why the saving is larger than samples of the steps that went away had
+suggested, but that was not checked.
 
 Processor time on GitHub's Linux runners the same day, measured as for [the luminance of two
 models](#the-luminance-of-two-models-with-named-instructions) with 24 pairs of runs for each clip. This version
@@ -3017,8 +3024,9 @@ missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-v
 read again.
 
 Those 2.5 s probably came from the memory set aside for the pictures. It is what the analysis leaves: with six
-rule sets at 1080p on 24 threads the analysis reserves 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB
-free leave 2.5 to 3.5 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
+rule sets at 1080p on 24 threads the analysis then reserved 16.8 GB and 0.7 GB for longer queues, so 20 to 21 GB
+free left 2.5 to 3.5 GB. Since [ADR 0684](adr/0684-the-queues-of-the-first-pass-hold-one-batch.md) the longer queue
+takes 0.1 GB. The pictures of that film came to at most 3.9 GB, by what the check wrote to the disk, where those read
 again count twice. When they need more than is set aside, the oldest are dropped and read again, though all of
 them wait on the disk. Pictures on the disk no longer count as memory
 ([ADR 0674](adr/0674-pictures-on-the-disk-do-not-count-as-memory.md)). The film has not been checked with this
