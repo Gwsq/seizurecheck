@@ -1,0 +1,67 @@
+name: Trial pairs
+on: { push: { branches: [exp/end-of-film-pairs] } }
+permissions: { contents: read, actions: read }
+jobs:
+  time:
+    name: "time ${{ matrix.c }} ${{ matrix.n }} threads"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { c: [groups, testsrc, footage, footage2, footage3, footage4], n: [8, 24] } }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: program-NEW, path: bin, run-id: 52227490866, github-token: '${{ github.token }}' }
+      - run: |
+          tar xf bin/NEW.tar; ln -s programs/NEW sc-new; sha256sum programs/NEW | sed 's/^/RESULT /'; sha256sum programs/NEW | grep -q ^6dccc8caf305f555
+          sudo apt-get update -q >/dev/null; sudo apt-get install -qy ffmpeg strace >/dev/null; C=${{ matrix.c }}; grep -m1 'model name' /proc/cpuinfo | sed 's/^/RESULT /'
+          cat > clips.sh <<'X'
+          # e4clips.sh NAME OUT.mkv: made-up 1080p videos with flashes in the first seconds and stripes later that are read again
+          set -euo pipefail
+          n=$1; o=$2; B=https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips
+          ffmpeg -v error -y -f lavfi -i "color=black:s=2000x1080:r=25:d=1,format=gray,geq=lum='if(mod(floor(X/20),2),235,16)'" -frames:v 1 s.png
+          case $n in
+            groups) ffmpeg -v error -y -f lavfi -i "color=gray:s=2400x1080:r=25,format=gray,geq=lum='if(lt(mod(X,240),160)*lt(mod(X,40),20),200,60)'" -frames:v 1 bg.png; in=(-loop 1 -framerate 25 -i bg.png);;
+            testsrc) in=(-f lavfi -i "testsrc2=s=2400x1080:r=25");;
+            footage*) l="big-buck-bunny-fast-cuts-1080p30.mp4 bird-720p.webm fence-line-prairie.webm"; [ $n != footage2 ] || l="sintel-cave-dark.mkv tears-of-steel-bridge-daylight.mov arctic-ice-graphics-50fps.webm"; [ $n != footage3 ] || l="tears-of-steel-dark-interior.mov tears-of-steel-street-pan.mov sea-waves-pier.webm"; [ $n != footage4 ] || l="big-buck-bunny-meadow-1080p60.mp4 lucy-spacecraft-portrait.mp4 sintel-credits-slow-fade.mkv"; for c in $l; do curl -sSfL --retry 5 -O "$B/$c"
+                ffmpeg -v error -y -i $c -an -vf "scale=2400:1080,fps=25,format=yuv420p,setsar=1" -c:v libx264 -qp 12 -g 25 "n-$c.mkv"; echo "file 'n-$c.mkv'"; done >l1; for i in 1 2 3 4 5 6 7 8; do cat l1; done >l2; in=(-f concat -i l2);;
+          esac
+          # 6 s flat with a flash of a large area, then two times 24 s: the background moving, stripes over the whole picture for the last 1.5 s of it, flat
+          ffmpeg -v error -y -f lavfi -i "color=gray:s=1920x1080:r=25:d=54,eq=brightness='0.004*mod(n,12)':eval=frame" "${in[@]}" -loop 1 -framerate 25 -i s.png -filter_complex "[0]drawbox=x=400:y=200:w=1100:h=700:t=fill:color=white:enable='(between(t,1,2.5)+between(t,8,9.5)+between(t,16,17.5)+between(t,32,33.5))*lt(mod(n,6),3)'[z];[z][1]overlay=x='-mod(n*3,360)':y=0:shortest=0:eof_action=pass:enable='gte(t,6)*between(mod(t-6,24),2,22.56)'[a];[a][2]overlay=x='-mod(n,40)':y=0:shortest=1:enable='gte(t,6)*between(mod(t-6,24),21,22.56)'" -t 54 -pix_fmt yuv420p -c:v libx264 -preset veryfast -qp 16 -g 50 "$o"
+          X
+          cat > who.py <<'X'
+          # e4who.py CLIP THREADS: whole checks, base and new alternating (ABBA), 8 pairs after one uncounted check of each
+          import sys,os,subprocess,time,hashlib,json,statistics as st
+          c,t=sys.argv[1:3]; rows=[]
+          def run(v,keep=True):
+              a=time.perf_counter(); p=subprocess.Popen(['./sc'+'-new','--threads',t,'--memory','17GB','--json','r.json','--html','r.html',c],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'SC_TRIAL_REPORT_BESIDE_MARKS':'on' if v=='new' else 'off'})
+              _,s,u=os.wait4(p.pid,0); e=time.perf_counter()-a
+              d=[hashlib.sha256(open(f,'rb').read()).hexdigest()[:12] for f in('r.json','r.html')]
+              if keep: rows.append((v,e,u.ru_utime+u.ru_stime,u.ru_maxrss,os.waitstatus_to_exitcode(s),*d))
+          for v in('base','new'): run(v,False)
+          for r in range(4):
+              for v in('base','new','new','base') if r%2==0 else('new','base','base','new'): run(v)
+          b=[x for x in rows if x[0]=='base']; n=[x for x in rows if x[0]=='new']
+          for i,k in((1,'elapsed'),(2,'processor'),(3,'peak')):
+              d=[100*(y[i]/x[i]-1) for x,y in zip(b,n)]
+              print('RESULT',c,t,'threads',k,f"{st.mean(x[i] for x in b):.2f} -> {st.mean(x[i] for x in n):.2f}, {st.mean(d):+.2f}% +- {st.stdev(d)/len(d)**.5:.2f}",'pairs',[round(x,2) for x in d])
+          print('RESULT',c,t,'threads','same reports' if len({x[4:] for x in rows})==1 else 'REPORTS DIFFER')
+          print('ROWS',json.dumps([c,t,rows]))
+          X
+          export SC_TRIAL_ALL=on SC_TRIAL_E4=off SC_TRIAL_BATCH=2 SC_TRIAL_AHEAD=8 SC_TRIAL_FLUSH_FLASH=on SC_TRIAL_SECOND_CHAINS=off SC_TRIAL_AT_ONCE=2 SC_TRIAL_MARKS_AT_ONCE=on SC_TRIAL_MARKS_EARLY=on PYTHONUNBUFFERED=1
+          bash clips.sh $C $C.mkv; C=$C.mkv; T=${{ matrix.n }}
+          cat > tl.py <<'X'
+          # tl.py CLIP THREADS on|off: one check with its words and when; resident memory each half second of the last part
+          import sys,os,subprocess,time,threading
+          c,t,v=sys.argv[1:]; p=subprocess.Popen(['./sc-new','--threads',t,'--memory','17GB','--json',v+'.json','--html',v+'.html',c],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True,env={**os.environ,'SC_TRIAL_SAY':'on','SC_TRIAL_REPORT_BESIDE_MARKS':v})
+          t0=time.time(); said=[]; threading.Thread(target=lambda:[said.append((round(time.time()-t0,1),l.strip()[:200])) for l in p.stderr],daemon=True).start(); rows=[]
+          while p.poll() is None:
+              try: rows.append((time.time()-t0,int(open(f'/proc/{p.pid}/statm').read().split()[1])*4//1024,len(os.listdir(f'/proc/{p.pid}/task'))))
+              except (OSError,IndexError): pass
+              time.sleep(.02)
+          m=[(x[0],x[1].split(': ',1)[1]) for x in said if 'TRIAL at' in x[1] and 'picture' not in x[1]]; print('RESULT',c,t,v,m,'end',round(rows[-1][0],1),'peak',max(r[1] for r in rows),'exit',p.returncode)
+          a=m[0][0] if m else 0; s={}
+          for x,r,k in rows:
+              if x>=a-2: s[int(x*2)]=max(s.get(int(x*2),(0,0)),(r,k))
+          print('RESULT',c,t,v,'from 2 s before the replay ends, MiB/threads:',' '.join(f'{r}/{k}' for r,k in s.values()))
+          X
+          for v in off on; do python3 tl.py $C $T $v; done; cmp off.json on.json && cmp off.html on.html && echo "RESULT $C $T same reports, $(grep -o 'in white: ' on.html | wc -l) marked pictures"
+          python3 who.py $C $T
