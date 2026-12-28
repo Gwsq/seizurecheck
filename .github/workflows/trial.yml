@@ -1,0 +1,64 @@
+# Cost of the two pattern fixes on round 21. Never merged.
+name: Cost of 1176 and 1177
+on: { push: { branches: ['tmp/1176-cost'] } }
+permissions: { contents: read }
+env: { SEIZURECHECK_CONTAINER_ENGINE: docker }
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    name: Build ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: r20, c: 2d98807690a2967071576f25fc14c6512d8785a7 }
+          - { n: r21, c: ae2c2e09e }
+          - { n: r21-1177, c: 141af165a }
+          - { n: r21-both, c: b7531bb42 }
+          - { n: r22, c: dc7d04e51aaff8d5c2f42529af6447137b2629aa }
+          - { n: count, c: b7531bb42 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          set -euo pipefail
+          cp -r trial "$RUNNER_TEMP/"; git checkout -q --detach ${{ matrix.c }}; cp -r "$RUNNER_TEMP/trial" .
+          [ ${{ matrix.n }} != count ] || git apply trial/cost.patch
+          mkdir -p bin; chmod a+rwX bin
+          ci/run bash -c "cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && cp \"\${CARGO_TARGET_DIR:-target}/release/seizurecheck\" bin/${{ matrix.n }}"
+          ./bin/${{ matrix.n }} --version; sha256sum bin/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'bin-${{ matrix.n }}', path: bin, retention-days: 3 }
+  measure:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    name: ${{ matrix.what }} ${{ matrix.c }}
+    strategy:
+      fail-fast: false
+      matrix: { c: [testsrc, groups, footage], what: [instructions, time] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: 'bin-*', path: bin, merge-multiple: true }
+      - env: { C: '${{ matrix.c }}', PYTHONUNBUFFERED: 1 }
+        run: |
+          set -euo pipefail
+          chmod +x bin/*; sha256sum bin/* | sed 's/^/RESULT /'; grep -m1 'model name' /proc/cpuinfo | sed 's/^/RESULT /'
+          sudo apt-get update -q >/dev/null; sudo apt-get install -qy --no-install-recommends ffmpeg valgrind >/dev/null
+          bash trial/clips.sh $C $C.mkv
+          # 5 s with the moving background, the stripes over the whole picture and the end of both
+          ffmpeg -v error -y -ss 25 -i $C.mkv -t 5 -c:v libx264 -preset veryfast -qp 16 -g 50 cut.mkv
+          if [ ${{ matrix.what }} = time ]; then
+            for f in $C.mkv cut.mkv; do for t in 1 4 8; do ./bin/count --threads $t --json p.json $f >/dev/null 2>p.err || true; echo "RESULT $C $f $t thr, repairs at a parting: $(grep -c PARTED p.err || true), ns: $(sed -n 's/^PARTED //p' p.err | tr '\n' ' ')"; done; done
+            python3 trial/pairs.py $C.mkv 4 12 r21 r21-1177 r21-both
+            python3 trial/pairs.py cut.mkv 1 12 r21 r21-1177 r21-both
+          else
+            one() { valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=$1.$2.cg ./bin/$1 --threads $2 --memory 12GB --json $1.$2.json cut.mkv >/dev/null 2>$1.$2.err || true; echo "RESULT $C $2 thr $1 $(grep 'I *refs' $1.$2.err) report $(sha256sum < $1.$2.json | cut -c1-12)"; }
+            for n in 1 4; do one r21 $n & one r21-1177 $n & one r21-both $n & wait; done
+            one r20 1 & one r22 1 & one r21-both 4 & wait
+            for p in "r21 r21-1177" "r21-1177 r21-both" "r20 r21" "r21-both r22"; do set -- $p; echo "RESULT == $C 1 thr, by function, $1 -> $2"
+              cg_annotate --diff $1.1.cg $2.1.cg 2>/dev/null | grep -E '^ *-?[0-9,]+ \(' | head -14 | cut -c1-210 | sed 's/^/RESULT /' || true; done
+          fi

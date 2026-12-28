@@ -1,0 +1,18 @@
+--- a/crates/seizurecheck-core/src/pattern/detector.rs
++++ b/crates/seizurecheck-core/src/pattern/detector.rs
+@@ -3022,6 +3022,7 @@
+                 bands,
+                 Some(self.band_has_map),
+             );
++            let begun = std::time::Instant::now();
+             motion.mark_recomputed_pulses(
+                 number,
+                 planes,
+@@ -3032,6 +3033,7 @@
+                 Some(self.band_has_map),
+                 (self.roles.len() == self.tiles.count()).then_some(self.roles.as_slice()),
+             );
++            eprintln!("PARTED {}", begun.elapsed().as_nanos());
+             !self.history_only && motion.classes(peer.stillness.still(), &mut self.classes)
+         } else {
+             false
