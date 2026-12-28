@@ -1,5 +1,5 @@
 diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
-index 3508c82..9a25fbe 100644
+index a1acc31..1e335c4 100644
 --- a/crates/seizurecheck-core/src/pattern/scan.rs
 +++ b/crates/seizurecheck-core/src/pattern/scan.rs
 @@ -1424,8 +1424,16 @@ impl BoundLines {

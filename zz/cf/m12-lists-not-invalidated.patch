@@ -1,0 +1,12 @@
+diff --git a/crates/seizurecheck-core/src/pattern/scan.rs b/crates/seizurecheck-core/src/pattern/scan.rs
+index a1acc31..7ec7cc7 100644
+--- a/crates/seizurecheck-core/src/pattern/scan.rs
++++ b/crates/seizurecheck-core/src/pattern/scan.rs
+@@ -1424,7 +1424,6 @@ impl BoundLines {
+     }
+ 
+     fn take_edge_lists(&mut self) -> super::scan_q::FastRowMajorQ {
+-        self.invalidate_rm_q();
+         std::mem::take(&mut self.rm_q)
+     }
+ 
