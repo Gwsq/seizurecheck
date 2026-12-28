@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [e1aabbb8cb3e0e731ae1a193fb0603faaa424540]
+        code: [328410a04c74388c1c913a042e9cd845901177da]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,46 +27,3 @@ jobs:
           ls -l programs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "program-${{ matrix.code }}", path: programs, retention-days: 7 }
-  heap:
-    needs: build
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [e1aabbb8cb3e0e731ae1a193fb0603faaa424540]
-        batch: [2, 3, 4]
-        clip: [groups]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: "program-${{ matrix.code }}", path: programs }
-      - env:
-          CLIP: ${{ matrix.clip }}
-          SEIZURECHECK_TRIAL_BATCH: ${{ matrix.batch }}
-        run: |
-          set +e; set -u
-          chmod 755 programs/sc
-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy ffmpeg time heaptrack >/dev/null
-          if [ "$CLIP" = groups ]; then
-            export STILL=1 BG="color=gray:s=2400x1080:r=25,format=gray,geq=lum='if(lt(mod(X,240),160)*lt(mod(X,40),20),200,60)'"
-          else export STILL=0 BG="testsrc2=s=2400x1080:r=25"; fi
-          .github/trial/clip.sh
-          /usr/bin/time -f "RESULT plain %e s, %M KiB" ./programs/sc --threads 24 --memory 17GB --json r.json --html r.html c.mkv >/dev/null 2>e.txt; tail -1 e.txt
-          mkdir out
-          SECONDS=0
-          heaptrack --record-only -o h ./programs/sc --threads 24 --memory 17GB --json r.json --html r.html c.mkv > heap.txt 2>&1 &
-          H=$!
-          while kill -0 $H 2>/dev/null; do
-            p=$(pgrep -x sc | head -1); [ -n "$p" ] && echo "$SECONDS $(awk '/VmRSS/{r=$2}/Threads/{t=$2}END{print int(r/1024),t}' /proc/$p/status 2>/dev/null)" >> out/rss.txt; sleep 1
-          done
-          tail -5 heap.txt; ls -l h*
-          f=$(ls h.zst h.gz 2>/dev/null | head -1)
-          cp "$f" out/
-          heaptrack_print -f "$f" -a 0 -T 0 -l 0 -p 1 -s 0 -n 60 -M out/massif.txt --massif-threshold 0.3 --massif-detailed-freq 5 > out/peaks.txt 2>&1
-          ls -l out; head -c 3000 out/peaks.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: "heap-b${{ matrix.batch }}-${{ matrix.clip }}", path: out, retention-days: 7 }
