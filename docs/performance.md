@@ -769,8 +769,9 @@ and verify byte-identical reports on a Linux machine:
 [Itochu's HD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/03/6972/)
 measured about 15 minutes for HardingFPA Desktop 6.2.1 to check one hour of HD ProRes 422
 under Ofcom on a Xeon E5-1620 v3. That rate would give 30 minutes for two hours. The test
-doesn't give an exact frame rate or raster, and the machine here is different. The next section
-has an hour of ProRes on this machine.
+doesn't give an exact frame rate or raster, and the machine here is different. The next two sections
+have ProRes on this machine: an hour that repeats ten minutes six times, and a real half hour. By the
+half hour, an hour of *Dominion* takes about 20 minutes on the Core Ultra 9 285, not 15.
 
 In [Itochu's separate UHD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/01/6946/),
 one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon W-2133.
@@ -786,7 +787,11 @@ second 700. Scene mix and the amount of detailed pattern analysis affect the rat
 ### One hour of HD ProRes
 
 [Issue 694](https://github.com/martinfrancois/seizurecheck/issues/694) aims at 15 minutes for one
-hour of HD ProRes 422 under Ofcom. Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
+hour of HD ProRes 422 under Ofcom. **By a real half hour, an hour of *Dominion* would miss that by about
+5 minutes.** The file of this section stays under 15 minutes, but it repeats the same ten minutes six times.
+The real half hour, in [the next section](#a-real-half-hour-of-hd-prores), gives about 20 minutes for an hour.
+
+Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
 24 threads, both reports written, and no other job on the machine. The programs are builds for glibc, made in
 the CI container, not the musl build of the release archives:
 
@@ -798,7 +803,8 @@ the CI container, not the musl build of the release archives:
 | `4eb6cd07` with #992 | All six | 36m53.48s | 40.7 | 39,118.6 core-s | 17.7 | 6.49 GiB |
 
 * **Ofcom alone:** decoding on several threads takes 37% off the time, for 14% more CPU time. Version 0.7.0
-  is just under 15 minutes on this file, but a real hour takes longer, as calculated below.
+  is just under 15 minutes on this repeated file. It didn't run on a longer stretch of ProRes without
+  repeats. A later trial did, and gives about 20 minutes for an hour ([the next section](#a-real-half-hour-of-hd-prores)).
 * **All six:** the hour takes about 37 minutes, 2.4 times as long as Ofcom alone. Decoding on several
   threads hardly helps here, because the analysis sets the pace. The minute below shows it.
 
@@ -826,12 +832,8 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 
 * The scenes repeat.
 * The program reads the whole file for its fingerprint before the analysis, and once more at the end. The two
-  took about 40 s together here, 0.47 GB/s. By calculation, a file of 55.4 GB adds about 100 s
-  before the analysis, and up to 100 s more at the end, where the second one runs beside the writing of the
-  reports. The hour under Ofcom would then take about 17 to 18 minutes with version 0.7.0.
-  Since then most files wait less
-  ([the fingerprint beside the analysis](#the-fingerprint-beside-the-analysis)), but not one of this size on
-  a machine with less than 110 GB of free memory.
+  took about 40 s together here, 0.47 GB/s. For a real hour they take about 4 minutes, by the half hour
+  in the next section.
 * From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
   read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
 
@@ -839,6 +841,50 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 the fast paths of the analysis
 ([#984](https://github.com/martinfrancois/seizurecheck/issues/984),
 [#985](https://github.com/martinfrancois/seizurecheck/issues/985)).
+
+### A real half hour of HD ProRes
+
+The half hour is 45,000 different frames: seconds 1,000 to 2,800 of *Dominion*, converted like the files of
+the section above, 27,275,217,936 bytes. Measured on 2026-12-28 on the same machine, with 24 threads, both reports
+written, no other heavy job, `--memory 6GB` and Ofcom alone. Just before the two runs of the half hour, other work
+took 50% and 2% of one processor. The half hour wasn't in the page cache at the start of either run.
+
+The program was a trial, not a release: `fff5050b`, a musl build with mimalloc 3.7.2 as its allocator.
+Version 0.7.0 didn't run on the half hour.
+
+| File | Run | Elapsed | CPU time | Peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| Repeated hour | only one | 14m19.75s | 14,926.8 core-s | 1.83 GiB |
+| Real half hour | first | 10m03.23s | 7,516 core-s | 1.83 GiB |
+| Real half hour | second | 10m00.36s | 7,430 core-s | 1.80 GiB |
+
+**By this, an hour takes about 20 minutes 4 seconds**, twice the mean of the two runs. The rule was
+fixed before the runs: the whole time counts twice, because the hashing and the analysis both grow with the
+length. No real hour was measured. The two runs gave the same JSON and HTML reports byte for byte.
+
+Where the time of the half hour goes, in seconds:
+
+| Part | First run | Second run | Mean | Processors busy |
+| --- | ---: | ---: | ---: | ---: |
+| Hashing before the analysis | 59.4 | 58.4 | 58.9 | 0.7 |
+| First pass | 391.7 | 392.4 | 392.1 | 18 |
+| Still frames and first part of the replay | 22.4 | 22.5 | 22.4 | 5 |
+| Rest of the replay, one long stretch with one reader | 67.6 | 67.9 | 67.7 | 2 |
+| Hashing at the end | 62.1 | 59.2 | 60.7 | 0.7 |
+
+The two rows of the replay come from the positions in the file and the processor time while the program
+ran, not from a log of the program.
+
+* **The replay may grow differently.** It depends on what the scenes show, so another half hour can have more
+  or less of it. But even with no still frames and no replay at all, and a first pass like this one, an
+  hour would take 17 minutes 3 seconds.
+* **The hashing takes a fifth of the time.** This file is larger than half of the free memory, so it doesn't get
+  the shorter way of [the next section](#the-fingerprint-beside-the-analysis). A real hour of 55.4 GB would need
+  about 111 GB of free memory for it, the repeated hour of 9.24 GB only 18.5 GB.
+  [Issue 1203](https://github.com/martinfrancois/seizurecheck/issues/1203) has two ideas for such files.
+* **Version 0.7.0** took 32 s longer than this trial on the repeated hour. Nothing here suggests that it would
+  check a real hour faster than the trial. Part of the 32 s is probably the shorter hashing, which a file of
+  55 GB doesn't get on this machine. The two builds also differ in their C library and allocator.
 
 ### The fingerprint beside the analysis
 
