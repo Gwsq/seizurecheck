@@ -1,0 +1,52 @@
+name: Breaks
+on: push
+permissions: { contents: read }
+jobs:
+  breaks:
+    name: ${{ matrix.v }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env: { FFMPEG_DIR: /tmp/ffmpeg }
+    strategy: { fail-fast: false, matrix: { v: [forget-early, never-early, twice, count-first, of-others] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          python3 - > pin <<'X'
+          import tomllib
+          p=tomllib.load(open('crates/seizurecheck-decode/ffmpeg-pin.toml','rb')); t='x86_64-unknown-linux-gnu'
+          print(p['url'].replace('{release}',p['release']).replace('{target}',t), p['sha3-256'][t])
+          X
+          read -r url sum < pin; curl -sSfL --retry 5 -o ff.tar.xz "$url"
+          [ "$(openssl dgst -sha3-256 -r ff.tar.xz | cut -d' ' -f1)" = "$sum" ]
+          mkdir /tmp/ffmpeg; tar xJf ff.tar.xz -C /tmp/ffmpeg; [ -d /tmp/ffmpeg/include ] || { d=$(dirname "$(find /tmp/ffmpeg -type d -name include | head -1)"); mv "$d"/* /tmp/ffmpeg/; }
+          rustup toolchain install && rustup component add rustfmt clippy
+      - run: |
+          python3 - ${{ matrix.v }} <<'X'
+          """faults-beside.py N: plants fault N; each has to match once"""
+          import sys
+          C='crates/seizurecheck-cli/src/'
+          M,F,R=C+'marks.rs',C+'fingerprint.rs',C+'run.rs'
+          H='crates/seizurecheck-report/src/html/marks.rs'
+          f={
+          'open':(M,"            picture.set(Err(NotMarked::NotCountedAgain(None)));\n","            let _ = picture;\n"),
+          'look-first':(F,"""                read_for_the_last_time(&of_the_thread, &stop);
+                          look_again(&theirs, &before, threads, &stop)
+          ""","""                let looked = look_again(&theirs, &before, threads, &stop);
+                          read_for_the_last_time(&of_the_thread, &stop);
+                          looked
+          """),
+          'forget-early':(M,"            wanted: late,\n            ahead,\n","            wanted: late,\n            ahead: ahead.and(None),\n"),
+          'of-others':(M,"            && ahead.is_of(&failures)\n            && self","            && self"),
+          'no-stop':(M,"            while !stop.load(Ordering::Relaxed) {\n                let next","            while !stop.load(Ordering::Relaxed) || true {\n                let next"),
+          'never-early':(R,"            if check.pictures && one_reading {","            if check.pictures && one_reading && check.threads.get() == 0 {"),
+          'twice':(M,"next.fetch_add(1, Ordering::Relaxed)","next.fetch_add(2, Ordering::Relaxed)"),
+          'count-first':(R,"                && check.threads.get() >= WRITE_BESIDE_THE_MARKS;","                && check.threads.get() >= 1_000 * WRITE_BESIDE_THE_MARKS;"),
+          }
+          p,a,b=f[sys.argv[1]]; s=open(p).read(); n=s.count(a); assert n==1,(sys.argv[1],n); open(p,'w').write(s.replace(a,b))
+          X
+          git diff --stat
+          cargo test --locked -p seizurecheck-cli --lib --test library --no-run
+          set +e
+          timeout 240 cargo test --locked -p seizurecheck-cli --lib -- marks:: fingerprint:: ; echo "NOTE ${{ matrix.v }} unit exit $?"
+          timeout 600 cargo test --locked -p seizurecheck-cli --test library marked_pixels; echo "NOTE ${{ matrix.v }} library exit $?"
