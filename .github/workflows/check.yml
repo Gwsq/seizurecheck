@@ -1,0 +1,33 @@
+name: Command check
+on: push
+permissions: { contents: read }
+jobs:
+  check:
+    name: ${{ matrix.v }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env: { FFMPEG_DIR: /tmp/ffmpeg }
+    strategy: { fail-fast: false, matrix: { v: [lint, unit, library, docs, report] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          python3 - > pin <<'X'
+          import tomllib
+          p=tomllib.load(open('crates/seizurecheck-decode/ffmpeg-pin.toml','rb')); t='x86_64-unknown-linux-gnu'
+          print(p['url'].replace('{release}',p['release']).replace('{target}',t), p['sha3-256'][t])
+          X
+          read -r url sum < pin; curl -sSfL --retry 5 -o ff.tar.xz "$url"
+          [ "$(openssl dgst -sha3-256 -r ff.tar.xz | cut -d' ' -f1)" = "$sum" ]
+          mkdir /tmp/ffmpeg; tar xJf ff.tar.xz -C /tmp/ffmpeg; [ -d /tmp/ffmpeg/include ] || { d=$(dirname "$(find /tmp/ffmpeg -type d -name include | head -1)"); mv "$d"/* /tmp/ffmpeg/; }
+          rustup toolchain install && rustup component add rustfmt clippy
+      - run: |
+          set +e; F=0
+          case ${{ matrix.v }} in
+            lint) cargo fmt --check -p seizurecheck-report -p seizurecheck-cli || F=1; cargo clippy --locked -p seizurecheck-cli -p seizurecheck-report --all-targets -- -D warnings || F=1;;
+            docs) cargo xtask check-adr || F=1; cargo xtask check-wording || F=1; cargo fmt --all --check || F=1; RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p seizurecheck-cli -p seizurecheck-report || F=1;;
+            report) cargo test --locked -p seizurecheck-report || F=1; cargo test --locked -p seizurecheck-cli --test reports || F=1;;
+            unit) cargo test --locked -p seizurecheck-cli --lib -- marks:: fingerprint:: || F=1;;
+            library) cargo test --locked -p seizurecheck-cli --test library || F=1
+              mkdir small; sudo mount -t tmpfs -o size=16m,mode=1777 x small; SEIZURECHECK_SMALL_DISK=$PWD/small cargo test --locked -p seizurecheck-cli --test full_disk || F=1;;
+          esac; exit $F
