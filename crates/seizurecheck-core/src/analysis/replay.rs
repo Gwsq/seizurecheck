@@ -11154,7 +11154,7 @@ mod tests {
     /// Every frame a worker collects for a batch takes memory for its planes, its brightness and its
     /// maps, so the size of a batch decides the memory of the replay.
     #[test]
-    fn a_replay_worker_measures_a_frame_as_soon_as_the_next_one_arrives() {
+    fn a_replay_worker_reads_on_while_it_measures_and_holds_at_most_three_frames() {
         let frames: Vec<Frame> = (0..120_i64)
             .map(|pts| {
                 let shift = usize::try_from((pts % 6) * 2).expect("shift");
@@ -11195,7 +11195,9 @@ mod tests {
         );
         assert!(handled);
         assert!(read.into_inner() > 50, "the stripes are replayed");
-        assert_eq!(most_kept.into_inner(), 1, "frames kept for the next one");
+        // Two are being measured, and one waits for the next one.
+        let most_kept = most_kept.into_inner();
+        assert!((2..=3).contains(&most_kept), "{most_kept} frames held");
         let got = parallel.finish(None).expect("finish").expect("resolved");
         assert_eq!(got, expected);
     }
