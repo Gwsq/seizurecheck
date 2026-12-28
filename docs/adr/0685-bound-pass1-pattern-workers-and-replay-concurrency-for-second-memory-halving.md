@@ -12,9 +12,9 @@ Narrowed by [ADR 0701](0701-blocks-from-128-kib-get-a-mapping-of-their-own.md): 
 128 KiB and `M_TRIM_THRESHOLD` is no longer set.
 
 Narrowed by [ADR 0712](0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md):
-pending Pass-1 flash counting stages finish before replay so `SynchronyGate`, pending run rings,
-detection transitions, `in_cells`, Pass-1 `map_pool` and `options.plane_pool` are released before
-parallel replay workers start.
+pending Pass-1 `SynchronyGate` flash counting stages finish before replay so their gate buffers,
+run rings and kept twin or stand-in stages, together with `in_cells`, Pass-1 `map_pool` and
+`options.plane_pool`, are released before parallel replay workers start.
 
 ## Context and Problem Statement
 

@@ -12,27 +12,25 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
 added `release_pass1_flash_only`, `release_pass1_flash_buffers` and `release_pass1_buffers` to
-reclaim Pass-1 flash state before post-Pass-1 pattern replay starts. However, counting stages with
-buffered admission (`Admitter::SynchronyGate` for the Trace 2024 proposal and
-`Admitter::FinePattern` for WCAG 2.3.1) still had `is_pending_for_end() == true` at the end of
-Pass 1 because `count_runs(true)` did not run until `finish_with` after replay.
+reclaim Pass-1 flash state before post-Pass-1 pattern replay starts. However, counting stages backed
+by `Admitter::SynchronyGate` (for the Trace 2024 proposal's luminance and red flash rules) still
+had `is_pending_for_end() == true` at the end of Pass 1 because `SynchronyGate` holds the newest
+frames undecided until `count_runs(true)` runs inside `finish_with` after replay.
 
-Leaving those stages pending forced Pass-1 release to preserve large buffers across the entire
-parallel pattern replay:
+Leaving those Trace 2024 gate stages pending forced Pass-1 release to preserve large buffers across
+the entire parallel pattern replay:
 
-* `keep_counting[ci]` stayed `true` for the Trace 2024 and WCAG 2.3.1 luminance and red counting
-  stages as well as their `twin_parent` and `stand_in` stages, keeping their bit-sliced and dense
-  `Counter` run rings, `RunTally`, and `SynchronyGate` frames and spares resident throughout
-  replay.
-* `clear_transitions` evaluated to `false`, keeping every `DetectionStage::transitions` and
-  `RedDetectionStage::transitions` plane (`16.6` MiB each at 1080p) alive across replay.
+* `keep_counting[ci]` stayed `true` for the Trace 2024 luminance and red counting stages as well as
+  any `twin_parent` or `stand_in` stage they referenced, keeping their bit-sliced and dense
+  `Counter` run rings, `RunTally`, and `SynchronyGate` frames, spares and retired packed bitsets
+  resident throughout replay.
 * `DetectionStage::in_cells`, `RedDetectionStage::in_cells`, Pass-1 `Analyzer::map_pool`, and the
-  CLI decoder's `options.plane_pool` remained allocated across replay (`options.plane_pool.clear()`
-  ran only after replay finished).
+  CLI decoder's `options.plane_pool` also remained allocated across replay
+  (`options.plane_pool.clear()` ran only after replay finished).
 
 On a 580-second *Dominion* passage under all six rule sets at 24 threads (with 2-frame replay
-batches and the shared 6-entry replay `MapBufferPool`), those retained Pass-1 buffers added
-roughly `220` MiB to the replay peak.
+batches and a shared 6-entry replay `MapBufferPool`), those retained Pass-1 buffers added roughly
+`220` MiB to the replay peak.
 
 Can seizurecheck finish pending Pass-1 flash counts (`count_runs(true)`) and release those Pass-1
 pools before pattern replay starts without changing any verdict, failure span, timestamp, warning,
@@ -50,21 +48,23 @@ still capture or error?
 ## Considered Options
 
 * Finish pending Pass-1 flash counts and release Pass-1 pools before replay
-* Keep `count_runs(true)` inside `finish_with` after replay and only clear `in_cells` and `options.plane_pool`
+* Keep `count_runs(true)` inside `finish_with` after replay and only clear `in_cells`, Pass-1 `map_pool` and `options.plane_pool`
 
 ## Decision Outcome
 
 Chosen option: "Finish pending Pass-1 flash counts and release Pass-1 pools before replay", because
 running `count_runs(true)` at Pass-1 release is mathematically identical to running it inside
-`finish_with`, frees every pending counting stage, `SynchronyGate`, transition plane, `in_cells`,
-Pass-1 `map_pool` and decoder `plane_pool` before parallel replay workers allocate, and cut replay
-peak RSS on the 580-second *Dominion* passage by `220` MiB (moving the overall peak out of replay
-and down to `4,003` MiB with `0` KiB swap).
+`finish_with`, frees every pending Trace 2024 `SynchronyGate` stage (its gate frames, spares, run
+rings and any kept twin or stand-in stages) together with `in_cells`, Pass-1 `map_pool` and the
+decoder `plane_pool` before parallel replay workers allocate, and cut replay peak RSS on the
+580-second *Dominion* passage by `220` MiB (moving the overall peak out of replay and down to
+`4,003` MiB with `0` KiB swap).
 
 This narrows
 [ADR 0685](0685-bound-pass1-pattern-workers-and-replay-concurrency-for-second-memory-halving.md)
-(extending Pass-1 release to flush pending counting stages, `SynchronyGate` buffers, `in_cells`,
-Pass-1 `map_pool`, and `options.plane_pool` before replay rather than after).
+(extending Pass-1 release to flush pending `SynchronyGate` counting stages, release their gate
+buffers and run rings, and clear `in_cells`, Pass-1 `map_pool`, and `options.plane_pool` before
+replay rather than after).
 
 1. **Early end-of-stream flash flush (`analysis.rs`, `setup.rs`, `finish.rs`, `replay.rs`):**
    - `Analyzer` tracks `pass1_flashes_finished: bool` (initialized `false`).
@@ -75,8 +75,8 @@ Pass-1 `map_pool`, and `options.plane_pool` before replay rather than after).
      !kinds[1].cohorts.is_empty()`) reads a pending counting stage, the flush is deferred until
      after deferred red-share settles in `replay_stretches_parallel` (which re-calls
      `release_pass1_buffers` before spawning parallel replay workers). For all six built-in rule
-     sets, whole-frame lazy red-share applies only to `Admitter::All` stages, so built-in all-six
-     flushes immediately at Pass-1 end.
+     sets, only Trace 2024 stages are pending at Pass-1 end and whole-frame lazy red-share excludes
+     Trace 2024, so built-in all-six flushes immediately at Pass-1 end.
    - `tier_red` is released only when `keep_counting.iter().all(|&keep| !keep)` so a deferred
      stage can never lose `tier_red` before its flush.
    - `finish_with` skips the duplicate `count_runs(true)` call when `self.pass1_flashes_finished`
@@ -96,22 +96,23 @@ Pass-1 `map_pool`, and `options.plane_pool` before replay rather than after).
 
 * **Clock and stated end time (`flash/clock.rs`):** `count_runs(true)` and every `take_counted` /
   `tier.track` call read only `self.clock`'s already-pushed frame timestamps. They never read the
-  stated end timestamp of the last frame (`end_of_newest(stated)` in `crates/seizurecheck-core/src/flash/clock.rs`
-  only reads `self.clock`'s `time_base` and newest frame timestamp inside `end_last_frame(stated)`
-  in `finish_with`, and `self.clock` is never cleared by Pass-1 release). Closing the final frame's
-  count timeline and extended-flashing warning at `end` (`rule.finish_counts(end, range_end)` and
-  `extended.finish(end)`) still runs in `finish_with` after `end_last_frame(stated)` using the exact
-  same `end` value, including when a luminance or red failure ends on the last frame after a
-  timestamp gap.
-* **Videos without a replay:** When a video has no pattern replay stretches, `release_pass1_flash_only`
-  (when `release_flash_on_feed_end` is armed and at least one frame was offered) or
-  `release_pass1_flash_buffers` sets `pass1_released = true` (rejecting any subsequent frame offer
-  with `AnalysisError::Pass1BuffersReleased`) and runs `count_runs(true)` once. `finish_with` then
-  sees `pass1_flashes_finished == true` and produces the exact same `Analysis`. If no frames were
-  offered (`self.frames == 0`), `flush_pending_flashes_for_release` returns early and `finish_with`
-  still returns `Err(AnalysisError::NoFrames)`. If every offered frame fell outside the requested
-  time range or `stated` has a different time base, `end_last_frame(stated)` and
-  `gate.found_a_frame()` still return the exact same errors in `finish_with`.
+  stated end timestamp of the last frame (`end_of_newest(stated)` in
+  `crates/seizurecheck-core/src/flash/clock.rs` only reads `self.clock`'s `time_base` and newest
+  frame timestamp inside `end_last_frame(stated)` in `finish_with`, and `self.clock` is never
+  cleared by Pass-1 release). Closing the final frame's count timeline and extended-flashing warning
+  at `end` (`rule.finish_counts(end, range_end)` and `extended.finish(end)`) still runs in
+  `finish_with` after `end_last_frame(stated)` using the exact same `end` value, including when a
+  luminance or red failure ends on the last frame after a timestamp gap.
+* **Videos without a replay:** When a video has no pattern replay stretches,
+  `release_pass1_flash_only` (when `release_flash_on_feed_end` is armed, the bounds pass is active,
+  and at least one frame was offered) or `release_pass1_flash_buffers` sets `pass1_released = true`
+  (rejecting any subsequent frame offer with `AnalysisError::Pass1BuffersReleased`) and runs
+  `count_runs(true)` once. `finish_with` then sees `pass1_flashes_finished == true` and produces
+  the exact same `Analysis`. If no frames were offered (`self.frames == 0`),
+  `flush_pending_flashes_for_release` returns early and `finish_with` still returns
+  `Err(AnalysisError::NoFrames)`. If every offered frame fell outside the requested time range or
+  `stated` has a different time base, `end_last_frame(stated)` and `gate.found_a_frame()` still
+  return the exact same errors in `finish_with`.
 * **Single-frame fallback and direct `Analyzer` callers:** When `uses_bounds_pass` is `false` or a
   caller drives `Analyzer::push` directly without calling any Pass-1 release helper,
   `pass1_flashes_finished` stays `false` and `finish_with` executes `count_runs(true)` exactly as
@@ -136,8 +137,6 @@ Pass-1 `map_pool`, and `options.plane_pool` before replay rather than after).
 * Good, because `count_runs(true)` performs the exact same work once per video rather than adding
   any extra computation; on the 580-second passage CPU time was `2,318.2` core-s against `2,455.6`
   core-s without the flush (single runs beside background load).
-* Good, because hosted report parity across all 1,028 test videos and 17 public clips on 1, 4 and
-  24 threads confirmed zero JSON, HTML, text or exit-code differences against `exp/join-round-21`.
 * Neutral, because clearing `options.plane_pool` between Pass 1 and replay means replay decoders
   allocate fresh `3.0` MiB YUV420p8 frames on demand (bounded by `REPLAY_FRAMES_AHEAD`) rather than
   reusing idle Pass-1 decoder planes; on the 580-second passage minor page faults changed from
@@ -146,22 +145,24 @@ Pass-1 `map_pool`, and `options.plane_pool` before replay rather than after).
 ### Confirmation
 
 * `cargo test -p seizurecheck-core --lib -- flash::admission::tests::synchrony_gate_release_pass1_buffers_clears_frames_and_spares analysis::parallel::tests::release_flash_on_feed_end_matches_single_pass_across_thread_counts analysis::parallel::tests::early_flash_flush_matches_single_pass_with_last_frame_failures_and_gap`
-  verifies `SynchronyGate::release_pass1_buffers`, asserts that pending counting stages and
-  transition planes are cleared at feed end (which fails without this change), and verifies
-  bit-exact parity against single-pass `Analyzer` on luminance and saturated-red failures ending on
-  the last frame after a timestamp gap (individually for Trace 2024, WCAG 2.3.1 and Ofcom as well
-  as all six rule sets, on 1, 4 and 24 threads, with and without parallel replay, with single-frame
-  fallback, and with both `stated = None` and `stated = Some(...)`).
-* Hosted report parity across all 1,028 test videos and 17 public clips on 1, 4 and 24 threads
-  confirms zero differences against `exp/join-round-21`.
+  verifies `SynchronyGate::release_pass1_buffers`, asserts that pending `SynchronyGate` counting
+  stages are cleared at feed end (which fails without this change), and verifies bit-exact parity
+  against single-pass `Analyzer` on luminance and saturated-red failures ending on the last frame
+  after a timestamp gap (Trace 2024 alone via `release_pass1_flash_buffers`, Trace 2024 paired with
+  Ofcom, WCAG 2.3.1, Ofcom, and all six rule sets; on 1, 4 and 24 threads; with and without
+  parallel replay; with single-frame fallback; and with both `stated = None` and
+  `stated = Some(...)`).
+* Both passage runs on the 580-second *Dominion* excerpt produced exit code `1` and byte-identical
+  JSON and HTML reports; hosted report parity across 1,028 test videos and 17 public clips on 1, 4
+  and 24 threads against commit `ae2c2e09e` is recorded once the run completes.
 
 ## Pros and Cons of the Options
 
 ### Finish pending Pass-1 flash counts and release Pass-1 pools before replay
 
 Runs `count_runs(true)` at Pass-1 release (when no pending stage needs unsettled `lazy_red_share`)
-and frees `SynchronyGate`, pending `Counter` rings, detection transition planes, `in_cells`,
-Pass-1 `map_pool` and `options.plane_pool` before parallel replay allocates.
+and frees `SynchronyGate` buffers, pending `Counter` run rings and kept twin or stand-in stages,
+`in_cells`, Pass-1 `map_pool` and `options.plane_pool` before parallel replay allocates.
 
 * Good, because it removes `220` MiB from the 1080p all-six replay peak with identical reports and
   no added algorithmic work.
@@ -171,15 +172,15 @@ Pass-1 `map_pool` and `options.plane_pool` before parallel replay allocates.
 * Bad, because `options.plane_pool.clear()` drops idle Pass-1 decoder planes so replay readers
   fault in their own bounded decoded-frame ring (`+0.51 M` minor faults on the 580-second passage).
 
-### Keep `count_runs(true)` inside `finish_with` after replay and only clear `in_cells` and `options.plane_pool`
+### Keep `count_runs(true)` inside `finish_with` after replay and only clear `in_cells`, Pass-1 `map_pool` and `options.plane_pool`
 
-Leaves Trace 2024 and WCAG 2.3.1 stages pending until after replay and reclaims only `in_cells`
-and `options.plane_pool`.
+Leaves Trace 2024 `SynchronyGate` stages pending until after replay and reclaims only `in_cells`,
+Pass-1 `map_pool` and `options.plane_pool`.
 
 * Good, because `count_runs(true)` remains at a single call site in `finish_with`.
-* Bad, because `keep_counting` and `clear_transitions = false` keep `SynchronyGate`, pending
-  `Counter` rings, and every luminance and red `transitions` plane resident throughout the entire
-  parallel replay, leaving most of the `220` MiB savings on the table.
+* Bad, because `keep_counting` leaves Trace 2024's `SynchronyGate` frame deque, spares and retired
+  bitsets, its luminance and red `Counter` run rings and `RunTally`, and any kept twin or stand-in
+  stages resident throughout the entire parallel replay.
 
 ## More Information
 

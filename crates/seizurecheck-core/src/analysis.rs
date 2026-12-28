@@ -2662,9 +2662,9 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 4)
     }
 
-    /// Finishes pending Pass-1 flash counting stages (`FinePattern`, `SynchronyGate`) before
-    /// releasing Pass-1 buffers so their run rings, gate frames, transition planes, and scratch
-    /// can be reclaimed before pattern replay starts.
+    /// Finishes pending Pass-1 flash counting stages (`SynchronyGate`) before releasing Pass-1
+    /// buffers so their run rings, gate frames, spares, and kept twin or stand-in stages can be
+    /// reclaimed before pattern replay starts.
     ///
     /// Deferred when a rule with whole-frame red cohorts reads a pending stage while
     /// `lazy_red_share` is still unsettled; `replay_stretches_parallel` re-runs release once

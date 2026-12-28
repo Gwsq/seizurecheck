@@ -3531,16 +3531,7 @@ mod tests {
                         },
                     )
                     .unwrap();
-                if !release {
-                    assert!(
-                        parallel
-                            .primary_mut()
-                            .countings
-                            .iter()
-                            .any(crate::analysis::CountingStage::is_pending_for_end),
-                        "threads={threads}: expected at least one pending counting stage at feed end"
-                    );
-                } else {
+                if release {
                     assert!(
                         !parallel
                             .primary_mut()
@@ -3549,19 +3540,14 @@ mod tests {
                             .any(crate::analysis::CountingStage::is_pending_for_end),
                         "threads={threads}: release_flash_on_feed_end must flush pending counting stages"
                     );
+                } else {
                     assert!(
-                        parallel.analyzers[0]
-                            .detections
+                        parallel
+                            .primary_mut()
+                            .countings
                             .iter()
-                            .all(|d| d.transitions.is_empty()),
-                        "threads={threads}: luminance transitions must be released after flush"
-                    );
-                    assert!(
-                        parallel.analyzers[0]
-                            .red_detections
-                            .iter()
-                            .all(|d| d.transitions.is_empty()),
-                        "threads={threads}: red transitions must be released after flush"
+                            .any(crate::analysis::CountingStage::is_pending_for_end),
+                        "threads={threads}: expected at least one pending counting stage at feed end"
                     );
                 }
                 let extrema_empty = parallel.analyzers[0]
@@ -3656,10 +3642,14 @@ mod tests {
         let striped_frames = build_frames(true);
         let last_frame = u64::try_from(timestamps.len() - 1).unwrap();
         let last_pts = timestamps[timestamps.len() - 1];
-        let stated_end = Timestamp { pts: last_pts + 10, time_base };
+        let stated_end = Timestamp {
+            pts: last_pts + 10,
+            time_base,
+        };
 
         let selections: &[(&str, &[RuleSet])] = &[
             ("trace", &[TRACE_2024]),
+            ("trace+ofcom", &[TRACE_2024, OFCOM_ANNEX_1]),
             ("wcag", &[WCAG_2_3_1]),
             ("ofcom", &[OFCOM_ANNEX_1]),
             ("all6", &RULE_SETS),
@@ -3718,6 +3708,9 @@ mod tests {
                         )
                         .unwrap();
                         parallel.release_flash_on_feed_end();
+                        if use_bounds && !parallel.uses_bounds_pass() {
+                            parallel.keep_recent(1 << 20);
+                        }
                         parallel
                             .feed(|offer| {
                                 for (i, frame) in frames.iter().enumerate() {
@@ -3729,7 +3722,7 @@ mod tests {
                                 }
                             })
                             .unwrap();
-                        if use_bounds {
+                        if parallel.uses_bounds_pass() {
                             assert!(
                                 !parallel
                                     .primary_mut()
@@ -3738,8 +3731,18 @@ mod tests {
                                     .any(crate::analysis::CountingStage::is_pending_for_end),
                                 "{label} stripes={with_stripes} threads={threads}: pending stage left after feed end"
                             );
+                        } else if use_bounds {
+                            assert!(parallel.release_pass1_flash_buffers());
+                            assert!(
+                                !parallel
+                                    .primary_mut()
+                                    .countings
+                                    .iter()
+                                    .any(crate::analysis::CountingStage::is_pending_for_end),
+                                "{label} stripes={with_stripes} threads={threads}: pending stage left after release_pass1_flash_buffers"
+                            );
                         }
-                        if with_stripes && use_bounds {
+                        if with_stripes && parallel.uses_bounds_pass() {
                             parallel.allow_retry();
                             let handled = parallel.replay_parallel(
                                 stated,
@@ -3765,7 +3768,7 @@ mod tests {
                                     }
                                 }
                             }
-                        } else if use_bounds {
+                        } else if parallel.uses_bounds_pass() {
                             let _ = parallel.release_pass1_buffers_if_ready();
                             for (first, last) in parallel.replay_stretches(stated) {
                                 for pos in first..=last {

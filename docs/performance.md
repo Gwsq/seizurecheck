@@ -507,9 +507,9 @@ Other changes to the replay were tried and dropped: see
 
 ##### Flushing pending Pass-1 flash counts before replay
 
-Finishing pending `SynchronyGate` and `FinePattern` flash counts (`count_runs(true)`) at Pass-1
-release and freeing their run rings, gate frames, transition planes, `in_cells`, Pass-1 `map_pool`
-and decoder `plane_pool` before parallel replay starts
+Finishing pending `SynchronyGate` flash counts (`count_runs(true)`) at Pass-1 release and freeing
+their gate buffers, run rings and kept twin or stand-in stages, together with `in_cells`, Pass-1
+`map_pool` and decoder `plane_pool`, before parallel replay starts
 ([ADR 0712](adr/0712-finish-pending-pass1-flash-counts-and-release-pass1-pools-before-replay.md))
 removes dead Pass-1 flash state from the replay peak. On the 580-second *Dominion* passage (all
 six rule sets, 24 threads, both reports, `--memory 32GB`, combined musl + mimalloc 3.7.2 trial
