@@ -8209,6 +8209,9 @@ mod tests {
 
     #[test]
     fn pooled_replay_returns_evicted_maps_to_pool_instead_of_spare_map() {
+        if !crate::trial::get().no_spare {
+            return;
+        }
         let (width, height) = (64_usize, 32_usize);
         let pixels = width * height;
         let band = Band::new(ViewingCondition::Default, 64, 32);
