@@ -3931,9 +3931,9 @@ mod tests {
         assert!(has_buffers);
 
         gate.release_pass1_buffers();
-        assert!(gate.frames.is_empty());
-        assert!(gate.spare.is_empty());
-        assert!(gate.retired_packed.is_empty());
+        assert_eq!(gate.frames.capacity(), 0);
+        assert_eq!(gate.spare.capacity(), 0);
+        assert_eq!(gate.retired_packed.capacity(), 0);
         assert!(!gate.has_undecided());
     }
 }
