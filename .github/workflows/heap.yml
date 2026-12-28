@@ -1,0 +1,31 @@
+# Time and peak of the film program with each way to give the edge lists back. Never merged.
+name: Edge lists with the shipped allocator
+on:
+  push:
+    branches: ['tmp/first-pass-measure*']
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+      - run: mkdir out programs && tar xzf dist/*.tar.gz -C out && install -m 755 "$(find out -name seizurecheck -type f)" programs/sc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs, path: programs, retention-days: 7 }
+  tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          ci/run bash -c 'set -euo pipefail; for w in 0 KEEP=1 KEEP=2 WAIT=16; do [ $w = 0 ] || export SC_TRIAL_EDGE_$w; cargo test --locked -p seizurecheck-core --lib -- edge_lists trial:: random_patterns; unset SC_TRIAL_EDGE_KEEP SC_TRIAL_EDGE_WAIT; done; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings'
