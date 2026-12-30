@@ -118,7 +118,12 @@ numbers, which a release never changes.
    request, replace the body, and go on with step 4. The branch must still start at the tip of `main`.
 2. Get the whole-file comparison on Linux, macOS and Windows for the code that will be released.
    A milestone gets it on its integration pull request, beside the other checks
-   (martinfrancois's request of 2026-12-23):
+   (martinfrancois's request of 2026-12-23).
+
+   First compare the analysis versions in `docs/reference-set/real-footage-results.toml` with those in
+   `crates/seizurecheck-core/src/rule_set/`. When a change raised one since the last recording, the run
+   fails on every file after about two hours. [Record the results
+   again](reference-set/real-footage.md#when-the-results-change) before you start it:
 
    ```sh
    gh workflow run ci.yml --ref <branch of the integration pull request> -f footage=all
