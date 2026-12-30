@@ -302,7 +302,9 @@ pub(crate) fn download(url: &str, to: &Path) -> Result<(), String> {
         .args(["--fail", "--silent", "--show-error", "--location"])
         // The address is https, and a redirect must not leave it.
         .args(["--proto", "=https", "--proto-redir", "=https"])
-        .args(["--retry", "3"])
+        // curl waits 1, 2, 4 seconds and so on. A server that allows a number of requests a minute
+        // still answers 429 after three tries, and eight take about four minutes.
+        .args(["--retry", "8"])
         .arg("--output")
         .arg(to)
         .arg(url))
