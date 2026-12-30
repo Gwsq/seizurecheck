@@ -6729,9 +6729,17 @@ impl Analyzer {
                                 && max_trace_decided.saturating_sub(arr.window_from) <= 48
                         })
                     });
-                if gate_ok {
-                    self.countings[tci]
-                        .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
+                let oldest_wf = self.countings[tci]
+                    .sync_gate()
+                    .and_then(|gate| gate.oldest_undecided())
+                    .map_or(plan.frames[0].window_from, |arr| arr.window_from)
+                    .min(plan.frames[0].window_from);
+                let reach_ok = self.countings[tci].counter.is_bitsliced()
+                    || self.countings[tci].counter.hist_total_at(0).unwrap_or(0) == 0
+                    || (max_trace_decided.saturating_sub(oldest_wf) as usize)
+                        < crate::flash::counting_bs::BS_RING_W;
+                if gate_ok && reach_ok {
+                    self.countings[tci].enable_or_convert_bitsliced(&self.bands, oldest_wf);
                     let counter = &mut self.countings[tci].counter;
                     counter.ensure_allocated(&self.bands);
                     // Frames that waited in the gate are decided with those of this batch, so they
@@ -6773,9 +6781,17 @@ impl Analyzer {
                             && max_trace_red_decided.saturating_sub(arr.window_from) <= 48
                     })
                 });
-            if gate_ok {
-                self.countings[tci]
-                    .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
+            let oldest_wf = self.countings[tci]
+                .sync_gate()
+                .and_then(|gate| gate.oldest_undecided())
+                .map_or(plan.frames[0].window_from, |arr| arr.window_from)
+                .min(plan.frames[0].window_from);
+            let reach_ok = self.countings[tci].counter.is_bitsliced()
+                || self.countings[tci].counter.hist_total_at(0).unwrap_or(0) == 0
+                || (max_trace_red_decided.saturating_sub(oldest_wf) as usize)
+                    < crate::flash::counting_bs::BS_RING_W;
+            if gate_ok && reach_ok {
+                self.countings[tci].enable_or_convert_bitsliced(&self.bands, oldest_wf);
                 let counter = &mut self.countings[tci].counter;
                 counter.ensure_allocated(&self.bands);
                 if counter.is_spill_ready() && counter.bit_slices_reach(max_trace_red_decided) {
@@ -10240,37 +10256,6 @@ impl<'a> CountingOnBand<'a> {
     }
 
     /// Whether a pixel of the band can have more than `place` runs since `window_from`.
-    fn may_count(&self, place: usize, window_from: FrameNumber) -> bool {
-        self.newest.get(place).copied().unwrap_or(0) >= window_from
-    }
-}
-
-/// How strong the runs of one tier are on one band. The dense form is mutable, because the
-/// snapshots take back what the batch wrote, frame by frame, and write it again at the end.
-enum StrongOnBand<'a> {
-    BitSliced(&'a BitSlicedStrengthBand),
-    Dense(&'a mut [crate::flash::tier::StrengthSlot]),
-}
-
-impl<'a> StrongOnBand<'a> {
-    fn of_tier(tier: &'a mut All6TierBand<'_>) -> Self {
-        match tier {
-            All6TierBand::BitSliced(bs_band, _) => Self::BitSliced(bs_band),
-            All6TierBand::Dense((slots, _, _)) => Self::Dense(slots),
-        }
-    }
-
-    fn as_strong_ref(&self) -> TierStrongRef<'_> {
-        match self {
-            Self::BitSliced(bs_band) => TierStrongRef::BitSliced(bs_band),
-            Self::Dense(slots) => TierStrongRef::Dense(slots),
-        }
-    }
-}
-
-/// The counter that a snapshot reads on one band, with its parent where it is a twin that no
-/// longer follows it everywhere.
-#[derive(Clone, Copy)]
 struct SnapSource<'a> {
     ci: usize,
     own: CountingOnBand<'a>,
@@ -13338,6 +13323,32 @@ mod tests {
                 assert_eq!(batched, direct, "{clip}");
             }
         }
+    }
+
+    #[test]
+    fn trace_bitsliced_preserves_queued_synchrony_gate_frames_after_grey_opening() {
+        // >= 1 s of greyscale opening with luminance flashes, followed by colour frames with both
+        // luminance and red flashes, triggers bit-sliced conversion in Trace 2024 while earlier
+        // frames are still undecided in SynchronyGate.
+        let time_base = TimeBase::new(1, 30).expect("30 fps");
+        let format = test_format(128, 32);
+        let frames: Vec<Frame> = (1..=90)
+            .map(|n: i64| {
+                let flash = (n >= 22 && n % 2 == 0) || (n >= 31 && n % 3 == 0);
+                let luma = if flash { 210 } else { 70 };
+                let cr = if n >= 31 && n % 2 == 0 {
+                    200
+                } else if n >= 31 {
+                    110
+                } else {
+                    128
+                };
+                make_ycbcr_frame(format, n, time_base, |_, _| (luma, 128, cr))
+            })
+            .collect();
+        let (direct, batched, _) =
+            run_direct_and_in_ranges(format, &frames, from_ref(&(0..frames.len())));
+        assert_eq!(batched, direct);
     }
 
     #[test]
